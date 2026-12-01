@@ -30,7 +30,7 @@ export function computeCoins({
 // animal:true → a ground animal with a persisted home cell; fences constrain roam.
 // placeable: true → the learner drags it from the tray onto a specific block and
 //   it remembers its position (col/grid_row/rotation in garden_items). Surface
-//   tiles (road/rail/crossing/fence/runway) sit on a grass block; vehicles (car/bus/train/traincar/privatejet) ride a track/runway.
+//   tiles (road/trail/rail/crossing/fence/runway) sit on a grass block; vehicles (car/bus/train/traincar/privatejet) ride a track/runway.
 export const SHOP = {
     // --- Decorations (sky critters) ---
     butterflies: { name: "Butterflies", icon: "🦋", cost: 15, layer: "sky", type: "decoration", cat: "decor" },
@@ -239,6 +239,17 @@ export const SHOP = {
         footprint: [5, 5],
         desc: "5×5 footprint",
     },
+    apartmentbuilding: {
+        name: "Apartment Building",
+        icon: "🏢",
+        cost: 300,
+        layer: "ground",
+        type: "decoration",
+        cat: "structures",
+        placeable: true,
+        footprint: [5, 5],
+        desc: "5×5 footprint",
+    },
     gasstation: {
         name: "Gas Station",
         icon: "⛽",
@@ -307,6 +318,17 @@ export const SHOP = {
         placeable: true,
         surface: "road",
         desc: "A path tile — roads auto-connect",
+    },
+    trail: {
+        name: "Trail",
+        icon: "🌿",
+        cost: 5,
+        layer: "ground",
+        type: "decoration",
+        cat: "paths",
+        placeable: true,
+        surface: "trail",
+        desc: "A pedestrian-only path tile — trails auto-connect",
     },
     highway: {
         name: "Highway",

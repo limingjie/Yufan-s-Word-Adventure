@@ -12,7 +12,7 @@
 // things around); dropping near an edge auto-grows the field next rebuild.
 //
 // Each block has one ground surface plus an optional elevated monorail layer:
-//   • surface  — grass (default) | road | rail | crossing | fence | runway | ocean | beach | parking | bridge | crosswalk
+//   • surface  — grass (default) | road | trail | rail | crossing | fence | runway | ocean | beach | parking | bridge | crosswalk
 //   • elevated — monorail track/bridge; can overlay road or rail
 //   • occupant — one of: plant | vehicle(car/bus/train/traincar/privatejet) | structure | animal | (none)
 // A car/bus needs a road surface, a train needs rail, and a jet needs runway. One occupant per
@@ -57,6 +57,7 @@ const BUILDING_CODES = new Set([
     "parkade",
     "streetlabel",
     "castle",
+    "apartmentbuilding",
 ]);
 const ATTRACTION_CODES = new Set([
     "slide",
@@ -124,6 +125,7 @@ export function createGarden(canvas, opts = {}) {
     const stoneMat = new THREE.MeshStandardMaterial({ color: 0xb8bec8, roughness: 1, flatShading: true });
     const roadMat = new THREE.MeshStandardMaterial({ color: 0x4a4a4f, roughness: 1, flatShading: true });
     const highwayMat = new THREE.MeshStandardMaterial({ color: 0x34383d, roughness: 1, flatShading: true });
+    const trailMat = new THREE.MeshStandardMaterial({ color: 0xa77b48, roughness: 1, flatShading: true });
     const runwayMat = new THREE.MeshStandardMaterial({ color: 0x363a3f, roughness: 1, flatShading: true });
     const lineMat = new THREE.MeshStandardMaterial({ color: 0xf2c84b, roughness: 1, flatShading: true });
     const tieMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 1, flatShading: true });
@@ -980,6 +982,27 @@ export function createGarden(canvas, opts = {}) {
             for (const x of [-0.68, -0.34, 0.34, 0.68]) vcyl(g, 0.055, 0.68, x, 0.43, 0.84, PAL.stone, "y", 10);
             vbox(g, 1.25, 0.08, 1.25, 0, 1.05, 0, PAL.buildingRed);
             vbox(g, 0.16, 0.38, 0.16, 0, 1.26, 0, PAL.buildingBlue);
+        } else if (code === "apartmentbuilding") {
+            vbox(g, 4.25, 3.45, 4.25, 0, 1.73, 0, PAL.buildingWhite);
+            vbox(g, 4.42, 0.16, 4.42, 0, 3.47, 0, PAL.buildingBlue);
+            for (const y of [0.72, 1.42, 2.12, 2.82]) {
+                for (const x of [-1.4, 0, 1.4]) {
+                    vbox(g, 0.48, 0.38, 0.055, x, y, 2.15, PAL.win, true);
+                    vbox(g, 0.48, 0.38, 0.055, x, y, -2.15, PAL.win, true);
+                    vbox(g, 0.055, 0.38, 0.48, 2.15, y, x, PAL.win, true);
+                    vbox(g, 0.055, 0.38, 0.48, -2.15, y, x, PAL.win, true);
+                }
+                for (const x of [-1.4, 0, 1.4]) {
+                    vbox(g, 0.62, 0.07, 0.4, x, y - 0.25, 2.35, PAL.buildingDark);
+                    vbox(g, 0.4, 0.07, 0.62, 2.35, y - 0.25, x, PAL.buildingDark);
+                }
+            }
+            vbox(g, 0.72, 0.7, 0.08, 0, 0.4, 2.16, PAL.door);
+            vbox(g, 1.2, 0.14, 0.12, 0, 0.83, 2.21, PAL.buildingRed);
+            vbox(g, 4.42, 0.16, 0.16, 0, 3.62, 2.13, PAL.buildingDark);
+            vbox(g, 4.42, 0.16, 0.16, 0, 3.62, -2.13, PAL.buildingDark);
+            vbox(g, 0.16, 0.16, 4.42, 2.13, 3.62, 0, PAL.buildingDark);
+            vbox(g, 0.16, 0.16, 4.42, -2.13, 3.62, 0, PAL.buildingDark);
         } else if (code === "church") {
             vbox(g, 1.72, 1.15, 1.72, 0, 0.58, 0, PAL.buildingWhite);
             vbox(g, 1.82, 0.14, 1.82, 0, 1.18, 0, PAL.buildingRed);
@@ -1934,6 +1957,7 @@ export function createGarden(canvas, opts = {}) {
     // Find the free cell nearest a preferred origin (expanding-ring scan).
     const HARD = [
         "road",
+        "trail",
         "rail",
         "monorail",
         "monorailbridge",
@@ -2541,6 +2565,26 @@ export function createGarden(canvas, opts = {}) {
             ground.add(curb);
         }
     }
+    function addTrailTile(x, z, adj) {
+        const pathMat = solidMats(trailMat);
+        const path = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.1, 0.58), pathMat);
+        path.position.set(x, TOP + 0.06, z);
+        ground.add(path);
+        for (const dir of ["n", "s", "e", "w"]) {
+            if (!adj[dir]) continue;
+            const alongZ = dir === "n" || dir === "s";
+            const arm = new THREE.Mesh(
+                new THREE.BoxGeometry(alongZ ? 0.58 : 0.5, 0.1, alongZ ? 0.5 : 0.58),
+                pathMat,
+            );
+            arm.position.set(
+                x + (dir === "e" ? 0.25 : dir === "w" ? -0.25 : 0),
+                TOP + 0.06,
+                z + (dir === "s" ? 0.25 : dir === "n" ? -0.25 : 0),
+            );
+            ground.add(arm);
+        }
+    }
     function addRoundaboutTile(x, z, cell, adj) {
         if (cell.roundaboutCenter) {
             const island = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.12, 12), solidMats(grassMat));
@@ -2787,6 +2831,7 @@ export function createGarden(canvas, opts = {}) {
 
                 if (cell?.surface === "road")
                     addRoadTile(x, z, adjacentTrack(c, r, "road", cells), { highway: cell.code === "highway" });
+                if (cell?.surface === "trail") addTrailTile(x, z, adjacentTrack(c, r, "trail", cells));
                 if (cell?.surface === "roundabout") addRoundaboutTile(x, z, cell, adjacentTrack(c, r, "road", cells));
                 if (cell?.surface === "roadbridge")
                     addRoadTile(x, z, adjacentTrack(c, r, "road", cells), { curbs: false });

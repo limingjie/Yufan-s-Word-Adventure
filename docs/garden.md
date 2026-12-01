@@ -26,7 +26,7 @@ groups on every edit (gardens are small; full rebuild is cheap).
 
 ## Ground surface, elevated track, and occupant
 
-Each block has one **ground surface** (`grass` default · `road` · `rail` · `crossing` ·
+Each block has one **ground surface** (`grass` default · `road` · `trail` · `rail` · `crossing` ·
 `fence` · `runway` · `ocean` · `beach` · `parking` · `roadbridge` · `railbridge` · `crosswalk` · `water`(pond) · `stone`(fountain)) and at most one **occupant** (`plant` ·
 vehicle(`car`/`bike`/`bus`/`train`/`monorailtrain`/`traincar`/`privatejet`/`ferry`) · `structure` · `animal`). A **car/bike/bus needs a road** under it, a **train
 needs a rail**, a **monorail train needs monorail track**, and a **private jet needs runway**; a plant only grows on grass — so a plant must be **moved before**
@@ -38,7 +38,7 @@ networks treat as drivable (cars/buses: road+crossing; trains: rail+crossing; je
 
 ## Placeable playset — Arrange mode
 
-The **Road / Highway / Rail / Monorail Track / Monorail Bridge / Level-Crossing / 4-Way Roundabout / Fence / Runway Block / Ocean Block / Beach Block / Parking Lot / Road Bridge / Rail Bridge / Crosswalk / Transit Station / Monorail Station / Control Tower / Airport Terminal / Gas Station / Restaurant / Supermarket / School with Playground / Ferry Terminal / Basketball Court / City Hall / Church / Museum / Store / Library / Parkade / Street Label / Castle / Slide / Swing Set / Seesaw / Sandbox / Climbing Frame / Merry-Go-Round / Pendulum Ride / Roller Coaster / Car / Bike / Bus / Double-Decker Bus / Train / Monorail Train / Train Car / Private Jet / Boat / Ferry / Pedestrian** shop items are dragged
+The **Road / Trail / Highway / Rail / Monorail Track / Monorail Bridge / Level-Crossing / 4-Way Roundabout / Fence / Runway Block / Ocean Block / Beach Block / Parking Lot / Road Bridge / Rail Bridge / Crosswalk / Transit Station / Monorail Station / Control Tower / Airport Terminal / Gas Station / Restaurant / Supermarket / School with Playground / Ferry Terminal / Basketball Court / City Hall / Church / Museum / Store / Library / Parkade / Street Label / Castle / Apartment Building / Slide / Swing Set / Seesaw / Sandbox / Climbing Frame / Merry-Go-Round / Pendulum Ride / Roller Coaster / Car / Bike / Bus / Double-Decker Bus / Train / Monorail Train / Train Car / Private Jet / Boat / Ferry / Pedestrian** shop items are dragged
 onto chosen blocks:
 - Playground pieces occupy one grass block and use bright, rounded voxel models. The pendulum ride and roller coaster are intentionally compact background landmarks, keeping the garden's walking paths open rather than dominating the smaller equipment.
 - **🛒 Shop → buy** a placeable → it lands in the **tray** (now a **top sheet**,
@@ -50,14 +50,15 @@ onto chosen blocks:
   placed item, a **plant**, or a **structure** to move it; tap a placed item to
   **↻ Rotate** / **🗑 Remove** (remove refunds coins, since the balance is derived).
   Empty-block drags still orbit the camera. Invalid drops show a hint (`onInvalidDrop`).
-- **Large buildings** reserve their full centered footprint: Gas Station and Restaurant are 2×3; Basketball Court is 3×6; City Hall and Church are 2×2; Store is 1×2; Museum is 6×5; Supermarket, School with Playground, Ferry Terminal, Library, Parkade, and Castle are 5×5. The school includes a playground model. The ferry terminal requires three contiguous ocean blocks along one edge and turns its three visible berths toward them. Every footprint cell is reserved, selectable, and included in field bounds. Street Labels occupy one cell, use a green sign, and can be customized from the selected-item panel; the text is stored on that garden item.
+- **Large buildings** reserve their full centered footprint: Gas Station and Restaurant are 2×3; Basketball Court is 3×6; City Hall and Church are 2×2; Store is 1×2; Museum is 6×5; Supermarket, School with Playground, Ferry Terminal, Library, Parkade, Castle, and Apartment Building are 5×5. Apartment Buildings cost 300 coins. The school includes a playground model. The ferry terminal requires three contiguous ocean blocks along one edge and turns its three visible berths toward them. Every footprint cell is reserved, selectable, and included in field bounds. Street Labels occupy one cell, use a green sign, and can be customized from the selected-item panel; the text is stored on that garden item.
 - **Highway** tiles look distinct from local roads but join the same road network, so cars and buses use either kind of tile.
+- **Trails** cost the same as a Road (5 coins), connect visually to adjacent Trail tiles, and are pedestrian-only; vehicles cannot drive on them.
 - **Grabbing is block-cell based** (`occupantAt`), with a sprite raycast tried
   first for roaming vehicles. Raycasting the small, mostly-transparent emoji
   sprite directly was unreliable (a near-miss orbited the camera instead of
   grabbing); the whole 1×1 block under the finger is a big, dependable target, so
   plants and the sprite-less **pond** are easy to move.
-- **Roads/rails/monorail/fences/runways auto-connect**: adjacent track/fence/runway slabs sit flush and grow
+- **Roads/trails/rails/monorail/fences/runways auto-connect**: adjacent track/fence/runway slabs sit flush and grow
   centre markings, rails or fence rails/posts toward connected neighbours
   (straight → curved rail corner → cross). A fence costs **1 coin**, is a normal surface tile,
   and blocks ground-animal movement.
