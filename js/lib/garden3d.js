@@ -12,7 +12,7 @@
 // things around); dropping near an edge auto-grows the field next rebuild.
 //
 // Each block has one ground surface plus an optional elevated monorail layer:
-//   • surface  — grass (default) | road | trail | rail | crossing | fence | runway | ocean | beach | parking | bridge | crosswalk
+//   • surface  — grass (default) | road | trail | sidewalk | rail | crossing | fence | runway | ocean | beach | parking | bridge | crosswalk
 //   • elevated — monorail track/bridge; can overlay road or rail
 //   • occupant — one of: plant | vehicle(car/bus/train/traincar/privatejet) | structure | animal | (none)
 // A car/bus needs a road surface, a train needs rail, and a jet needs runway. One occupant per
@@ -58,6 +58,7 @@ const BUILDING_CODES = new Set([
     "streetlabel",
     "castle",
     "apartmentbuilding",
+    "mountain",
 ]);
 const ATTRACTION_CODES = new Set([
     "slide",
@@ -126,6 +127,8 @@ export function createGarden(canvas, opts = {}) {
     const roadMat = new THREE.MeshStandardMaterial({ color: 0x4a4a4f, roughness: 1, flatShading: true });
     const highwayMat = new THREE.MeshStandardMaterial({ color: 0x34383d, roughness: 1, flatShading: true });
     const trailMat = new THREE.MeshStandardMaterial({ color: 0xa77b48, roughness: 1, flatShading: true });
+    const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0xc3c6c8, roughness: 1, flatShading: true });
+    const sidewalkJointMat = new THREE.MeshStandardMaterial({ color: 0x8e969c, roughness: 1, flatShading: true });
     const runwayMat = new THREE.MeshStandardMaterial({ color: 0x363a3f, roughness: 1, flatShading: true });
     const lineMat = new THREE.MeshStandardMaterial({ color: 0xf2c84b, roughness: 1, flatShading: true });
     const tieMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 1, flatShading: true });
@@ -279,6 +282,11 @@ export function createGarden(canvas, opts = {}) {
         court: flat(0x287d63),
         courtLine: flat(0xf5f0dc),
         castleStone: flat(0xb6b4a8),
+        mountainRock: flat(0x697176),
+        mountainRockAlt: flat(0x777e82),
+        mountainRockDark: flat(0x535b60),
+        mountainSnow: flat(0xe5edf0),
+        tunnelDark: flat(0x1d2226),
     };
     function vbox(group, w, h, d, x, y, z, mat, glow) {
         const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
@@ -953,7 +961,7 @@ export function createGarden(canvas, opts = {}) {
         }
         return g;
     }
-    function buildBuilding(code, customLabel = "") {
+    function buildBuilding(code, customLabel = "", mountainEntrances = []) {
         const g = new THREE.Group();
         if (code === "basketballcourt") {
             vbox(g, 2.85, 0.08, 5.85, 0, 0.04, 0, PAL.court);
@@ -1003,6 +1011,46 @@ export function createGarden(canvas, opts = {}) {
             vbox(g, 4.42, 0.16, 0.16, 0, 3.62, -2.13, PAL.buildingDark);
             vbox(g, 0.16, 0.16, 4.42, 2.13, 3.62, 0, PAL.buildingDark);
             vbox(g, 0.16, 0.16, 4.42, -2.13, 3.62, 0, PAL.buildingDark);
+        } else if (code === "mountain") {
+            for (let ix = 0; ix < 8; ix++) {
+                for (let iz = 0; iz < 8; iz++) {
+                    const material = (ix + iz) % 4 === 0 ? PAL.mountainRockAlt : PAL.mountainRock;
+                    vbox(g, 0.98, 1.5, 0.98, ix - 3.5, 0.75, iz - 3.5, material);
+                }
+            }
+            for (let ix = 1; ix < 7; ix++)
+                for (let iz = 1; iz < 7; iz++)
+                    vbox(g, 0.98, 1.1, 0.98, ix - 3.5, 2.05, iz - 3.5, (ix + iz) % 3 ? PAL.mountainRock : PAL.mountainRockDark);
+            for (let ix = 2; ix < 6; ix++)
+                for (let iz = 2; iz < 6; iz++)
+                    vbox(g, 0.98, 1, 0.98, ix - 3.5, 3.1, iz - 3.5, (ix * iz) % 3 ? PAL.mountainRockAlt : PAL.mountainRock);
+            for (let ix = 3; ix < 5; ix++)
+                for (let iz = 3; iz < 5; iz++)
+                    vbox(g, 0.98, 0.9, 0.98, ix - 3.5, 4.05, iz - 3.5, PAL.mountainSnow);
+            vbox(g, 1.55, 0.25, 1.55, 0, 4.62, 0, PAL.mountainSnow);
+
+            for (const entrance of mountainEntrances) {
+                const { x, z, side, surface } = entrance;
+                const northSouth = side === "north" || side === "south";
+                const face = side === "north" ? -3.98 : side === "south" ? 3.98 : side === "west" ? -3.98 : 3.98;
+                const px = side === "west" || side === "east" ? face : x;
+                const pz = northSouth ? face : z;
+                const opening = northSouth
+                    ? [0.78, 0.78, 0.08]
+                    : [0.08, 0.78, 0.78];
+                vbox(g, ...opening, px, 0.42, pz, PAL.tunnelDark);
+                if (northSouth) {
+                    for (const dx of [-0.48, 0.48]) vbox(g, 0.16, 1.02, 0.18, x + dx, 0.51, pz, PAL.mountainRockDark);
+                    vbox(g, 1.1, 0.16, 0.18, x, 0.98, pz, PAL.mountainRockAlt);
+                    if (surface === "road") vbox(g, 0.1, 0.04, 0.12, x, 0.22, pz + (side === "north" ? 0.05 : -0.05), PAL.buildingYellow);
+                    else for (const dx of [-0.14, 0.14]) vbox(g, 0.035, 0.05, 0.12, x + dx, 0.22, pz, railMat);
+                } else {
+                    for (const dz of [-0.48, 0.48]) vbox(g, 0.18, 1.02, 0.16, px, 0.51, z + dz, PAL.mountainRockDark);
+                    vbox(g, 0.18, 0.16, 1.1, px, 0.98, z, PAL.mountainRockAlt);
+                    if (surface === "road") vbox(g, 0.12, 0.04, 0.1, px + (side === "west" ? 0.05 : -0.05), 0.22, z, PAL.buildingYellow);
+                    else for (const dz of [-0.14, 0.14]) vbox(g, 0.12, 0.05, 0.035, px, 0.22, z + dz, railMat);
+                }
+            }
         } else if (code === "church") {
             vbox(g, 1.72, 1.15, 1.72, 0, 0.58, 0, PAL.buildingWhite);
             vbox(g, 1.82, 0.14, 1.82, 0, 1.18, 0, PAL.buildingRed);
@@ -1864,6 +1912,47 @@ export function createGarden(canvas, opts = {}) {
         }
         return out;
     }
+    function mountainTunnelEntrances(it, cells) {
+        const footprint = footprintCells("mountain", it.col, it.row, it.rotation || 0);
+        const minCol = Math.min(...footprint.map((spot) => spot.col));
+        const maxCol = Math.max(...footprint.map((spot) => spot.col));
+        const minRow = Math.min(...footprint.map((spot) => spot.row));
+        const maxRow = Math.max(...footprint.map((spot) => spot.row));
+        const turn = (((it.rotation || 0) % 4) + 4) % 4;
+        const toLocal = (x, z) => {
+            if (turn === 1) return { x: z, z: -x };
+            if (turn === 2) return { x: -x, z: -z };
+            if (turn === 3) return { x: -z, z: x };
+            return { x, z };
+        };
+        const entrances = [];
+        for (const spot of footprint) {
+            const surface = cells.get(cellKey(spot.col, spot.row))?.surface;
+            if (surface !== "road" && surface !== "rail") continue;
+            const edges = [
+                { side: "north", dc: 0, dr: -1, atEdge: spot.row === minRow },
+                { side: "south", dc: 0, dr: 1, atEdge: spot.row === maxRow },
+                { side: "west", dc: -1, dr: 0, atEdge: spot.col === minCol },
+                { side: "east", dc: 1, dr: 0, atEdge: spot.col === maxCol },
+            ];
+            for (const edge of edges) {
+                if (!edge.atEdge || !carriesCell(cells.get(cellKey(spot.col + edge.dc, spot.row + edge.dr)), surface))
+                    continue;
+                const pos = toLocal(spot.col - it.col + 0.5, spot.row - it.row + 0.5);
+                const facing = toLocal(edge.dc, edge.dr);
+                const side =
+                    Math.abs(facing.x) > Math.abs(facing.z)
+                        ? facing.x < 0
+                            ? "west"
+                            : "east"
+                        : facing.z < 0
+                          ? "north"
+                          : "south";
+                entrances.push({ x: pos.x, z: pos.z, side, surface });
+            }
+        }
+        return entrances;
+    }
     function hasFerryBerths(cells, col, row, rotation = 0) {
         const footprint = footprintCells("ferryterminal", col, row, rotation);
         const minCol = Math.min(...footprint.map((spot) => spot.col));
@@ -1958,6 +2047,7 @@ export function createGarden(canvas, opts = {}) {
     const HARD = [
         "road",
         "trail",
+        "sidewalk",
         "rail",
         "monorail",
         "monorailbridge",
@@ -2585,6 +2675,35 @@ export function createGarden(canvas, opts = {}) {
             ground.add(arm);
         }
     }
+    function addSidewalkTile(x, z, adj, roadAdj) {
+        const slab = new THREE.Mesh(slabGeo, solidMats(sidewalkMat));
+        slab.position.set(x, TOP + 0.06, z);
+        ground.add(slab);
+        for (const [dir, hasJoint] of Object.entries(adj)) {
+            if (!hasJoint) continue;
+            const alongZ = dir === "n" || dir === "s";
+            const joint = new THREE.Mesh(
+                new THREE.BoxGeometry(alongZ ? 0.025 : SP, 0.015, alongZ ? SP : 0.025),
+                solidMats(sidewalkJointMat),
+            );
+            joint.position.set(x, TOP + 0.115, z);
+            ground.add(joint);
+        }
+        for (const [dir, touchesRoad] of Object.entries(roadAdj)) {
+            if (!touchesRoad) continue;
+            const alongZ = dir === "n" || dir === "s";
+            const curb = new THREE.Mesh(
+                new THREE.BoxGeometry(alongZ ? SP : 0.06, 0.08, alongZ ? 0.06 : SP),
+                solidMats(stoneMat),
+            );
+            curb.position.set(
+                x + (dir === "e" ? 0.47 : dir === "w" ? -0.47 : 0),
+                TOP + 0.14,
+                z + (dir === "s" ? 0.47 : dir === "n" ? -0.47 : 0),
+            );
+            ground.add(curb);
+        }
+    }
     function addRoundaboutTile(x, z, cell, adj) {
         if (cell.roundaboutCenter) {
             const island = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.12, 12), solidMats(grassMat));
@@ -2832,6 +2951,13 @@ export function createGarden(canvas, opts = {}) {
                 if (cell?.surface === "road")
                     addRoadTile(x, z, adjacentTrack(c, r, "road", cells), { highway: cell.code === "highway" });
                 if (cell?.surface === "trail") addTrailTile(x, z, adjacentTrack(c, r, "trail", cells));
+                if (cell?.surface === "sidewalk")
+                    addSidewalkTile(
+                        x,
+                        z,
+                        adjacentTrack(c, r, "sidewalk", cells),
+                        adjacentTrack(c, r, "road", cells),
+                    );
                 if (cell?.surface === "roundabout") addRoundaboutTile(x, z, cell, adjacentTrack(c, r, "road", cells));
                 if (cell?.surface === "roadbridge")
                     addRoadTile(x, z, adjacentTrack(c, r, "road", cells), { curbs: false });
@@ -2944,7 +3070,11 @@ export function createGarden(canvas, opts = {}) {
             const runway = isTerminal(it.code) ? nearestRunwayCell(it.col, it.row, currentCells) : null;
             const rot = Number(it.rotation || 0) * (Math.PI / 2);
             const g = isBuilding(it.code)
-                ? buildBuilding(it.code, it.custom_label)
+                ? buildBuilding(
+                      it.code,
+                      it.custom_label,
+                      it.code === "mountain" ? mountainTunnelEntrances(it, currentCells) : [],
+                  )
                 : isAttraction(it.code)
                   ? buildAttraction(it.code)
                   : isStation(it.code)
@@ -2954,7 +3084,7 @@ export function createGarden(canvas, opts = {}) {
                       : buildStructure(it.code);
             const [footWidth, footDepth] = footprintSize(it.code, it.rotation || 0);
             g.position.set(x - (footWidth % 2 === 0 ? SP / 2 : 0), TOP, z - (footDepth % 2 === 0 ? SP / 2 : 0));
-            if (isBuilding(it.code)) g.rotation.y = rot;
+            if (isBuilding(it.code)) g.rotation.y = it.code === "mountain" ? -rot : rot;
             if (isStation(it.code)) g.rotation.y = rot + stationFacing(it.col, it.row, currentCells, it.code);
             if (it.code === "ferryterminal") {
                 const berthSide = hasFerryBerths(currentCells, it.col, it.row, it.rotation || 0);
@@ -3101,10 +3231,29 @@ export function createGarden(canvas, opts = {}) {
             }
             return { ok: true };
         }
+        if (kind === "sidewalk") {
+            if (cell && (occupantBlocks(cell, kind) || isHardSurface(cell.surface)))
+                return { ok: false, reason: "That block is taken." };
+            const nextToRoad = [
+                [0, -1],
+                [0, 1],
+                [1, 0],
+                [-1, 0],
+            ].some(([dc, dr]) => {
+                const next = cells.get(cellKey(c + dc, r + dr));
+                return roadNeighbour(next) || next?.surface === "roadbridge";
+            });
+            return nextToRoad ? { ok: true } : { ok: false, reason: "A sidewalk must touch a road." };
+        }
         if (kind === "building") {
             for (const spot of footprintCells(code, c, r, rotation)) {
                 const target = cells.get(cellKey(spot.col, spot.row));
-                if (target && ((target.occupant && target.occupant !== "animal") || isHardSurface(target.surface)))
+                const tunnelSurface = code === "mountain" && ["road", "rail"].includes(target?.surface);
+                if (
+                    target &&
+                    ((target.occupant && target.occupant !== "animal") ||
+                        (isHardSurface(target.surface) && !tunnelSurface))
+                )
                     return { ok: false, reason: "The whole building footprint needs clear grass blocks." };
             }
             if (code === "ferryterminal" && !hasFerryBerths(cells, c, r, rotation))
@@ -3115,6 +3264,11 @@ export function createGarden(canvas, opts = {}) {
             const trackSurface = SHOP[code]?.surface;
             const wantsMonorail = kind === "track" && MONORAIL_SURFACES.has(trackSurface);
             const wantsRoadOrRail = kind === "track" && ["road", "rail"].includes(trackSurface);
+            const tunnelTrack =
+                wantsRoadOrRail &&
+                cell?.occupant === "structure" &&
+                cell.code === "mountain" &&
+                !cell.surface;
             const hasMonorail = !!cell?.monorailSurface || MONORAIL_SURFACES.has(cell?.surface);
             const overlapsCompatibleTrack =
                 (wantsMonorail && ["road", "rail", "crossing", "roadbridge", "railbridge"].includes(cell?.surface)) ||
@@ -3122,7 +3276,7 @@ export function createGarden(canvas, opts = {}) {
             const duplicateMonorail = wantsMonorail && hasMonorail;
             if (
                 cell &&
-                (occupantBlocks(cell, kind) ||
+                ((occupantBlocks(cell, kind) && !tunnelTrack) ||
                     (isHardSurface(cell.surface) && !overlapsCompatibleTrack) ||
                     duplicateMonorail)
             ) {
@@ -3260,6 +3414,7 @@ export function createGarden(canvas, opts = {}) {
         if (info?.tower) return "tower";
         if (info?.terminal) return "terminal";
         if (code === "roundabout") return "roundabout";
+        if (code === "sidewalk") return "sidewalk";
         if (code === "pedestrian") return "pedestrian";
         if (code === "boat") return "boat";
         if (code === "crosswalk") return "crosswalk";
