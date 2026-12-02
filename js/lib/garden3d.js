@@ -75,12 +75,26 @@ const SP = 1.0; // blocks sit flush, Minecraft-style
 const TOP = 0.5; // block top surface y
 const PATH_WALKER_SHARE = 0.85;
 const WALKWAY_SURFACES = new Set(["sidewalk", "trail"]);
+// Ground-mover speeds in cells per second.
+const WALKER_SPEED_RANGES = {
+    pedestrian: [0.75, 1.0],
+    cat: [0.65, 0.9],
+    dog: [0.85, 1.15],
+    rabbit: [1.0, 1.35],
+    chicken: [0.45, 0.7],
+    pig: [0.45, 0.7],
+    cow: [0.35, 0.55],
+    deer: [0.8, 1.1],
+    bear: [0.4, 0.65],
+};
 const MONORAIL_SURFACES = new Set(["monorail", "monorailbridge"]);
 const cellKey = (c, r) => `${c}:${r}`;
 
 export function createGarden(canvas, opts = {}) {
     const words = opts.words || [];
     const dueIds = opts.dueIds || new Set();
+    const pedestrianOutfits = new Map();
+    const pedestrianSpawnCells = new Map();
     const onClick = opts.onPlantClick || (() => {});
     const cb = {
         assignHomes: opts.onAssignHomes || (() => {}),
@@ -640,11 +654,41 @@ export function createGarden(canvas, opts = {}) {
         for (const x of [-0.35, 0.35]) vcyl(g, 0.035, 0.12, x, 0.48, 0, PAL.bikeMetal, "y", 8);
         return g;
     }
-    function buildPedestrian() {
+    function buildPedestrian(id) {
+        const pick = (choices) => choices[Math.floor(Math.random() * choices.length)];
+        let outfit = pedestrianOutfits.get(id);
+        if (!outfit) {
+            outfit = {
+                shirt: pick([PAL.playRed, PAL.playBlue, PAL.playGreen, PAL.playOrange, PAL.playPurple, PAL.playYellow]),
+                pants: pick([PAL.dark, PAL.stnPost, PAL.mountainRock, PAL.monoBody]),
+                hair: pick([PAL.dark, PAL.stnPost, PAL.gold]),
+                hat: Math.random() < 0.25 ? pick([PAL.playRed, PAL.playBlue, PAL.playGreen, PAL.playOrange]) : null,
+            };
+            if (id) pedestrianOutfits.set(id, outfit);
+        }
         const g = new THREE.Group();
+        const legs = [];
+        const arms = [];
         vellipsoid(g, 0.1, 0.12, 0.1, 0, 0.78, 0, PAL.gFace);
-        vbox(g, 0.18, 0.3, 0.14, 0, 0.52, 0, PAL.gBody);
-        for (const z of [-0.06, 0.06]) vbox(g, 0.06, 0.28, 0.06, 0, 0.22, z, PAL.dark);
+        vellipsoid(g, 0.1, 0.045, 0.1, 0, 0.87, 0, outfit.hair);
+        if (outfit.hat) {
+            vbox(g, 0.22, 0.045, 0.22, 0, 0.9, 0, outfit.hat);
+            vbox(g, 0.14, 0.09, 0.14, 0, 0.96, 0, outfit.hat);
+        }
+        vbox(g, 0.18, 0.3, 0.14, 0, 0.52, 0, outfit.shirt);
+        for (const z of [-0.13, 0.13]) {
+            const arm = vbox(g, 0.055, 0.2, 0.055, 0, 0.51, z, outfit.shirt);
+            arm.userData.walkArm = z > 0 ? 1 : -1;
+            arms.push(arm);
+            vellipsoid(g, 0.035, 0.035, 0.035, 0, 0.39, z, PAL.gFace);
+        }
+        for (const z of [-0.06, 0.06]) {
+            const leg = vbox(g, 0.06, 0.28, 0.06, 0, 0.22, z, outfit.pants);
+            leg.userData.walkLeg = z > 0 ? 1 : -1;
+            legs.push(leg);
+        }
+        g.userData.walkLegs = legs;
+        g.userData.walkArms = arms;
         return g;
     }
     function buildBus(doubleDeck = false) {
@@ -1416,8 +1460,8 @@ export function createGarden(canvas, opts = {}) {
     }
 
     // Ground animals — smooth low-poly bodies, all facing +x (like vehicles).
-    function buildAnimal(kind) {
-        if (kind === "pedestrian") return buildPedestrian();
+    function buildAnimal(kind, id) {
+        if (kind === "pedestrian") return buildPedestrian(id);
         const g = new THREE.Group();
         const C =
             {
@@ -3556,6 +3600,38 @@ export function createGarden(canvas, opts = {}) {
         return randomPointInCell(c, r);
     }
 
+    function randomPedestrianStart(home, id) {
+        const region = reachableAnimalCells(home);
+        const isOpenStart = (key) => {
+            if (!region.has(key)) return false;
+            const cell = currentCells.get(key);
+            return (
+                !cell?.occupant &&
+                (!cell?.surface ||
+                    WALKWAY_SURFACES.has(cell.surface) ||
+                    (cell.surface === "road" && cell.crosswalk))
+            );
+        };
+        const saved = pedestrianSpawnCells.get(id);
+        if (saved && isOpenStart(saved)) {
+            const [c, r] = saved.split(":").map(Number);
+            return randomPointInCell(c, r);
+        }
+
+        const reserved = new Set(
+            [...pedestrianSpawnCells.entries()]
+                .filter(([otherId, key]) => otherId !== id && isOpenStart(key))
+                .map(([, key]) => key),
+        );
+        const candidates = [...region].filter((key) => isOpenStart(key) && !reserved.has(key));
+        if (!candidates.length) return randomPointInCell(home.c, home.r);
+
+        const key = candidates[Math.floor(Math.random() * candidates.length)];
+        pedestrianSpawnCells.set(id, key);
+        const [c, r] = key.split(":").map(Number);
+        return randomPointInCell(c, r);
+    }
+
     function pedestrianPathNodes() {
         const nodes = new Map();
         for (const [key, cell] of currentCells) {
@@ -3665,13 +3741,14 @@ export function createGarden(canvas, opts = {}) {
     function addWalker(code, item = null) {
         const isGnome = code === "gnome";
         const home = item ? { c: item.col, r: item.row } : null;
-        const obj = isGnome ? buildGnome() : buildAnimal(code);
+        const obj = isGnome ? buildGnome() : buildAnimal(code, item?.id);
         if (item) obj.userData = { ...obj.userData, itemId: item.id };
-        const pos = home
-            ? arrange
-                ? new THREE.Vector3(worldX(home.c), TOP, worldZ(home.r))
-                : randomPointInCell(home.c, home.r)
-            : randomFieldPoint();
+        let pos;
+        if (!home) pos = randomFieldPoint();
+        else if (arrange) pos = new THREE.Vector3(worldX(home.c), TOP, worldZ(home.r));
+        else if (code === "pedestrian") pos = randomPedestrianStart(home, item.id);
+        else pos = randomPointInCell(home.c, home.r);
+        const [minSpeed, maxSpeed] = WALKER_SPEED_RANGES[code] || [0.55, 0.8];
         const w = {
             obj,
             kind: code,
@@ -3684,7 +3761,7 @@ export function createGarden(canvas, opts = {}) {
             target: pos.clone(),
             timer: 0,
             phase: Math.random() * 6,
-            speed: isGnome ? 0.5 : 0.16 + Math.random() * 0.14,
+            speed: isGnome ? 0.5 : minSpeed + Math.random() * (maxSpeed - minSpeed),
             pathWalker: code === "pedestrian" && Math.random() < PATH_WALKER_SHARE,
             path: [],
             soundCd: 4 + Math.random() * 6,
@@ -4565,10 +4642,13 @@ export function createGarden(canvas, opts = {}) {
                 continue;
             }
             const night = w.isGnome && isNight;
+            const targetDx = w.target.x - w.pos.x;
+            const targetDz = w.target.z - w.pos.z;
+            const distance = Math.hypot(targetDx, targetDz);
             const step = (night ? 0.3 : w.speed) * dt;
-            const k = Math.min(1, step);
-            const nx = w.pos.x + (w.target.x - w.pos.x) * k;
-            const nz = w.pos.z + (w.target.z - w.pos.z) * k;
+            const k = distance > step ? step / distance : 1;
+            const nx = w.pos.x + targetDx * k;
+            const nz = w.pos.z + targetDz * k;
             if (w.isAnimal) {
                 if (!w.region) w.region = reachableAnimalCells(w.home);
                 const nk = cellKey(colFromWorld(nx), rowFromWorld(nz));
@@ -4594,6 +4674,8 @@ export function createGarden(canvas, opts = {}) {
             const bob = night || arrived ? 0 : Math.abs(Math.sin(t * 6 + w.phase)) * 0.05;
             const swing = night || arrived ? 0 : Math.sin(t * 6 + w.phase) * 0.32;
             for (const leg of w.obj.userData.walkLegs || []) leg.rotation.x = swing * (leg.userData.walkLeg || 1);
+            for (const arm of w.obj.userData.walkArms || [])
+                arm.rotation.x = -swing * (arm.userData.walkArm || 1);
             w.obj.position.set(w.pos.x, w.pos.y + bob, w.pos.z);
             w.obj.rotation.y = Math.atan2(-w.hz, w.hx);
             if (w.sleepBubble) w.sleepBubble.position.set(w.pos.x + 0.25, w.pos.y + 0.9, w.pos.z);

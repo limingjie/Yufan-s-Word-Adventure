@@ -73,9 +73,13 @@ onto chosen blocks:
   and Ferries sail across connected ocean cells. Road Bridges and Rail Bridges join only their matching network
   and must touch ocean cells. Cars may be placed on Parking Lots; each occupied parking space adds
   one derived coin to the wallet. Car paint is stable per purchased car (red, blue, or green).
-- **Pedestrians and crosswalks:** Pedestrians are persisted ground walkers. About 85% follow
-  connected Sidewalk / Trail routes, using Crosswalk overlays to cross roads; the remaining
-  15% roam freely. Pedestrians can be placed on grass, Sidewalks, or Trails.
+- **Pedestrians and crosswalks:** Pedestrians keep persisted home cells for Arrange mode and
+  their fence-connected roaming area, but start at a random free grass, Sidewalk, Trail, or
+  Crosswalk cell each garden load. Their outfits vary and remain stable during that garden
+  session. About 85% follow connected Sidewalk / Trail routes, using Crosswalk overlays to
+  cross roads; the remaining 15% roam freely. Pedestrians can be placed on grass, Sidewalks,
+  or Trails. Walker speeds vary by species, with faster paces for pedestrians and nimble
+  animals and slower paces for heavier animals.
 - **Vehicles are voxel 3D models** (`buildCar`/`buildBike`/`buildBus`/`buildTrain`/`buildMonorailTrain`/`buildFerry`/`buildTrainCar`/`buildPrivateJet`, flat-colour boxes —
   no external assets) that **drive the connected network**: cars and the blue bus follow
   **road+crossing** cells, trains/train cars **rail+crossing** cells, monorail trains **monorail+monorail-bridge** cells (`carries()` predicate;
