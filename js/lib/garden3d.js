@@ -3602,31 +3602,35 @@ export function createGarden(canvas, opts = {}) {
 
     function randomPedestrianStart(home, id) {
         const region = reachableAnimalCells(home);
-        const isOpenStart = (key) => {
+        const isFreeStart = (key) => {
             if (!region.has(key)) return false;
             const cell = currentCells.get(key);
             return (
-                !cell?.occupant &&
-                (!cell?.surface ||
-                    WALKWAY_SURFACES.has(cell.surface) ||
-                    (cell.surface === "road" && cell.crosswalk))
+                !cell?.occupant ||
+                (cell.occupant === "animal" && cell.code === "pedestrian" && cell.ref === id)
             );
         };
+        const pathStarts = [...region].filter(
+            (key) => isFreeStart(key) && WALKWAY_SURFACES.has(currentCells.get(key)?.surface),
+        );
+        const eligible = pathStarts.length ? pathStarts : [...region].filter(isFreeStart);
+        const eligibleSet = new Set(eligible);
         const saved = pedestrianSpawnCells.get(id);
-        if (saved && isOpenStart(saved)) {
+        if (saved && eligibleSet.has(saved)) {
             const [c, r] = saved.split(":").map(Number);
             return randomPointInCell(c, r);
         }
 
         const reserved = new Set(
             [...pedestrianSpawnCells.entries()]
-                .filter(([otherId, key]) => otherId !== id && isOpenStart(key))
+                .filter(([otherId, key]) => otherId !== id && eligibleSet.has(key))
                 .map(([, key]) => key),
         );
-        const candidates = [...region].filter((key) => isOpenStart(key) && !reserved.has(key));
-        if (!candidates.length) return randomPointInCell(home.c, home.r);
+        const candidates = eligible.filter((key) => !reserved.has(key));
+        if (!candidates.length && !eligible.length) return randomPointInCell(home.c, home.r);
 
-        const key = candidates[Math.floor(Math.random() * candidates.length)];
+        const choices = candidates.length ? candidates : eligible;
+        const key = choices[Math.floor(Math.random() * choices.length)];
         pedestrianSpawnCells.set(id, key);
         const [c, r] = key.split(":").map(Number);
         return randomPointInCell(c, r);
