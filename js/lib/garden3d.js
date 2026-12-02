@@ -73,6 +73,8 @@ const ATTRACTION_CODES = new Set([
 const PAD = 2; // always keep 2 empty rings around the content
 const SP = 1.0; // blocks sit flush, Minecraft-style
 const TOP = 0.5; // block top surface y
+const PATH_WALKER_SHARE = 0.85;
+const WALKWAY_SURFACES = new Set(["sidewalk", "trail"]);
 const MONORAIL_SURFACES = new Set(["monorail", "monorailbridge"]);
 const cellKey = (c, r) => `${c}:${r}`;
 
@@ -1993,7 +1995,9 @@ export function createGarden(canvas, opts = {}) {
             if (it === skipRef || it.id === skipRef) continue;
             if (it.col == null || it.row == null) continue;
             const info = SHOP[it.code];
-            if (isRoundabout(it.code)) {
+            if (info?.crosswalk) {
+                set(it.col, it.row, { crosswalk: true });
+            } else if (isRoundabout(it.code)) {
                 for (let dc = -1; dc <= 1; dc++)
                     for (let dr = -1; dr <= 1; dr++)
                         set(it.col + dc, it.row + dr, {
@@ -2042,6 +2046,31 @@ export function createGarden(canvas, opts = {}) {
         }
         return cells;
     }
+    function reconcileCrosswalkPlacements() {
+        const claimed = new Set();
+        for (const it of placedItems) {
+            if (it.code !== "crosswalk" || it.col == null || it.row == null) continue;
+            const cells = computeCells(it.id);
+            const key = cellKey(it.col, it.row);
+            const current = cells.get(key);
+            if (current?.surface === "road" && !current.crosswalk && !claimed.has(key)) {
+                claimed.add(key);
+                continue;
+            }
+            const alternatives = [...cells.entries()]
+                .filter(([candidateKey, cell]) => cell.surface === "road" && !cell.crosswalk && !claimed.has(candidateKey))
+                .map(([candidateKey]) => {
+                    const [col, row] = candidateKey.split(":").map(Number);
+                    return { col, row, distance: Math.abs(col - it.col) + Math.abs(row - it.row) };
+                })
+                .sort((a, b) => a.distance - b.distance);
+            if (!alternatives.length) continue;
+            it.col = alternatives[0].col;
+            it.row = alternatives[0].row;
+            claimed.add(cellKey(it.col, it.row));
+            cb.itemMoved(it.id, it.col, it.row, it.rotation || 0);
+        }
+    }
 
     // Find the free cell nearest a preferred origin (expanding-ring scan).
     const HARD = [
@@ -2061,7 +2090,6 @@ export function createGarden(canvas, opts = {}) {
         "parking",
         "roadbridge",
         "railbridge",
-        "crosswalk",
         "stone",
     ];
     function nearestFreeCell(prefC, prefR, cells) {
@@ -2704,6 +2732,21 @@ export function createGarden(canvas, opts = {}) {
             ground.add(curb);
         }
     }
+    function addCrosswalkTile(x, z, roadAdj) {
+        const roadRunsNorthSouth = roadAdj.n || roadAdj.s;
+        for (const offset of [-0.32, -0.16, 0, 0.16, 0.32]) {
+            const stripe = roadRunsNorthSouth
+                ? new THREE.BoxGeometry(0.085, 0.035, 0.82)
+                : new THREE.BoxGeometry(0.82, 0.035, 0.085);
+            const mesh = new THREE.Mesh(stripe, solidMats(PAL.runwayLine));
+            mesh.position.set(
+                x + (roadRunsNorthSouth ? offset : 0),
+                TOP + 0.13,
+                z + (roadRunsNorthSouth ? 0 : offset),
+            );
+            ground.add(mesh);
+        }
+    }
     function addRoundaboutTile(x, z, cell, adj) {
         if (cell.roundaboutCenter) {
             const island = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.12, 12), solidMats(grassMat));
@@ -2925,6 +2968,7 @@ export function createGarden(canvas, opts = {}) {
         runwayLights = [];
         cottageSpot = null;
 
+        reconcileCrosswalkPlacements();
         computeBounds();
         const cells = computeCells();
         currentCells = cells;
@@ -2994,16 +3038,8 @@ export function createGarden(canvas, opts = {}) {
                         ground.add(mark);
                     }
                 }
-                if (cell?.surface === "crosswalk") {
-                    for (const ox of [-0.34, -0.17, 0, 0.17, 0.34]) {
-                        const stripe = new THREE.Mesh(
-                            new THREE.BoxGeometry(0.1, 0.035, 0.72),
-                            solidMats(PAL.runwayLine),
-                        );
-                        stripe.position.set(x + ox, TOP + 0.13, z);
-                        ground.add(stripe);
-                    }
-                }
+                if (cell?.crosswalk && cell.surface === "road")
+                    addCrosswalkTile(x, z, adjacentTrack(c, r, "road", cells));
             }
         }
 
@@ -3335,19 +3371,18 @@ export function createGarden(canvas, opts = {}) {
             return nextToOcean ? { ok: true } : { ok: false, reason: "A bridge must touch ocean blocks." };
         }
         if (kind === "crosswalk") {
-            if (cell && (occupantBlocks(cell, kind) || isHardSurface(cell.surface)))
-                return { ok: false, reason: "That block is taken." };
-            const nextToRoad = [
-                [0, -1],
-                [0, 1],
-                [1, 0],
-                [-1, 0],
-            ].some(([dc, dr]) => roadNeighbour(cells.get(cellKey(c + dc, r + dr))));
-            return nextToRoad ? { ok: true } : { ok: false, reason: "A crosswalk must touch a road." };
+            if (cell?.surface !== "road")
+                return { ok: false, reason: "A crosswalk must overlay a road tile." };
+            if (cell.crosswalk) return { ok: false, reason: "That road tile already has a crosswalk." };
+            return { ok: true };
         }
         if (kind === "pedestrian") {
-            if (cell && (occupantBlocks(cell, kind) || isHardSurface(cell.surface)))
-                return { ok: false, reason: "Place the pedestrian on an open grass block." };
+            if (
+                cell &&
+                (occupantBlocks(cell, kind) ||
+                    (isHardSurface(cell.surface) && !WALKWAY_SURFACES.has(cell.surface)))
+            )
+                return { ok: false, reason: "Place the pedestrian on open ground, a Trail, or a Sidewalk." };
             return { ok: true };
         }
         if (kind === "boat") {
@@ -3407,6 +3442,7 @@ export function createGarden(canvas, opts = {}) {
     }
     function kindOf(code) {
         const info = SHOP[code];
+        if (code === "pedestrian") return "pedestrian";
         if (info?.animal) return "animal";
         if (isBuilding(code)) return "building";
         if (info?.station) return "station";
@@ -3415,7 +3451,6 @@ export function createGarden(canvas, opts = {}) {
         if (info?.terminal) return "terminal";
         if (code === "roundabout") return "roundabout";
         if (code === "sidewalk") return "sidewalk";
-        if (code === "pedestrian") return "pedestrian";
         if (code === "boat") return "boat";
         if (code === "crosswalk") return "crosswalk";
         if (isAttraction(code)) return "attraction";
@@ -3513,20 +3548,107 @@ export function createGarden(canvas, opts = {}) {
     }
 
     function randomAnimalPoint(w) {
-        if (w.kind === "pedestrian") {
-            const crossings = [...currentCells.entries()].filter(([, cell]) => cell.surface === "crosswalk");
-            if (crossings.length) {
-                const [key] = crossings[Math.floor(Math.random() * crossings.length)];
-                const [c, r] = key.split(":").map(Number);
-                return randomPointInCell(c, r);
-            }
-        }
         if (!w.home) return randomFieldPoint();
         w.region = reachableAnimalCells(w.home);
         const keys = [...w.region];
         if (!keys.length) return randomPointInCell(w.home.c, w.home.r);
         const [c, r] = keys[Math.floor(Math.random() * keys.length)].split(":").map(Number);
         return randomPointInCell(c, r);
+    }
+
+    function pedestrianPathNodes() {
+        const nodes = new Map();
+        for (const [key, cell] of currentCells) {
+            if (WALKWAY_SURFACES.has(cell.surface)) {
+                const [c, r] = key.split(":").map(Number);
+                nodes.set(key, { c, r });
+            }
+        }
+        let changed;
+        do {
+            changed = false;
+            for (const [key, cell] of currentCells) {
+                if (!cell.crosswalk || cell.surface !== "road" || nodes.has(key)) continue;
+                const [c, r] = key.split(":").map(Number);
+                const touchesPath = [
+                    [0, -1],
+                    [0, 1],
+                    [1, 0],
+                    [-1, 0],
+                ].some(([dc, dr]) => nodes.has(cellKey(c + dc, r + dr)));
+                if (touchesPath) {
+                    nodes.set(key, { c, r });
+                    changed = true;
+                }
+            }
+        } while (changed);
+        return nodes;
+    }
+
+    function targetNextPedestrianPathCell(w) {
+        const nodes = pedestrianPathNodes();
+        if (!nodes.size) return false;
+        if (w.home && !w.region) w.region = reachableAnimalCells(w.home);
+        const available = new Map([...nodes].filter(([key]) => !w.region || w.region.has(key)));
+        if (!available.size) return false;
+
+        const setTarget = (key) => {
+            const { c, r } = available.get(key);
+            w.target.set(worldX(c), TOP, worldZ(r));
+            w.timer = 60;
+        };
+        while (w.path?.length) {
+            const next = w.path.shift();
+            if (!available.has(next)) continue;
+            setTarget(next);
+            return true;
+        }
+
+        const currentKey = cellKey(colFromWorld(w.pos.x), rowFromWorld(w.pos.z));
+        if (!available.has(currentKey)) {
+            let nearestKey = null;
+            let nearestDistance = Infinity;
+            for (const [key, { c, r }] of available) {
+                const distance = Math.hypot(worldX(c) - w.pos.x, worldZ(r) - w.pos.z);
+                if (distance < nearestDistance) {
+                    nearestKey = key;
+                    nearestDistance = distance;
+                }
+            }
+            if (!nearestKey) return false;
+            setTarget(nearestKey);
+            return true;
+        }
+
+        const previous = new Map([[currentKey, null]]);
+        const queue = [currentKey];
+        for (let i = 0; i < queue.length; i++) {
+            const key = queue[i];
+            const { c, r } = available.get(key);
+            for (const [dc, dr] of [
+                [0, -1],
+                [0, 1],
+                [1, 0],
+                [-1, 0],
+            ]) {
+                const next = cellKey(c + dc, r + dr);
+                if (available.has(next) && !previous.has(next)) {
+                    previous.set(next, key);
+                    queue.push(next);
+                }
+            }
+        }
+        const destinations = [...previous.keys()].filter((key) => key !== currentKey);
+        if (!destinations.length) return false;
+        let destination = destinations[Math.floor(Math.random() * destinations.length)];
+        const route = [];
+        while (destination !== currentKey) {
+            route.unshift(destination);
+            destination = previous.get(destination);
+        }
+        w.path = route.slice(1);
+        setTarget(route[0]);
+        return true;
     }
 
     function resetAnimalWalkers() {
@@ -3563,6 +3685,8 @@ export function createGarden(canvas, opts = {}) {
             timer: 0,
             phase: Math.random() * 6,
             speed: isGnome ? 0.5 : 0.16 + Math.random() * 0.14,
+            pathWalker: code === "pedestrian" && Math.random() < PATH_WALKER_SHARE,
+            path: [],
             soundCd: 4 + Math.random() * 6,
             sleepBubble: null,
             hx: 1,
@@ -3626,6 +3750,7 @@ export function createGarden(canvas, opts = {}) {
     function pickWalkerTarget(w) {
         if (w.isGnome && isNight) return;
         if (w.isGnome && cottageSpot && Math.random() < 0.28) w.target.copy(cottageSpot);
+        else if (w.pathWalker && targetNextPedestrianPathCell(w)) return;
         else if (w.isAnimal) w.target.copy(randomAnimalPoint(w));
         else w.target.copy(randomFieldPoint());
         w.timer = w.isAnimal ? 5 + Math.random() * 7 : 4 + Math.random() * 5;
@@ -3761,6 +3886,10 @@ export function createGarden(canvas, opts = {}) {
     // What sits on a block — used as a reliable fallback when the small sprite
     // raycast misses. Skips vehicles (they roam away from their home cell).
     function occupantAt(col, row) {
+        const crosswalk = placedItems.find(
+            (it) => it.code === "crosswalk" && it.col === col && it.row === row,
+        );
+        if (crosswalk) return { kind: "item", it: crosswalk };
         for (const [wid, p] of plantsModel) if (p.col === col && p.row === row) return { kind: "plant", wordId: wid };
         for (const it of placedItems) {
             const isInsideBuilding =

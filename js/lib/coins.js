@@ -745,8 +745,8 @@ export const SHOP = {
         type: "decoration",
         cat: "paths",
         placeable: true,
-        surface: "crosswalk",
-        desc: "A marked crossing for pedestrians",
+        crosswalk: true,
+        desc: "Zebra crossing overlay for road tiles",
     },
     pedestrian: {
         name: "Pedestrian",
@@ -757,7 +757,7 @@ export const SHOP = {
         cat: "animals",
         walk: true,
         animal: true,
-        desc: "Walks around and uses crosswalks",
+        desc: "Mostly follows Sidewalks and Trails; some roam freely",
     },
 
     // --- Themes and boosters (cosmetic only — deliberately do NOT touch SRS/mastery) ---

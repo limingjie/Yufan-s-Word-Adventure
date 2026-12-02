@@ -27,18 +27,20 @@ groups on every edit (gardens are small; full rebuild is cheap).
 ## Ground surface, elevated track, and occupant
 
 Each block has one **ground surface** (`grass` default · `road` · `trail` · `sidewalk` · `rail` · `crossing` ·
-`fence` · `runway` · `ocean` · `beach` · `parking` · `roadbridge` · `railbridge` · `crosswalk` · `water`(pond) · `stone`(fountain)) and at most one **occupant** (`plant` ·
+`fence` · `runway` · `ocean` · `beach` · `parking` · `roadbridge` · `railbridge` · `water`(pond) · `stone`(fountain)) and at most one **occupant** (`plant` ·
 vehicle(`car`/`bike`/`bus`/`train`/`monorailtrain`/`traincar`/`privatejet`/`ferry`) · `structure` · `animal`). A **car/bike/bus needs a road** under it, a **train
 needs a rail**, a **monorail train needs monorail track**, and a **private jet needs runway**; a plant only grows on grass — so a plant must be **moved before**
 its block can become track/fence. `computeCells(skipRef)` derives the occupancy
 map for validation/render. Elevated **Monorail Track / Monorail Bridge** can overlay road and rail ground surfaces without replacing their vehicle routes; monorail routing is stored separately from the ground surface. Other ground surfaces remain exclusive — road, rail and
 fence never share a cell; the **`crossing` tile** is its own surface that *both*
 networks treat as drivable (cars/buses: road+crossing; trains: rail+crossing; jets: runway only — see
-`carries()`).
+`carries()`). **Crosswalks are a road overlay**: zebra markings sit on top of a road
+tile without replacing its surface or interrupting vehicle routes; the bars run
+parallel to the road.
 
 ## Placeable playset — Arrange mode
 
-The **Road / Trail / Sidewalk / Highway / Rail / Monorail Track / Monorail Bridge / Level-Crossing / 4-Way Roundabout / Fence / Runway Block / Ocean Block / Beach Block / Parking Lot / Road Bridge / Rail Bridge / Crosswalk / Transit Station / Monorail Station / Control Tower / Airport Terminal / Gas Station / Restaurant / Supermarket / School with Playground / Ferry Terminal / Basketball Court / City Hall / Church / Museum / Store / Library / Parkade / Street Label / Castle / Apartment Building / Mountain / Slide / Swing Set / Seesaw / Sandbox / Climbing Frame / Merry-Go-Round / Pendulum Ride / Roller Coaster / Car / Bike / Bus / Double-Decker Bus / Train / Monorail Train / Train Car / Private Jet / Boat / Ferry / Pedestrian** shop items are dragged
+The **Road / Trail / Sidewalk / Highway / Rail / Monorail Track / Monorail Bridge / Level-Crossing / 4-Way Roundabout / Fence / Runway Block / Ocean Block / Beach Block / Parking Lot / Road Bridge / Rail Bridge / Crosswalk Overlay / Transit Station / Monorail Station / Control Tower / Airport Terminal / Gas Station / Restaurant / Supermarket / School with Playground / Ferry Terminal / Basketball Court / City Hall / Church / Museum / Store / Library / Parkade / Street Label / Castle / Apartment Building / Mountain / Slide / Swing Set / Seesaw / Sandbox / Climbing Frame / Merry-Go-Round / Pendulum Ride / Roller Coaster / Car / Bike / Bus / Double-Decker Bus / Train / Monorail Train / Train Car / Private Jet / Boat / Ferry / Pedestrian** shop items are dragged
 onto chosen blocks:
 - Playground pieces occupy one grass block and use bright, rounded voxel models. The pendulum ride and roller coaster are intentionally compact background landmarks, keeping the garden's walking paths open rather than dominating the smaller equipment.
 - **🛒 Shop → buy** a placeable → it lands in the **tray** (now a **top sheet**,
@@ -71,8 +73,9 @@ onto chosen blocks:
   and Ferries sail across connected ocean cells. Road Bridges and Rail Bridges join only their matching network
   and must touch ocean cells. Cars may be placed on Parking Lots; each occupied parking space adds
   one derived coin to the wallet. Car paint is stable per purchased car (red, blue, or green).
-- **Pedestrians and crosswalks:** Pedestrians are persisted ground walkers. When Crosswalk tiles
-  exist, pedestrians choose them as destinations; crosswalks must be placed beside a road.
+- **Pedestrians and crosswalks:** Pedestrians are persisted ground walkers. About 85% follow
+  connected Sidewalk / Trail routes, using Crosswalk overlays to cross roads; the remaining
+  15% roam freely. Pedestrians can be placed on grass, Sidewalks, or Trails.
 - **Vehicles are voxel 3D models** (`buildCar`/`buildBike`/`buildBus`/`buildTrain`/`buildMonorailTrain`/`buildFerry`/`buildTrainCar`/`buildPrivateJet`, flat-colour boxes —
   no external assets) that **drive the connected network**: cars and the blue bus follow
   **road+crossing** cells, trains/train cars **rail+crossing** cells, monorail trains **monorail+monorail-bridge** cells (`carries()` predicate;
