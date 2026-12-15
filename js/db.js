@@ -8,7 +8,11 @@ import { getCurrentUser } from "./auth.js";
 import { nextLevel, nextReviewDate, intervalDays } from "./lib/srs.js";
 import { computeSunlight } from "./lib/growth.js";
 import { computeCoins, itemCost, isOneOffItem } from "./lib/coins.js";
-import { MISSION_NEW_WORDS, missionThreshold } from "./lib/missions.js";
+import {
+    DEFAULT_LEARNER_SETTINGS,
+    normalizeLearnerSettings,
+    missionThreshold,
+} from "./lib/missions.js";
 
 function localYMD(d) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -40,6 +44,80 @@ async function getTestCountsForUser(userId) {
         testsTaken: takenRes.count || 0,
         testsCorrect: correctRes.count || 0,
     };
+}
+
+const LEARNER_SETTINGS_COLUMNS =
+    "user_id, daily_new_words_target, daily_older_words_target, mission_pass_pct, updated_at, updated_by";
+
+function settingsToRow(settings) {
+    const fields = [
+        ["dailyNewWords", "daily_new_words_target", 1, 50],
+        ["dailyOlderWords", "daily_older_words_target", 0, 60],
+        ["missionPassPct", "mission_pass_pct", 50, 100],
+    ];
+    const row = {};
+    for (const [key, column, min, max] of fields) {
+        const value = settings?.[key];
+        if (!Number.isInteger(value) || value < min || value > max) {
+            throw new RangeError(`${key} must be an integer from ${min} to ${max}.`);
+        }
+        row[column] = value;
+    }
+    return row;
+}
+
+/** Return one learner's settings, defaulting when no row/table is available. */
+export async function getLearnerSettings(userId) {
+    if (!userId) {
+        const user = await getCurrentUser();
+        userId = user?.id;
+    }
+    if (!userId) return { ...DEFAULT_LEARNER_SETTINGS };
+
+    const { data, error } = await supabase
+        .from("learner_settings")
+        .select(LEARNER_SETTINGS_COLUMNS)
+        .eq("user_id", userId)
+        .maybeSingle();
+    if (error) {
+        console.error("Could not read learner settings; using defaults:", error);
+        return { ...DEFAULT_LEARNER_SETTINGS };
+    }
+    return normalizeLearnerSettings(data);
+}
+
+/** Fetch all requested settings in one query for the parent dashboard. */
+export async function getLearnerSettingsMap(userIds) {
+    const ids = [...new Set(userIds || [])];
+    const settingsById = new Map(ids.map((id) => [id, { ...DEFAULT_LEARNER_SETTINGS }]));
+    if (!ids.length) return settingsById;
+
+    const { data, error } = await supabase
+        .from("learner_settings")
+        .select(LEARNER_SETTINGS_COLUMNS)
+        .in("user_id", ids);
+    if (error) {
+        console.error("Could not read learner settings; using defaults:", error);
+        return settingsById;
+    }
+    for (const row of data || []) settingsById.set(row.user_id, normalizeLearnerSettings(row));
+    return settingsById;
+}
+
+/** Save settings as the authenticated parent; RLS independently enforces this. */
+export async function saveLearnerSettings(userId, settings) {
+    if (!userId) throw new Error("A learner is required.");
+    const user = await getCurrentUser();
+    if (!user) throw new Error("Not authenticated.");
+
+    const row = {
+        user_id: userId,
+        ...settingsToRow(settings),
+        updated_at: new Date().toISOString(),
+        updated_by: user.id,
+    };
+    const { error } = await supabase.from("learner_settings").upsert(row, { onConflict: "user_id" });
+    if (error) throw error;
 }
 
 // ============================================================================
@@ -232,9 +310,9 @@ export async function getWordsCount() {
  *   'all'   — all due words, today's new words first, capped at 30 (default)
  *   'new'   — only words created today that are due (uncapped)
  *   'curve' — only older due words (created before today), by memory curve,
- *             capped at 30
+ *             capped at the learner's older-word target
  */
-export async function getWordsForReviewToday(scope = "all") {
+export async function getWordsForReviewToday(scope = "all", olderTarget = DEFAULT_LEARNER_SETTINGS.dailyOlderWords) {
     const user = await getCurrentUser();
     if (!user) throw new Error("Not authenticated");
 
@@ -271,14 +349,15 @@ export async function getWordsForReviewToday(scope = "all") {
     }
 
     if (scope === "curve") {
-        // Older due words only, by memory curve (level ascending), capped at 30.
+        // Older due words only, by memory curve (level ascending), capped by the mission goal.
         return active
             .filter((row) => !isToday(row))
             .sort((a, b) => a.review_level - b.review_level)
-            .slice(0, 30);
+            .slice(0, olderTarget);
     }
 
-    // 'all' — priority within the 30-word daily cap:
+    // 'all' is free review, not a mission; keep its independent 30-word cap.
+    // Priority within that cap:
     // 1. New words (added today) first
     // 2. Higher levels ascending
     active.sort((a, b) => {
@@ -883,9 +962,9 @@ export async function getUserStreak() {
  *   spellingQuizCount — today's new words answered correctly in a spelling quiz today
  *   reviewsNewAcc/reviewsCurveAcc/meaningAcc/spellingAcc — % correct over attempts (null if none)
  *   newDue            — today's new words still due (not yet reviewed)
- *   curveDue          — older words still due, capped at 30
+ *   curveDue          — older words still due, capped at the learner's older-word target
  */
-export async function getDailyProgress(userId) {
+export async function getDailyProgress(userId, settings = DEFAULT_LEARNER_SETTINGS) {
     if (!userId) {
         const user = await getCurrentUser();
         userId = user?.id;
@@ -935,7 +1014,7 @@ export async function getDailyProgress(userId) {
 
     // Distinct words answered CORRECTLY today — a failed word does NOT count
     // toward a mission's goal, so getting things wrong lowers the numerator and
-    // the 85% completion threshold has to be earned.
+    // the learner's mission pass threshold has to be earned.
     const distinctCorrect = (type, pred = () => true) =>
         new Set(tests.filter((t) => t.test_type === type && t.correct && pred(t.word_id)).map((t) => t.word_id)).size;
 
@@ -989,7 +1068,10 @@ export async function getDailyProgress(userId) {
     // Still-due queues, split new vs curve.
     const due = (dueRes.data || []).filter((r) => r.words?.deleted_at == null);
     const newDue = due.filter((r) => localYMD(new Date(r.words.created_at)) === today).length;
-    const curveDue = Math.min(30, due.filter((r) => localYMD(new Date(r.words.created_at)) !== today).length);
+    const curveDue = Math.min(
+        settings.dailyOlderWords,
+        due.filter((r) => localYMD(new Date(r.words.created_at)) !== today).length,
+    );
 
     return {
         wordsAdded,
@@ -1044,7 +1126,7 @@ export async function getTodayAttemptCounts(testType) {
  * new-word practice missions were met. The "review older words" mission is
  * omitted from `coreDone` because its due-state can't be reconstructed.
  */
-export async function getMissionHistory(userId, days = 14) {
+export async function getMissionHistory(userId, days = 14, settings = DEFAULT_LEARNER_SETTINGS) {
     if (!userId) {
         const user = await getCurrentUser();
         userId = user?.id;
@@ -1113,10 +1195,10 @@ export async function getMissionHistory(userId, days = 14) {
                 .map((t) => t.word_id),
         ).size;
 
-        // Mirror buildMissions: 85% of each target counts as complete.
-        const practiceNeed = missionThreshold(wordsAdded);
+        // History is intentionally re-scored with current settings, not effective-dated settings.
+        const practiceNeed = missionThreshold(wordsAdded, settings.missionPassPct);
         const coreDone =
-            wordsAdded >= missionThreshold(MISSION_NEW_WORDS) &&
+            wordsAdded >= missionThreshold(settings.dailyNewWords, settings.missionPassPct) &&
             reviewsNew >= practiceNeed &&
             meaning >= practiceNeed &&
             spelling >= practiceNeed;

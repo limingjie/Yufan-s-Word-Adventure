@@ -1,10 +1,24 @@
 import { supabase } from '../js/supabase.js';
 import { getRankInfo } from '../js/lib/growth.js';
-import { getDailyProgress, getMissionHistory } from '../js/db.js';
-import { buildMissions, renderMissionList, allMissionsDone } from '../js/lib/missions.js';
+import {
+    getDailyProgress,
+    getMissionHistory,
+    getLearnerSettingsMap,
+    saveLearnerSettings,
+} from '../js/db.js';
+import {
+    buildMissions,
+    renderMissionList,
+    allMissionsDone,
+    missionThreshold,
+} from '../js/lib/missions.js';
 import { loadLearnersSorted, isInactive } from '../js/lib/parent-stats.js';
 
-export async function render(container) {
+let activityChart = null;
+
+export async function render(container, notice = null) {
+    activityChart?.destroy();
+    activityChart = null;
     container.innerHTML = `<div class="empty-state"><div class="empty-icon">⏳</div><p>Loading dashboard…</p></div>`;
 
     // Learners come back sorted by XP (then words) descending.
@@ -20,10 +34,11 @@ export async function render(container) {
         return;
     }
 
-    const dailies = await Promise.all(learners.map(l => getDailyProgress(l.id)));
+    const settingsById = await getLearnerSettingsMap(learners.map(l => l.id));
+    const dailies = await Promise.all(learners.map(l => getDailyProgress(l.id, settingsById.get(l.id))));
 
     const cardsHTML = learners.map((l, i) => {
-        const inner = learnerCardInner(l, dailies[i]);
+        const inner = learnerCardInner(l, dailies[i], settingsById.get(l.id), notice);
         if (isInactive(l.stats)) {
             // 0 XP or 0 words → collapsed; expand on demand.
             return `
@@ -63,17 +78,26 @@ export async function render(container) {
             </div>` : ''}
         </div>`;
 
-    attachHistoryToggles(container);
+    attachHistoryToggles(container, settingsById);
+    attachDailyGoalForms(container);
     if (activeLearners.length) loadChart(activeLearners);
 }
 
 // ── Learner card ────────────────────────────────────────────────────────────
 
-function learnerCardInner(l, daily) {
+function learnerCardInner(l, daily, settings, notice) {
     const s        = l.stats;
     const rank     = getRankInfo(s.sun);
-    const missions = buildMissions(daily);
+    const missions = buildMissions(daily, settings);
     const allDone  = allMissionsDone(missions);
+    const noticeText = notice?.learnerId === l.id ? notice.text : '';
+    const noticeColor = notice?.learnerId === l.id
+        ? (notice.kind === 'success' ? '#237a3b' : '#b42318')
+        : '#666';
+    const newId = `daily-new-${l.id}`;
+    const olderId = `daily-older-${l.id}`;
+    const passId = `daily-pass-${l.id}`;
+    const preview = goalPreview(settings);
 
     return `
         <div style="display:flex;align-items:center;gap:0.75rem;margin-bottom:1rem">
@@ -91,8 +115,100 @@ function learnerCardInner(l, daily) {
         </div>
         <div class="section-label">Today's Missions ${allDone ? '🎉' : ''}</div>
         ${renderMissionList(missions, { readOnly: true })}
+        <form class="daily-goals-form" data-id="${l.id}" style="margin-top:1rem;padding:1rem;border:1px solid #e8e8e8;border-radius:12px">
+            <h4 style="margin:0 0 0.75rem">Daily goals</h4>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:0.65rem">
+                <label for="${newId}" style="display:grid;gap:0.3rem;font-size:0.82rem;color:#555">
+                    New words/day
+                    <input id="${newId}" name="dailyNewWords" type="number" min="1" max="50" step="1" required value="${settings.dailyNewWords}"
+                           style="width:100%;min-height:42px;padding:0.55rem;border:1px solid #ccc;border-radius:8px;font:inherit">
+                </label>
+                <label for="${olderId}" style="display:grid;gap:0.3rem;font-size:0.82rem;color:#555">
+                    Older words/day
+                    <input id="${olderId}" name="dailyOlderWords" type="number" min="0" max="60" step="1" required value="${settings.dailyOlderWords}"
+                           style="width:100%;min-height:42px;padding:0.55rem;border:1px solid #ccc;border-radius:8px;font:inherit">
+                </label>
+                <label for="${passId}" style="display:grid;gap:0.3rem;font-size:0.82rem;color:#555">
+                    Pass rate %
+                    <input id="${passId}" name="missionPassPct" type="number" min="50" max="100" step="1" required value="${settings.missionPassPct}"
+                           style="width:100%;min-height:42px;padding:0.55rem;border:1px solid #ccc;border-radius:8px;font:inherit">
+                </label>
+            </div>
+            <div class="daily-goals-preview" aria-live="polite" style="font-size:0.82rem;color:#555;margin-top:0.65rem">${preview}</div>
+            <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-top:0.65rem">
+                <button type="submit" class="btn btn-primary btn-sm">Save goals</button>
+                <span class="daily-goals-status" role="status" aria-live="polite" style="font-size:0.82rem;color:${noticeColor}">${esc(noticeText)}</span>
+            </div>
+            <p style="font-size:0.75rem;color:#888;margin:0.65rem 0 0">Applies today immediately. History is re-scored with current goals.</p>
+        </form>
         <button class="history-toggle btn btn-secondary btn-sm" data-id="${l.id}" style="margin-top:0.75rem;font-size:0.8rem">📜 View mission history ▾</button>
         <div class="history-panel" id="history-${l.id}" style="display:none;margin-top:0.5rem"></div>`;
+}
+
+function goalPreview(settings) {
+    const newPass = missionThreshold(settings.dailyNewWords, settings.missionPassPct);
+    if (settings.dailyOlderWords === 0) {
+        return `Pass: ${newPass} of ${settings.dailyNewWords} new · older practice off`;
+    }
+    const olderPass = missionThreshold(settings.dailyOlderWords, settings.missionPassPct);
+    return `Pass: ${newPass} of ${settings.dailyNewWords} new · ${olderPass} of ${settings.dailyOlderWords} older`;
+}
+
+function attachDailyGoalForms(container) {
+    container.querySelectorAll('.daily-goals-form').forEach(form => {
+        const preview = form.querySelector('.daily-goals-preview');
+        const status = form.querySelector('.daily-goals-status');
+        const fields = {
+            dailyNewWords: form.elements.namedItem('dailyNewWords'),
+            dailyOlderWords: form.elements.namedItem('dailyOlderWords'),
+            missionPassPct: form.elements.namedItem('missionPassPct'),
+        };
+        const values = () => ({
+            dailyNewWords: fields.dailyNewWords.valueAsNumber,
+            dailyOlderWords: fields.dailyOlderWords.valueAsNumber,
+            missionPassPct: fields.missionPassPct.valueAsNumber,
+        });
+        const valid = ({ dailyNewWords, dailyOlderWords, missionPassPct }) =>
+            Number.isInteger(dailyNewWords) && dailyNewWords >= 1 && dailyNewWords <= 50 &&
+            Number.isInteger(dailyOlderWords) && dailyOlderWords >= 0 && dailyOlderWords <= 60 &&
+            Number.isInteger(missionPassPct) && missionPassPct >= 50 && missionPassPct <= 100;
+
+        form.addEventListener('input', () => {
+            const settings = values();
+            preview.textContent = valid(settings)
+                ? goalPreview(settings)
+                : 'Enter whole numbers within the allowed ranges.';
+            status.textContent = '';
+        });
+
+        form.addEventListener('submit', async event => {
+            event.preventDefault();
+            const settings = values();
+            if (!valid(settings)) {
+                status.textContent = 'Check the values and try again.';
+                status.style.color = '#b42318';
+                return;
+            }
+
+            const button = form.querySelector('button[type="submit"]');
+            button.disabled = true;
+            status.style.color = '#666';
+            status.textContent = 'Saving…';
+            try {
+                await saveLearnerSettings(form.dataset.id, settings);
+                await render(container, {
+                    learnerId: form.dataset.id,
+                    text: 'Saved. Goals are active today.',
+                    kind: 'success',
+                });
+            } catch (error) {
+                status.textContent = `Could not save goals: ${error.message || error}`;
+                status.style.color = '#b42318';
+            } finally {
+                button.disabled = false;
+            }
+        });
+    });
 }
 
 function avatarHTML(l, size) {
@@ -103,7 +219,7 @@ function avatarHTML(l, size) {
 
 // ── Mission history (lazy-loaded per learner) ───────────────────────────────
 
-function attachHistoryToggles(container) {
+function attachHistoryToggles(container, settingsById) {
     container.querySelectorAll('.history-toggle').forEach(btn => {
         btn.addEventListener('click', async () => {
             const panel = document.getElementById(`history-${btn.dataset.id}`);
@@ -118,7 +234,7 @@ function attachHistoryToggles(container) {
             panel.style.display = 'block';
             if (!panel.dataset.loaded) {
                 panel.innerHTML = `<p style="color:#999;font-size:0.82rem;margin:0.25rem 0">Loading…</p>`;
-                const history = await getMissionHistory(btn.dataset.id, 14);
+                const history = await getMissionHistory(btn.dataset.id, 14, settingsById.get(btn.dataset.id));
                 panel.innerHTML = renderHistory(history);
                 panel.dataset.loaded = '1';
             }
@@ -185,7 +301,8 @@ async function loadChart(learners) {
     const ctx = document.getElementById('activityCanvas');
     if (!ctx) return;
 
-    new Chart(ctx, {
+    activityChart?.destroy();
+    activityChart = new Chart(ctx, {
         type: 'line',
         data: { labels, datasets },
         options: {

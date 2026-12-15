@@ -6,12 +6,13 @@ import {
     buyGardenItem,
     completeReview,
     getTodayAttemptCounts,
+    getLearnerSettings,
 } from "../js/db.js";
 import { runAfterActivity } from "../js/lib/awards.js";
 import { celebrateEvents, comboPopup } from "../js/lib/celebrate.js";
+import { DEFAULT_LEARNER_SETTINGS, missionThreshold } from "../js/lib/missions.js";
 
 const FALLBACK_WORDS = ["curious", "adventure", "brilliant", "mysterious", "eloquent"];
-const QUIZ_SIZE = 15;
 
 // Daily practice cap: a word can be quizzed at most this many times per day in a
 // given modality. Past the cap it drops out of the deck — this throttles the
@@ -41,13 +42,12 @@ function renderCapReached(container, label) {
         </div>`;
 }
 
-// Quiz deck size: normally 15, but if more than 15 new words were added today the
-// deck grows to cover ALL of today's new words (so the practice missions, whose
-// target scales with today's words, can actually be completed).
-function deckSizeFor(words) {
+// Quiz deck size starts at the learner's new-word goal, but grows to cover ALL
+// of today's new words so the practice missions can still be completed.
+function deckSizeFor(words, settings) {
     const today = localYMD(new Date());
     const newToday = words.filter((w) => w.created_at && localYMD(new Date(w.created_at)) === today).length;
-    return Math.max(QUIZ_SIZE, newToday);
+    return Math.max(settings.dailyNewWords, newToday);
 }
 
 function localYMD(d) {
@@ -65,7 +65,7 @@ function wordsCreatedToday(words) {
 
 export async function render(container) {
     // Deck is ordered today's-words-first, then by memory curve (getPrioritizedWords).
-    const allWords = await getPrioritizedWords();
+    const [settings, allWords] = await Promise.all([getLearnerSettings(), getPrioritizedWords()]);
 
     if (allWords.length === 0) {
         container.innerHTML = `
@@ -86,10 +86,10 @@ export async function render(container) {
         const todayRows = await getWordsForReviewToday("new");
         const todayWords = todayRows.map((row) => row.words).filter(Boolean);
         if (presetMode === "meaning") {
-            await startMeaning(container, todayWords, { deck: todayWords });
+            await startMeaning(container, todayWords, { deck: todayWords, settings });
             return;
         }
-        await startSpelling(container, todayWords, { deck: todayWords });
+        await startSpelling(container, todayWords, { deck: todayWords, settings });
         return;
     }
 
@@ -110,8 +110,8 @@ export async function render(container) {
             </div>
         </div>`;
 
-    document.getElementById("meaningBtn").addEventListener("click", () => startMeaning(container, allWords));
-    document.getElementById("spellingBtn").addEventListener("click", () => startSpelling(container, allWords));
+    document.getElementById("meaningBtn").addEventListener("click", () => startMeaning(container, allWords, { settings }));
+    document.getElementById("spellingBtn").addEventListener("click", () => startSpelling(container, allWords, { settings }));
 }
 
 // ============================================================================
@@ -168,6 +168,7 @@ export function makeWallet(startBalance) {
 //   advanceSrs   also move each word along the SRS ladder (older-word drill only)
 //   onComplete   called with { score, total, maxCombo } instead of the result screen
 export async function startMeaning(container, allWords, opts = {}) {
+    const settings = opts.settings || DEFAULT_LEARNER_SETTINGS;
     const todayDeck = wordsCreatedToday(allWords);
     if (opts.todayOnly) allWords = todayDeck;
     // allWords is pre-ordered today-first then by memory curve — keep that order.
@@ -176,14 +177,14 @@ export async function startMeaning(container, allWords, opts = {}) {
     if (!deck && opts.todayOnly) {
         // The daily mission must cover every word added today. The attempt cap
         // applies to the free-form selector, not to this fixed mission deck.
-        deck = allWords.slice(0, deckSizeFor(allWords));
+        deck = allWords.slice(0, deckSizeFor(allWords, settings));
     } else if (!deck) {
         const pool = await uncappedDeck(allWords, "meaning");
         if (pool.length === 0) {
             renderCapReached(container, "meaning");
             return;
         }
-        deck = pool.slice(0, deckSizeFor(pool));
+        deck = pool.slice(0, deckSizeFor(pool, settings));
     }
     let idx = 0,
         score = 0,
@@ -280,8 +281,8 @@ export async function startMeaning(container, allWords, opts = {}) {
                     if (idx < deck.length) renderQ();
                     else if (opts.onComplete) opts.onComplete({ score, total: deck.length, maxCombo });
                     else
-                        showResult(container, score, deck.length, "meaning", maxCombo, wallet.spent, () =>
-                            startMeaning(container, allWords, { ...opts, deck }),
+                        showResult(container, score, deck.length, "meaning", maxCombo, wallet.spent, settings, () =>
+                            startMeaning(container, allWords, { ...opts, deck, settings }),
                         );
                 }, 900);
             });
@@ -368,6 +369,7 @@ function buildOptions(word, allWords) {
 
 // opts: same shape as startMeaning (deck / wallet / advanceSrs / onComplete).
 export async function startSpelling(container, allWords, opts = {}) {
+    const settings = opts.settings || DEFAULT_LEARNER_SETTINGS;
     const todayDeck = wordsCreatedToday(allWords);
     if (opts.todayOnly) allWords = todayDeck;
     // For mission/selector decks, drop words that already hit today's cap.
@@ -377,7 +379,7 @@ export async function startSpelling(container, allWords, opts = {}) {
         renderCapReached(container, "spelling");
         return;
     }
-    const deck = opts.deck || opts.todayOnly ? eligible : eligible.slice(0, deckSizeFor(eligible));
+    const deck = opts.deck || opts.todayOnly ? eligible : eligible.slice(0, deckSizeFor(eligible, settings));
     let idx = 0,
         score = 0,
         combo = 0,
@@ -531,8 +533,8 @@ export async function startSpelling(container, allWords, opts = {}) {
                 if (idx < deck.length) renderQ();
                 else if (opts.onComplete) opts.onComplete({ score, total: deck.length, maxCombo });
                 else
-                    showResult(container, score, deck.length, "spelling", maxCombo, wallet.spent, () =>
-                        startSpelling(container, allWords, { ...opts, deck }),
+                    showResult(container, score, deck.length, "spelling", maxCombo, wallet.spent, settings, () =>
+                        startSpelling(container, allWords, { ...opts, deck, settings }),
                     );
             }, 1100);
         }
@@ -585,10 +587,11 @@ function letterBoxesHtml(word) {
 // Result screen
 // ============================================================================
 
-async function showResult(container, score, total, mode, maxCombo = 0, hintsSpent = 0, onRedo = null) {
+async function showResult(container, score, total, mode, maxCombo = 0, hintsSpent = 0, settings = DEFAULT_LEARNER_SETTINGS, onRedo = null) {
     const pct = Math.round((score / total) * 100);
     const perfect = score === total && total > 0;
-    const passed = score >= Math.ceil(total * 0.85);
+    const requiredCorrect = missionThreshold(total, settings.missionPassPct);
+    const passed = score >= requiredCorrect;
     const trophy = pct >= 80 ? "🌟" : pct >= 50 ? "👍" : "💪";
 
     const result = await runAfterActivity({
@@ -613,7 +616,7 @@ async function showResult(container, score, total, mode, maxCombo = 0, hintsSpen
             <div style="font-size:3rem;margin-bottom:1rem">${trophy}</div>
             <h2>${passed ? "Quiz Passed!" : "Keep Practising"}</h2>
             <p style="font-size:1.15rem;color:#666;margin:0.75rem 0">${score} / ${total} correct (${pct}%)</p>
-            ${!passed ? `<p style="color:#666;margin:0.5rem 0">You need ${Math.ceil(total * 0.85)} correct answers to complete today's mission.</p>` : ""}
+            ${!passed ? `<p style="color:#666;margin:0.5rem 0">You need ${requiredCorrect} correct answers to complete today's mission.</p>` : ""}
             ${netCoins > 0 ? `<p class="session-coins">🪙 +${netCoins} coins earned!</p>` : ""}
             ${hintsSpent > 0 ? `<p style="font-size:0.85rem;color:#999;margin:0">💡 ${hintsSpent} coin${hintsSpent === 1 ? "" : "s"} spent on hints</p>` : ""}
             <div style="display:flex;gap:0.75rem;justify-content:center;margin-top:1.5rem;flex-wrap:wrap">

@@ -35,23 +35,23 @@ reschedules the word. Quiz pages take `advanceSrs` for this (`pages/quiz.js`).
 
 ## Daily Missions
 
-Defined in `js/lib/missions.js`; progress data comes from `db.getDailyProgress(userId)`. Shown interactively on `#/learner/home` and read-only on the parent dashboard (`renderMissionList(missions, { readOnly: true })`).
+Defined in `js/lib/missions.js`; progress data comes from `db.getDailyProgress(userId, settings)`. The parent sets each learner's daily new-word target (1–50, default 15), older-word target (0–60, default 30), and pass rate (50–100%, default 85%) in the dashboard. Changes apply immediately, including to today's progress. Shown interactively on `#/learner/home` and read-only on the parent dashboard (`renderMissionList(missions, { readOnly: true })`).
 
-Five missions per day (`MISSION_NEW_WORDS = 15`, `MISSION_REVIEW_CURVE = 30`):
+Five missions per day:
 
-1. **Add 15 new words** — always unlocked.
+1. **Add the learner's daily new-word target** — always unlocked (default 15).
 2. **Review today's new words** ┐
 3. **Meaning quiz (today's words)** ├─ unlock once mission 1 is met; targets scale to the number of words added today.
 4. **Spelling quiz (today's words)** ┘
-5. **Practice older words** — always unlocked; the older-word **mixed drill** (see below); target is min(30, still-due curve words).
+5. **Practice older words** — always unlocked unless the parent sets the target to 0; the older-word **mixed drill** (see below); target is min(learner's older-word target, still-due curve words), default cap 30.
 
-Missions 2–4 only count `test_results` rows for **today's** new words (mission 2 via `test_type = 'review'`, missions 3–4 via `'meaning'`/`'spelling'`). Mission 5 counts **older** words (created before today) answered correctly in **any** of the three modalities — `getDailyProgress.reviewsCurveDone` is the distinct-older-word union across `review`/`meaning`/`spelling`. The progress number is always **distinct words answered *correctly* today** — a wrong answer does not advance the goal, so failing words lowers the count and the 85% threshold has to be earned.
+Missions 2–4 only count `test_results` rows for **today's** new words (mission 2 via `test_type = 'review'`, missions 3–4 via `'meaning'`/`'spelling'`). Mission 5 counts **older** words (created before today) answered correctly in **any** of the three modalities — `getDailyProgress.reviewsCurveDone` is the distinct-older-word union across `review`/`meaning`/`spelling`. The progress number is always **distinct words answered *correctly* today** — a wrong answer does not advance the goal. Completion uses `ceil(target × pass rate / 100)`; with an older-word target of 0, mission 5 is disabled and labeled "Turned off by parent".
 
 ### Older-word mixed drill (mission 5)
 
-`pages/curve-drill.js` (route `#/learner/curve-drill`, no nav tab — reached from the mission card). It pulls the SRS-due older words (`getWordsForReviewToday('curve')`, capped at 30), **round-robins** them across three back-to-back phases — flashcard review → meaning quiz → spelling quiz (≈10/10/10, balanced even when fewer are due, e.g. 12 → 4/4/4) — and shows **one** result screen with a single `runAfterActivity` for the whole drill. A shared coin wallet carries hint spending across phases. Every phase runs with `advanceSrs`, so each due word climbs the ladder once. The drill reuses the same renderers as the standalone pages: `runReviewSession` (exported from `pages/review.js`) and `startMeaning`/`startSpelling` (exported from `pages/quiz.js`, which take an injected `deck` + `wallet` + `advanceSrs` + `onComplete`).
+`pages/curve-drill.js` (route `#/learner/curve-drill`, no nav tab — reached from the mission card). It pulls the SRS-due older words (`getWordsForReviewToday('curve', olderTarget)`, capped by the learner's goal), **round-robins** them across three back-to-back phases — flashcard review → meaning quiz → spelling quiz — and shows **one** result screen with a single `runAfterActivity` for the whole drill. A shared coin wallet carries hint spending across phases. Every phase runs with `advanceSrs`, so each due word climbs the ladder once. The drill reuses the same renderers as the standalone pages: `runReviewSession` (exported from `pages/review.js`) and `startMeaning`/`startSpelling` (exported from `pages/quiz.js`, which take an injected `deck` + `wallet` + `advanceSrs` + `onComplete`).
 
-**Completion threshold: 85%.** A mission is "done" once `current >= ceil(target × MISSION_TARGET_PCT)` (`MISSION_TARGET_PCT = 0.85`, exported from `missions.js` as `missionThreshold(target)`) — a little slack so a missed word or two doesn't block the day. The displayed target stays the full number; the progress bar snaps to full when the 85% mark is reached. The rule is applied in `buildMissions` (learner home + parent dashboard share it, so the view is identical) and mirrored in `getMissionHistory`'s `coreDone`.
+**Completion threshold:** A mission is "done" once `current >= ceil(target × missionPassPct / 100)` (default 85%, via `missionThreshold(target, passPct)`) — a little slack so a missed word or two doesn't block the day. The displayed target stays the full number; the progress bar snaps to full when the pass mark is reached. The rule is applied in `buildMissions` (learner home + parent dashboard share it, so the view is identical) and mirrored in `getMissionHistory`'s `coreDone`.
 
 **Per-mission color (themed).** Each card is tinted by its `data-key` via a `--mc` CSS variable (left accent stripe + icon chip + progress bar): add = blue, reviewNew = teal, meaning = rose, spelling = orange, reviewCurve = green. The `.mission-card[data-key]` attribute selector outranks the state classes so the stripe keeps its color in every state.
 
@@ -59,7 +59,7 @@ Missions 2–4 only count `test_results` rows for **today's** new words (mission
 
 ### Mission history (parent dashboard)
 
-`db.getMissionHistory(userId, days = 14)` returns one row per day (newest first) reconstructed from `words.created_at` and `test_results`: `{ date, wordsAdded, reviewsNew, reviewsCurve, meaning, spelling, totalTests, hasActivity, coreDone }`. Each parent dashboard card has a lazy-loaded "View mission history" toggle that renders the days with activity.
+`db.getMissionHistory(userId, days = 14, settings)` returns one row per day (newest first) reconstructed from `words.created_at` and `test_results`: `{ date, wordsAdded, reviewsNew, reviewsCurve, meaning, spelling, totalTests, hasActivity, coreDone }`. Each parent dashboard card has a lazy-loaded "View mission history" toggle that renders the days with activity. History is re-scored with the learner's **current** goals; settings are not effective-dated, so past completion marks may change when a parent edits goals.
 
 `coreDone` reflects the add goal **plus** the three new-word practice missions only — the "review older words" mission is excluded because its point-in-time due-state can't be reconstructed historically.
 
@@ -69,7 +69,7 @@ Missions 2–4 only count `test_results` rows for **today's** new words (mission
 
 Every review and quiz session shows a **live accuracy rate** in the in-session header (e.g. `7 correct · 88%`, computed from answers so far), and the completion screen shows the final `X / Y correct (pct%)`.
 
-**Deck size:** a quiz is normally 15 words, but if more than 15 new words were added today the deck grows to cover **all** of today's new words (`deckSizeFor()` = `max(15, newWordsToday)`), so the day's practice missions stay completable. Review scope `'new'` is already uncapped (`getWordsForReviewToday('new')`); the `'curve'`/`'all'` review queues stay capped at 30.
+**Deck size:** the free quiz deck starts at the learner's daily new-word target (default 15), but if more new words were added today the deck grows to cover **all** of them (`deckSizeFor()` = `max(dailyNewWordsTarget, newWordsToday)`), so the day's practice missions stay completable. Review scope `'new'` is uncapped (`getWordsForReviewToday('new')`); `'curve'` is capped by the learner's older-word target, while free-review scope `'all'` retains its independent 30-word cap.
 
 **Daily practice cap (anti-grind):** in the meaning/spelling selector & mission decks, a word that's already been quizzed `DAILY_QUIZ_CAP = 5` times **today in that modality** drops out of the deck (`db.getTodayAttemptCounts(testType)` → filter in `startMeaning`/`startSpelling` when no `opts.deck`). When everything is capped, the quiz shows a "Great practising!" screen pointing to the older-word drill. This throttles the "re-quiz the same words to farm coins" loop **without touching the coin formula** — coins are still earned per attempt (Decision 13 intact); there are simply fewer attempts to make. Flashcard *review* needs no cap: a rating advances SRS and pushes `next_review_date` out, so each word self-limits to ~once/day. The older-word drill passes its own `opts.deck` (SRS-due words, also ~once/day) and is exempt.
 

@@ -15,60 +15,88 @@
 // Mission 5 is the older-word mixed drill (pages/curve-drill.js): the SRS-due
 // backlog of earlier words, practiced ~10/10/10 across review/meaning/spelling.
 // Its progress = distinct older words answered correctly today in ANY of those
-// three modalities (getDailyProgress.reviewsCurveDone), capped at 30.
+// three modalities (getDailyProgress.reviewsCurveDone).
 
-export const MISSION_NEW_WORDS    = 15;
-export const MISSION_REVIEW_CURVE = 30;
+export const DEFAULT_LEARNER_SETTINGS = Object.freeze({
+    dailyNewWords: 15,
+    dailyOlderWords: 30,
+    missionPassPct: 85,
+});
 
-// A mission counts as complete once 85% of its daily target is reached — a
-// little slack so a missed word or two doesn't block the day. Same rule applies
-// everywhere (learner home, parent dashboard, mission history).
-export const MISSION_TARGET_PCT = 0.85;
+const SETTING_RANGES = Object.freeze({
+    dailyNewWords: [1, 50],
+    dailyOlderWords: [0, 60],
+    missionPassPct: [50, 100],
+});
+
+/** Normalize settings returned by the learner_settings table. */
+export function normalizeLearnerSettings(row) {
+    const columns = {
+        dailyNewWords: 'daily_new_words_target',
+        dailyOlderWords: 'daily_older_words_target',
+        missionPassPct: 'mission_pass_pct',
+    };
+    const settings = {};
+    for (const [key, column] of Object.entries(columns)) {
+        const value = row?.[column];
+        const [min, max] = SETTING_RANGES[key];
+        settings[key] = Number.isInteger(value) && value >= min && value <= max
+            ? value
+            : DEFAULT_LEARNER_SETTINGS[key];
+    }
+    return settings;
+}
 
 /** Words needed to complete a mission whose full target is `target`. */
-export function missionThreshold(target) {
-    return target > 0 ? Math.ceil(target * MISSION_TARGET_PCT) : 0;
+export function missionThreshold(target, passPct = DEFAULT_LEARNER_SETTINGS.missionPassPct) {
+    return target > 0 ? Math.ceil(target * passPct / 100) : 0;
 }
 
 /**
  * Build the 5 mission descriptors from a getDailyProgress() result.
  * Each descriptor carries its own `done` and `locked` state.
  */
-export function buildMissions(daily) {
-    const mission1Done   = daily.wordsAdded >= missionThreshold(MISSION_NEW_WORDS);
+export function buildMissions(daily, settings = DEFAULT_LEARNER_SETTINGS) {
+    const mission1Done   = daily.wordsAdded >= missionThreshold(settings.dailyNewWords, settings.missionPassPct);
     const practiceTarget = daily.wordsAdded;              // scales with today's words
-    const curveTarget    = Math.min(MISSION_REVIEW_CURVE, daily.reviewsCurveDone + daily.curveDue);
+    const curveTarget    = Math.min(settings.dailyOlderWords, daily.reviewsCurveDone + daily.curveDue);
+    const threshold      = (target) => missionThreshold(target, settings.missionPassPct);
 
     return [
         {
-            key: 'add', icon: '📚', title: `Add ${MISSION_NEW_WORDS} new words`,
-            current: daily.wordsAdded, target: MISSION_NEW_WORDS,
+            key: 'add', icon: '📚', title: `Add ${settings.dailyNewWords} new words`,
+            current: daily.wordsAdded, target: settings.dailyNewWords,
             done: mission1Done, locked: false, cta: 'Add words',
         },
         {
             key: 'reviewNew', icon: '💧', title: "Review today's new words",
+            unlockTarget: settings.dailyNewWords,
             current: daily.reviewsNewDone, target: practiceTarget, accuracy: daily.reviewsNewAcc, attempts: daily.reviewsNewTries,
-            done: mission1Done && daily.reviewsNewDone >= missionThreshold(practiceTarget),
+            done: mission1Done && daily.reviewsNewDone >= threshold(practiceTarget),
             locked: !mission1Done, cta: 'Start review',
         },
         {
             key: 'meaning', icon: '📖', title: 'Meaning quiz', subtitleSuffix: "(today's words)",
+            unlockTarget: settings.dailyNewWords,
             current: daily.meaningQuizCount, target: practiceTarget, accuracy: daily.meaningAcc, attempts: daily.meaningTries,
-            done: mission1Done && daily.meaningQuizCount >= missionThreshold(practiceTarget),
+            done: mission1Done && daily.meaningQuizCount >= threshold(practiceTarget),
             locked: !mission1Done, cta: 'Start quiz',
         },
         {
             key: 'spelling', icon: '✍️', title: 'Spelling quiz', subtitleSuffix: "(today's words)",
+            unlockTarget: settings.dailyNewWords,
             current: daily.spellingQuizCount, target: practiceTarget, accuracy: daily.spellingAcc, attempts: daily.spellingTries,
-            done: mission1Done && daily.spellingQuizCount >= missionThreshold(practiceTarget),
+            done: mission1Done && daily.spellingQuizCount >= threshold(practiceTarget),
             locked: !mission1Done, cta: 'Start quiz',
         },
         {
-            key: 'reviewCurve', icon: '🔁', title: 'Practice older words', subtitleSuffix: '(review + quiz)',
+            key: 'reviewCurve', icon: '🔁', title: 'Practice older words',
+            subtitleSuffix: settings.dailyOlderWords === 0 ? '' : '(review + quiz)',
             current: daily.reviewsCurveDone, attempts: daily.reviewsCurveTries,
             target: curveTarget, accuracy: daily.reviewsCurveAcc,
-            done: daily.curveDue === 0 || daily.reviewsCurveDone >= missionThreshold(curveTarget),
-            locked: false, cta: 'Start drill', emptyLabel: 'Nothing due yet',
+            done: settings.dailyOlderWords === 0 || daily.curveDue === 0 || daily.reviewsCurveDone >= threshold(curveTarget),
+            locked: false, disabled: settings.dailyOlderWords === 0, cta: 'Start drill',
+            emptyLabel: settings.dailyOlderWords === 0 ? 'Turned off by parent' : 'Nothing due yet',
         },
     ];
 }
@@ -104,7 +132,8 @@ function missionCard(m, i, activeIndex, readOnly) {
     const titleHtml = m.title + (m.subtitleSuffix ? ` <span class="mission-suffix">${m.subtitleSuffix}</span>` : '');
 
     let subtitle;
-    if (m.locked)            subtitle = `Add ${MISSION_NEW_WORDS} words first`;
+    if (m.disabled)          subtitle = m.emptyLabel;
+    else if (m.locked)       subtitle = `Add ${m.unlockTarget} words first`;
     else if (m.done)         subtitle = m.target > 0 ? `Done — ${m.current} / ${m.target} ✨` : 'All caught up ✨';
     else if (m.target === 0) subtitle = m.emptyLabel || '—';
     else                     subtitle = `${m.current} / ${m.target}`;
@@ -122,7 +151,7 @@ function missionCard(m, i, activeIndex, readOnly) {
 
     // Locked or read-only cards are non-interactive divs; only active/available
     // learner cards are real buttons.
-    const interactive = !readOnly && !m.locked;
+    const interactive = !readOnly && !m.locked && !m.disabled;
     const tag = interactive ? 'button' : 'div';
     const typeAttr = interactive ? ' type="button"' : '';
 

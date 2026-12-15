@@ -48,6 +48,80 @@ CREATE POLICY "users_update_own_profile"
   ON profiles FOR UPDATE
   USING (id = auth.uid());
 
+CREATE OR REPLACE FUNCTION public.is_parent()
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+  SELECT EXISTS (SELECT 1 FROM public.profiles WHERE id = auth.uid() AND role = 'parent');
+$$;
+REVOKE ALL ON FUNCTION public.is_parent() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.is_parent() TO authenticated;
+
+DROP POLICY IF EXISTS "users_update_own_profile" ON profiles;
+CREATE POLICY "users_update_own_profile"
+  ON profiles FOR UPDATE
+  USING (id = auth.uid())
+  WITH CHECK (
+    id = auth.uid()
+    AND (
+      (role = 'parent' AND public.is_parent())
+      OR (role = 'learner' AND NOT public.is_parent())
+    )
+  );
+
+DROP POLICY IF EXISTS "parent_select_learner_profiles" ON profiles;
+CREATE POLICY "parent_select_learner_profiles"
+  ON profiles FOR SELECT
+  USING (role = 'learner' AND public.is_parent());
+
+-- ============================================================================
+-- 1A. LEARNER_SETTINGS
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS learner_settings (
+  user_id                   uuid PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+  daily_new_words_target    int NOT NULL DEFAULT 15 CHECK (daily_new_words_target BETWEEN 1 AND 50),
+  daily_older_words_target  int NOT NULL DEFAULT 30 CHECK (daily_older_words_target BETWEEN 0 AND 60),
+  mission_pass_pct          int NOT NULL DEFAULT 85 CHECK (mission_pass_pct BETWEEN 50 AND 100),
+  updated_at                timestamptz DEFAULT now(),
+  updated_by                uuid REFERENCES profiles(id) ON DELETE SET NULL
+);
+
+ALTER TABLE learner_settings ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "learner_settings_select_own_or_parent" ON learner_settings;
+CREATE POLICY "learner_settings_select_own_or_parent"
+  ON learner_settings FOR SELECT
+  USING (
+    user_id = auth.uid()
+    OR EXISTS (SELECT 1 FROM profiles WHERE id = auth.uid() AND role = 'parent')
+  );
+
+DROP POLICY IF EXISTS "learner_settings_parent_insert" ON learner_settings;
+CREATE POLICY "learner_settings_parent_insert"
+  ON learner_settings FOR INSERT
+  WITH CHECK (
+    EXISTS (SELECT 1 FROM profiles WHERE id = auth.uid() AND role = 'parent')
+    AND EXISTS (SELECT 1 FROM profiles WHERE id = user_id AND role = 'learner')
+    AND updated_by = auth.uid()
+  );
+
+DROP POLICY IF EXISTS "learner_settings_parent_update" ON learner_settings;
+CREATE POLICY "learner_settings_parent_update"
+  ON learner_settings FOR UPDATE
+  USING (
+    EXISTS (SELECT 1 FROM profiles WHERE id = auth.uid() AND role = 'parent')
+    AND EXISTS (SELECT 1 FROM profiles WHERE id = user_id AND role = 'learner')
+  )
+  WITH CHECK (
+    EXISTS (SELECT 1 FROM profiles WHERE id = auth.uid() AND role = 'parent')
+    AND EXISTS (SELECT 1 FROM profiles WHERE id = user_id AND role = 'learner')
+    AND updated_by = auth.uid()
+  );
+
 -- ============================================================================
 -- 2. WORDS
 -- ============================================================================

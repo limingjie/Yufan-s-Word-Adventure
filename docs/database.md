@@ -23,6 +23,34 @@ created_at    timestamptz DEFAULT now()
 updated_at    timestamptz DEFAULT now()
 ```
 
+Parents can read learner profile rows regardless of `is_public`; this keeps
+private leaderboard settings from hiding a learner from the parent dashboard.
+The `parent_select_learner_profiles` policy uses the RLS-safe `is_parent()`
+helper. The self-update policy also preserves the caller's current role, so a
+learner cannot self-promote to parent and bypass parent-only policies.
+
+### `learner_settings` (per-learner daily goals)
+```sql
+user_id                   uuid PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE
+daily_new_words_target    int NOT NULL DEFAULT 15 CHECK (1..50)
+daily_older_words_target  int NOT NULL DEFAULT 30 CHECK (0..60)
+mission_pass_pct          int NOT NULL DEFAULT 85 CHECK (50..100)
+updated_at                timestamptz DEFAULT now()
+updated_by                uuid REFERENCES profiles(id) ON DELETE SET NULL
+```
+
+RLS permits learners to read only their own settings. A parent can read learner
+settings and insert/update settings only for profiles whose role is `learner`;
+the write policies require `updated_by = auth.uid()`. There is no DELETE
+policy. Missing rows use defaults. The application also falls back to defaults
+and logs read errors when the table is not yet installed, so deploy order is
+tolerant; save errors are surfaced to the parent.
+
+Defaults preserve the previous behavior: 15 new words/day, up to 30 older
+words/day, and an 85% mission pass rate. Edits apply immediately, including to
+today. Mission history is re-scored with current settings; settings are not
+effective-dated.
+
 ### `words`
 ```sql
 id                  uuid  PRIMARY KEY DEFAULT gen_random_uuid()

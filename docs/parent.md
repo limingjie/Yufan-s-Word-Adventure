@@ -11,3 +11,16 @@ All parent pages (`parent-dashboard`, `parent-words`, `parent-activity`) and the
 - `fetchStreak(userId)` — consecutive-day activity streak (used by compare).
 
 Navigation between parent pages is the responsibility of the top navbar (`app.js renderNavbar`); pages do **not** repeat nav links beside their `<h2>`. The dashboard's only header action is "Compare learners".
+
+## Per-learner daily goals
+
+Each learner card, including collapsed inactive cards, has a parent-editable
+Daily goals form: new words/day (1–50, default 15), older words/day (0–60,
+default 30), and pass rate (50–100%, default 85%). Saving applies the values
+immediately to today's learner and dashboard mission progress. An older-word
+target of 0 turns off that mission. Learners can read their own settings but
+cannot insert or update them; this is enforced by `learner_settings` RLS.
+
+Mission history is intentionally re-scored against the learner's current goals.
+Past settings are not effective-dated, so changing a goal can change the
+completion marks shown for previous days.

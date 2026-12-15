@@ -3,37 +3,31 @@
 // ============================================================================
 // The SRS-due backlog of OLDER words (created before today) is practiced across
 // three modalities in one session: flashcard review, then meaning quiz, then
-// spelling quiz. Up to 30 distinct due words, balanced ~10/10/10 by round-robin.
+// spelling quiz. The parent's older-word goal caps the deck; it is balanced
+// across the three phases by round-robin.
 //
 // Unlike the today's-word quizzes (missions 3–4, pure practice), EVERY answer
 // here advances the word along the SRS ladder (`advanceSrs`) — a correct recall
 // in any modality counts, so the drill is what drains the older-word due queue.
 // One reward celebration covers all three phases (see runAfterActivity below).
 
-import { getWordsForReviewToday, getPrioritizedWords, getUserCoins } from '../js/db.js';
+import { getWordsForReviewToday, getPrioritizedWords, getUserCoins, getLearnerSettings } from '../js/db.js';
 import { runReviewSession } from './review.js';
 import { startMeaning, startSpelling, makeWallet } from './quiz.js';
 import { runAfterActivity } from '../js/lib/awards.js';
 import { celebrateEvents } from '../js/lib/celebrate.js';
 
-const DRILL_CAP = 30;   // matches MISSION_REVIEW_CURVE — ~10 words per modality
-
 export async function render(container) {
-    // Older due words only (review_schedule rows), by memory curve, capped at 30.
-    const curveRows = await getWordsForReviewToday('curve');
+    const settings = await getLearnerSettings();
+    if (settings.dailyOlderWords === 0) {
+        renderEmptyState(container, true);
+        return;
+    }
+    // Older due words only (review_schedule rows), by memory curve and learner goal.
+    const curveRows = await getWordsForReviewToday('curve', settings.dailyOlderWords);
 
     if (curveRows.length === 0) {
-        container.innerHTML = `
-            <div class="empty-state" style="max-width:480px;margin:2rem auto">
-                <span class="empty-icon">🎉</span>
-                <h3>All caught up!</h3>
-                <p>No older words are due for review right now. Come back tomorrow,
-                   or keep adding and practising today's new words.</p>
-                <div style="display:flex;gap:0.75rem;justify-content:center;margin-top:1.5rem;flex-wrap:wrap">
-                    <a href="#/learner/home"   class="btn btn-primary">Home</a>
-                    <a href="#/learner/garden" class="btn btn-secondary">🌳 Garden</a>
-                </div>
-            </div>`;
+        renderEmptyState(container, false);
         return;
     }
 
@@ -43,7 +37,7 @@ export async function render(container) {
     // Round-robin the due words across the three phases so each modality gets a
     // balanced share even when fewer than 30 are due (12 due → 4/4/4, not 10/2/0).
     const groups = [[], [], []];   // [review, meaning, spelling]
-    curveRows.slice(0, DRILL_CAP).forEach((row, i) => groups[i % 3].push(row));
+    curveRows.forEach((row, i) => groups[i % 3].push(row));
     const [reviewRows, meaningRows, spellingRows] = groups;
     const meaningDeck  = meaningRows.map(r => r.words);
     const spellingDeck = spellingRows.map(r => r.words);
@@ -67,14 +61,14 @@ export async function render(container) {
     function runMeaning() {
         if (!meaningDeck.length) return runSpelling();
         startMeaning(container, allWords, {
-            deck: meaningDeck, wallet, advanceSrs: true,
+            deck: meaningDeck, wallet, advanceSrs: true, settings,
             onComplete: (p) => { accumulate(p); runSpelling(); },
         });
     }
     function runSpelling() {
         if (!spellingDeck.length) return finish();
         startSpelling(container, allWords, {
-            deck: spellingDeck, wallet, advanceSrs: true,
+            deck: spellingDeck, wallet, advanceSrs: true, settings,
             onComplete: (p) => { accumulate(p); finish(); },
         });
     }
@@ -121,4 +115,19 @@ export async function render(container) {
     }
 
     runReview();
+}
+
+function renderEmptyState(container, turnedOff) {
+    container.innerHTML = `
+        <div class="empty-state" style="max-width:480px;margin:2rem auto">
+            <span class="empty-icon">🎉</span>
+            <h3>${turnedOff ? 'Older-word practice is turned off' : 'All caught up!'}</h3>
+            <p>${turnedOff
+                ? 'Your parent has turned off the older-word daily goal.'
+                : "No older words are due for review right now. Come back tomorrow, or keep adding and practising today's new words."}</p>
+            <div style="display:flex;gap:0.75rem;justify-content:center;margin-top:1.5rem;flex-wrap:wrap">
+                <a href="#/learner/home" class="btn btn-primary">Home</a>
+                <a href="#/learner/garden" class="btn btn-secondary">🌳 Garden</a>
+            </div>
+        </div>`;
 }

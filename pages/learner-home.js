@@ -4,6 +4,7 @@ import {
     getUserCoins,
     getUserStreak,
     getDailyProgress,
+    getLearnerSettings,
     updateAvatar,
     getBadgeCount,
 } from "../js/db.js";
@@ -56,15 +57,16 @@ const CAL_SHADES = ["#ebedf0", "#9be9a8", "#40c463", "#30a14e", "#216e39"];
 export async function render(container) {
     container.innerHTML = `<div class="empty-state"><div class="empty-icon">⏳</div><p>Loading…</p></div>`;
 
-    const [profile, user, sunData, coins, streak, daily, badgeCount] = await Promise.all([
+    const [profile, user, sunData, coins, streak, settings, badgeCount] = await Promise.all([
         getCurrentProfile(),
         getCurrentUser(),
         getUserSunlight(),
         getUserCoins(),
         getUserStreak(),
-        getDailyProgress(),
+        getLearnerSettings(),
         getBadgeCount(),
     ]);
+    const daily = await getDailyProgress(user?.id, settings);
 
     const { sun } = sunData;
     const rankInfo = getRankInfo(sun);
@@ -73,7 +75,7 @@ export async function render(container) {
     const color = profile?.avatar_color || "#007BFF";
     const avatarFace = profile?.avatar_emoji || initial;
 
-    const missions = buildMissions(daily);
+    const missions = buildMissions(daily, settings);
     const allDone = allMissionsDone(missions);
 
     const sunChip = rankInfo.next ? `☀️ ${sun} / ${rankInfo.next.minSun}` : `☀️ ${sun} · Max!`;
@@ -126,6 +128,9 @@ export async function render(container) {
             <!-- Daily missions -->
             <div style="margin:1.1rem 0">
                 <div class="section-label">Today's Missions ${allDone ? "🎉" : ""}</div>
+                <div style="font-size:0.82rem;color:#777;margin:-0.35rem 0 0.65rem">
+                    Goal: ${settings.dailyNewWords} new · ${settings.dailyOlderWords} older · pass at ${settings.missionPassPct}%
+                </div>
                 ${allDone ? `<div class="all-done-banner">🎉 All missions complete — amazing work!</div>` : ""}
                 ${renderMissionList(missions)}
             </div>
