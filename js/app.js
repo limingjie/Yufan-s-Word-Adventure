@@ -5,7 +5,7 @@ let currentRoute = null;
 const LEARNER_ROUTES = new Set([
     '/learner/home', '/learner/add-word', '/learner/words',
     '/learner/review', '/learner/quiz', '/learner/curve-drill', '/learner/garden',
-    '/learner/achievements', '/learner/leaderboard', '/learner/settings',
+    '/learner/tiny-lander', '/learner/achievements', '/learner/leaderboard', '/learner/settings',
 ]);
 
 const PARENT_ROUTES = new Set(['/parent/dashboard', '/parent/words', '/parent/activity']);
@@ -20,6 +20,7 @@ const ROUTES = {
     '/learner/quiz':         () => import('../pages/quiz.js'),
     '/learner/curve-drill':  () => import('../pages/curve-drill.js'),
     '/learner/garden':       () => import('../pages/garden.js'),
+    '/learner/tiny-lander':  () => import('../pages/tiny-lander.js'),
     '/learner/achievements': () => import('../pages/achievements.js'),
     '/learner/leaderboard':  () => import('../pages/leaderboard.js'),
     '/learner/settings':     () => import('../pages/settings.js'),
@@ -79,6 +80,7 @@ async function renderPage(route) {
     currentRoute = route;
     document.body.classList.toggle('login-page', route === '/login');
     document.body.classList.toggle('garden-page', route === '/learner/garden');
+    document.body.classList.toggle('tiny-lander-page', route === '/learner/tiny-lander');
 
     try {
         if (route === '/login') {

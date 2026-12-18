@@ -2752,3 +2752,612 @@ body.garden-page .app-container {
     border-color: rgba(255, 255, 255, 0.2);
     color: #eaf2ff;
 }
+
+/* ============================================================================
+ * Tiny Lander Reward Game (Home entry card + iPad-first game view)
+ * ============================================================================ */
+
+.tl-home-card {
+    margin-top: 0.65rem;
+    width: 100%;
+    background: #fff;
+    border: 1.5px solid #e2e8f0;
+    border-left: 5px solid var(--primary-color);
+    border-radius: var(--border-radius-lg);
+    box-shadow: var(--shadow);
+    padding: 0.85rem 1rem;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    text-decoration: none;
+    color: var(--dark-color);
+    min-height: 60px;
+}
+@media (hover: hover) {
+    .tl-home-card:hover {
+        text-decoration: none;
+        transform: translateY(-1px);
+        box-shadow: var(--shadow-lg);
+    }
+}
+.tl-home-card.tl-home-locked {
+    border-left-color: var(--secondary-color);
+    background: #f8fafc;
+    opacity: 0.86;
+}
+.tl-home-card.tl-home-unlocked {
+    border-color: #2ec4b6;
+    border-left: 5px solid #2ec4b6;
+    background: linear-gradient(135deg, #f0fdfa 0%, #eff6ff 100%);
+}
+.tl-home-card.tl-home-used {
+    border-left-color: var(--warning-color);
+    background: #fffaf0;
+}
+.tl-home-icon {
+    font-size: 1.55rem;
+    width: 42px;
+    height: 42px;
+    border-radius: 10px;
+    background: rgba(59, 130, 246, 0.12);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+.tl-home-unlocked .tl-home-icon {
+    background: rgba(46, 196, 182, 0.18);
+}
+.tl-home-info {
+    flex: 1;
+    min-width: 0;
+}
+.tl-home-title {
+    font-size: 0.94rem;
+    font-weight: 700;
+    color: var(--dark-color);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+}
+.tl-home-tag {
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--secondary-color);
+    background: rgba(100, 116, 139, 0.12);
+    padding: 0.12rem 0.48rem;
+    border-radius: 999px;
+}
+.tl-home-unlocked .tl-home-tag {
+    color: #0f766e;
+    background: rgba(46, 196, 182, 0.2);
+}
+.tl-home-sub {
+    font-size: 0.8rem;
+    color: #475569;
+    margin-top: 0.15rem;
+}
+.tl-home-cta {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--primary-color);
+    margin-top: 0.25rem;
+}
+.tl-home-right {
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: var(--secondary-color);
+    flex-shrink: 0;
+}
+.tl-home-unlocked .tl-home-right {
+    color: #0f766e;
+}
+
+/* Full-viewport iPad-first game container */
+body.tiny-lander-page .navbar {
+    display: none;
+}
+body.tiny-lander-page .app-container {
+    height: 100dvh;
+    min-height: 100dvh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+body.tiny-lander-page .main-content {
+    padding: 0;
+    max-width: none;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+/* Locked / Setup / Time's Up status screens */
+.tl-status-wrap {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+        max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+    background: linear-gradient(180deg, #0f172a 0%, #1e293b 100%);
+}
+.tl-status-card {
+    width: 100%;
+    max-width: 520px;
+    background: #fff;
+    color: var(--dark-color);
+    border-radius: var(--border-radius-lg);
+    box-shadow: var(--shadow-lg);
+    padding: 1.6rem 1.4rem;
+    text-align: center;
+}
+.tl-status-icon {
+    font-size: 2.6rem;
+    margin-bottom: 0.45rem;
+}
+.tl-status-sub {
+    color: #475569;
+    margin: 0.45rem 0 1rem;
+    font-size: 0.96rem;
+}
+.tl-remaining-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    margin-bottom: 1.2rem;
+    text-align: left;
+}
+.tl-remaining-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.65rem 0.85rem;
+    background: #f8fafc;
+    border: 1px solid var(--border-color);
+    border-radius: var(--border-radius);
+    font-size: 0.92rem;
+    font-weight: 600;
+}
+.tl-remaining-count {
+    color: var(--secondary-color);
+    font-size: 0.84rem;
+    white-space: nowrap;
+}
+.tl-summary-pills {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    margin: 0.85rem 0 1.25rem;
+}
+.tl-summary-pill {
+    background: #f1f5f9;
+    border-radius: var(--border-radius);
+    padding: 0.55rem 0.9rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    min-width: 96px;
+}
+.tl-summary-pill strong {
+    font-size: 0.74rem;
+    color: var(--secondary-color);
+    text-transform: uppercase;
+}
+.tl-summary-pill span {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--dark-color);
+}
+
+/* Active Game Shell */
+.tl-page {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: #091224;
+    color: #f8fafc;
+    padding: max(4px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
+        max(6px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.tl-rotate-hint {
+    display: none;
+    background: rgba(30, 58, 95, 0.9);
+    border: 1px solid rgba(56, 189, 248, 0.35);
+    color: #e0f2fe;
+    font-size: 0.82rem;
+    font-weight: 600;
+    text-align: center;
+    padding: 0.35rem 0.65rem;
+    border-radius: 8px;
+    margin-bottom: 4px;
+    flex-shrink: 0;
+}
+@media (orientation: portrait) {
+    .tl-rotate-hint {
+        display: block;
+    }
+}
+
+.tl-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-shrink: 0;
+    margin-bottom: 4px;
+    min-height: 48px;
+}
+.tl-top-btn {
+    min-width: 48px;
+    min-height: 48px;
+    padding: 0 0.8rem;
+    border-radius: 12px;
+    background: rgba(30, 41, 59, 0.92);
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    color: #f8fafc;
+    font-weight: 700;
+    font-size: 0.92rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+    white-space: nowrap;
+    flex-shrink: 0;
+    touch-action: manipulation;
+}
+@media (hover: hover) {
+    .tl-top-btn:hover {
+        transform: none;
+        background: rgba(51, 65, 85, 0.95);
+        text-decoration: none;
+    }
+}
+.tl-top-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-shrink: 0;
+}
+
+.tl-hud {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    flex: 1;
+    min-width: 0;
+}
+.tl-hud-pill {
+    background: rgba(15, 23, 42, 0.86);
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    border-radius: 10px;
+    padding: 0.22rem 0.55rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.32rem;
+    font-size: 0.84rem;
+    line-height: 1.2;
+}
+.tl-hud-lbl {
+    font-size: 0.7rem;
+    color: #94a3b8;
+    text-transform: uppercase;
+    font-weight: 600;
+}
+.tl-fuel-bar {
+    width: 68px;
+    height: 10px;
+    border-radius: 999px;
+    background: #1e293b;
+    overflow: hidden;
+    border: 1px solid rgba(148, 163, 184, 0.3);
+}
+.tl-fuel-fill {
+    height: 100%;
+    width: 100%;
+    background: linear-gradient(90deg, #2ec4b6, #38bdf8);
+    transition: width 0.08s linear;
+}
+.tl-fuel-fill.is-low {
+    background: linear-gradient(90deg, #ff5470, #ff9f1c);
+}
+.tl-hud-vel.is-safe strong {
+    color: #2ec4b6;
+}
+.tl-hud-vel.is-caution strong {
+    color: #ff9f1c;
+}
+.tl-hud-vel.is-danger strong {
+    color: #ff5470;
+}
+.tl-hud-time.is-warning {
+    border-color: #ff9f1c;
+}
+.tl-hud-time.is-warning strong {
+    color: #ff9f1c;
+}
+
+.tl-stage {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: none;
+    overscroll-behavior: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+.tl-viewport {
+    position: relative;
+    overflow: hidden;
+    border-radius: 12px;
+    background: #091224;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+    touch-action: none;
+}
+.tl-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+}
+
+/* Multi-touch thumb clusters (iPad-first >= 72px, clear of top HUD & center pad) */
+.tl-controls {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    padding: 0 max(14px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom))
+        max(14px, env(safe-area-inset-left));
+    z-index: 4;
+}
+.tl-thumb-left,
+.tl-thumb-right {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    pointer-events: none;
+}
+.tl-ctrl-btn {
+    pointer-events: auto;
+    padding: 0;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+    border-radius: 20px;
+    border: 2px solid rgba(226, 232, 240, 0.45);
+    background: rgba(15, 23, 42, 0.55);
+    color: #f8fafc;
+    font-weight: 800;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.32);
+    transition: transform 0.06s ease, background-color 0.06s ease, border-color 0.06s ease;
+}
+.tl-ctrl-btn:hover {
+    transform: none;
+}
+.tl-dir-btn {
+    width: 78px;
+    height: 78px;
+    min-width: 72px;
+    min-height: 72px;
+    font-size: 1.65rem;
+}
+.tl-thrust-btn {
+    width: 98px;
+    height: 98px;
+    min-width: 84px;
+    min-height: 84px;
+    border-radius: 999px;
+    background: rgba(59, 130, 246, 0.42);
+    border-color: rgba(147, 197, 253, 0.72);
+}
+.tl-thrust-flame {
+    font-size: 1.65rem;
+    line-height: 1.1;
+}
+.tl-thrust-label {
+    font-size: 0.74rem;
+    letter-spacing: 0.06em;
+}
+.tl-ctrl-btn.is-pressed {
+    transform: scale(0.95);
+    background: rgba(255, 159, 28, 0.72);
+    border-color: #fde68a;
+    color: #0f172a;
+}
+
+/* Modal overlays inside game viewport */
+.tl-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 8;
+    background: rgba(9, 18, 36, 0.72);
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.75rem;
+}
+.tl-modal {
+    width: 100%;
+    max-width: 430px;
+    background: #fff;
+    color: var(--dark-color);
+    border-radius: var(--border-radius-lg);
+    padding: 1.2rem 1.25rem;
+    text-align: center;
+    box-shadow: var(--shadow-lg);
+}
+.tl-modal-kicker {
+    font-size: 0.76rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--primary-color);
+    margin-bottom: 0.2rem;
+}
+.tl-kicker-danger {
+    color: var(--danger-color);
+}
+.tl-modal h3 {
+    font-size: 1.3rem;
+    margin-bottom: 0.4rem;
+}
+.tl-modal-desc {
+    font-size: 0.92rem;
+    color: #475569;
+    margin-bottom: 0.75rem;
+}
+.tl-modal-meta {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.45rem;
+    margin-bottom: 0.85rem;
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: #334155;
+}
+.tl-modal-meta span {
+    background: #f1f5f9;
+    border-radius: 999px;
+    padding: 0.25rem 0.65rem;
+}
+.tl-stars-display {
+    font-size: 2rem;
+    letter-spacing: 0.25rem;
+    margin: 0.2rem 0;
+}
+.tl-star-breakdown {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.35rem;
+    margin-bottom: 0.7rem;
+    font-size: 0.78rem;
+}
+.tl-star-breakdown span {
+    background: #f1f5f9;
+    color: #64748b;
+    padding: 0.2rem 0.55rem;
+    border-radius: 999px;
+}
+.tl-star-breakdown span.earned {
+    background: #f0fdf4;
+    color: #15803d;
+    font-weight: 700;
+}
+.tl-bonus-pill {
+    display: inline-block;
+    background: #fff7ed;
+    border: 1px solid #fdba74;
+    color: #c2410c;
+    font-size: 0.84rem;
+    font-weight: 700;
+    padding: 0.25rem 0.7rem;
+    border-radius: 999px;
+    margin-bottom: 0.7rem;
+}
+.tl-modal-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.55rem;
+}
+.tl-action-btn {
+    min-height: 48px;
+    min-width: 48px;
+    padding: 0.65rem 1.25rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1rem;
+    font-weight: 700;
+    border-radius: var(--border-radius);
+    text-decoration: none;
+    touch-action: manipulation;
+}
+@media (hover: hover) {
+    .tl-action-btn:hover {
+        text-decoration: none;
+    }
+}
+
+.tl-credit {
+    flex-shrink: 0;
+    text-align: center;
+    font-size: 0.72rem;
+    color: #94a3b8;
+    padding-top: 3px;
+    line-height: 1.2;
+}
+
+/* Compact phone tweaks (keep >= 72px thumb targets!) */
+@media (max-width: 600px) {
+    .tl-topbar {
+        flex-wrap: wrap;
+        gap: 0.35rem;
+    }
+    .tl-hud {
+        order: 3;
+        width: 100%;
+        justify-content: space-between;
+    }
+    .tl-hud-pill {
+        font-size: 0.74rem;
+        padding: 0.18rem 0.42rem;
+    }
+    .tl-fuel-bar {
+        width: 44px;
+    }
+    .tl-controls {
+        padding: 0 8px 8px;
+    }
+    .tl-thumb-left {
+        gap: 8px;
+    }
+    .tl-dir-btn {
+        width: 72px;
+        height: 72px;
+        font-size: 1.4rem;
+    }
+    .tl-thrust-btn {
+        width: 82px;
+        height: 82px;
+        min-width: 72px;
+        min-height: 72px;
+    }
+    .tl-modal {
+        padding: 0.9rem;
+    }
+    .tl-modal h3 {
+        font-size: 1.1rem;
+    }
+}

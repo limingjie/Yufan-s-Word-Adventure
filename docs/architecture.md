@@ -30,7 +30,8 @@
 │       ├── garden.js        — gardenStats() per-mastery counts (legacy 2D render kept)
 │       ├── garden3d.js      — Three.js full-screen 3D voxel garden scene
 │       ├── missions.js      — daily mission descriptors + render (learner home & parent dashboard)
-│       └── parent-stats.js  — parent-side learner stats: fetch, Sunlight/words sort, streak
+│       ├── parent-stats.js  — parent-side learner stats: fetch, Sunlight/words sort, streak
+│       └── tiny-lander.js   — pure Tiny Lander engine (30 designed + procedural levels, physics, stars/checkpoints)
 │
 ├── pages/
 │   ├── login.js
@@ -39,6 +40,7 @@
 │   ├── review.js            — SRS session; logs each review as test_type 'review'
 │   ├── quiz.js
 │   ├── garden.js
+│   ├── tiny-lander.js       — Tiny Lander daily reward game (iPad-first canvas, multi-touch, DB timer)
 │   ├── achievements.js
 │   ├── leaderboard.js       — Sunlight / mastered / streaks / words leaderboards
 │   ├── compare.js           — head-to-head comparison (learner-vs-learner)
@@ -72,6 +74,7 @@ Hash-based. `app.js` listens to `hashchange` and `DOMContentLoaded`.
 | `#/learner/review` | Review Session | Learner — **no nav tab** (reached from Home missions & Garden) |
 | `#/learner/quiz` | Quiz Session | Learner |
 | `#/learner/garden` | Word Garden | Learner |
+| `#/learner/tiny-lander` | Tiny Lander Reward Game | Learner — **no nav tab** (reached from Home card under Today's Missions) |
 | `#/learner/achievements` | Medals & Badges | Learner — **no nav tab** (reached from the Home header medal chip) |
 | `#/learner/leaderboard` | Leaderboard (Sunlight / Mastered / Streaks / Words) | Learner |
 | `#/learner/compare/:id` | Head-to-Head Comparison | Learner + Parent |

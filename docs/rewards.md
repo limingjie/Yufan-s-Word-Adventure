@@ -82,3 +82,12 @@ rule, returning the new codes.
 In-session **combos** (5/10/20 correct in a row) fire a `comboPopup` every time;
 the first ever also unlocks the matching HOT_x badge. Badges are checked after
 every word add, review, and quiz (via `runAfterActivity`).
+
+---
+
+## Tiny Lander Daily Reward (`pages/tiny-lander.js`, `js/lib/tiny-lander.js`)
+
+Tiny Lander is an unlockable mini-game reward rather than a currency source:
+- **Unlock rule:** Playable on a given day iff `allMissionsDone(buildMissions(daily, settings))` is true at the learner's configured `learner_settings` pass rate. Enforced both on the Learner Home entry card and directly inside `pages/tiny-lander.js`.
+- **Daily budget:** `10 minutes` (`600` seconds) per day tracked server-side by `tiny_lander_heartbeat(p_local_date)` in `tiny_lander_progress`. Heartbeats fire every 5s only while the page is open and visible; backgrounding pauses the timer and saves mid-flight `resume_state`. Unused minutes do not roll over.
+- **Reward boundary:** Tiny Lander grants **no** Sunlight, **no** Coins, and **no** badges, and never calls `runAfterActivity()`.

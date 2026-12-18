@@ -5,11 +5,13 @@ import {
     getUserStreak,
     getDailyProgress,
     getLearnerSettings,
+    getTinyLanderProgress,
     updateAvatar,
     getBadgeCount,
 } from "../js/db.js";
 import { getRankInfo, getRankProgress } from "../js/lib/growth.js";
 import { buildMissions, renderMissionList, allMissionsDone } from "../js/lib/missions.js";
+import { totalStarsEarned, formatRemainingTime } from "../js/lib/tiny-lander.js";
 import { showEarnHelp } from "../js/lib/help.js";
 import { supabase } from "../js/supabase.js";
 
@@ -57,7 +59,7 @@ const CAL_SHADES = ["#ebedf0", "#9be9a8", "#40c463", "#30a14e", "#216e39"];
 export async function render(container) {
     container.innerHTML = `<div class="empty-state"><div class="empty-icon">⏳</div><p>Loading…</p></div>`;
 
-    const [profile, user, sunData, coins, streak, settings, badgeCount] = await Promise.all([
+    const [profile, user, sunData, coins, streak, settings, badgeCount, landerProgress] = await Promise.all([
         getCurrentProfile(),
         getCurrentUser(),
         getUserSunlight(),
@@ -65,6 +67,7 @@ export async function render(container) {
         getUserStreak(),
         getLearnerSettings(),
         getBadgeCount(),
+        getTinyLanderProgress(),
     ]);
     const daily = await getDailyProgress(user?.id, settings);
 
@@ -77,6 +80,7 @@ export async function render(container) {
 
     const missions = buildMissions(daily, settings);
     const allDone = allMissionsDone(missions);
+    const landerCardHtml = buildTinyLanderHomeCard(missions, allDone, landerProgress);
 
     const sunChip = rankInfo.next ? `☀️ ${sun} / ${rankInfo.next.minSun}` : `☀️ ${sun} · Max!`;
 
@@ -133,6 +137,7 @@ export async function render(container) {
                 </div>
                 ${allDone ? `<div class="all-done-banner">🎉 All missions complete — amazing work!</div>` : ""}
                 ${renderMissionList(missions)}
+                ${landerCardHtml}
             </div>
         </div>`;
 
@@ -403,6 +408,52 @@ function buildCell(ds, isToday, nAdded, nTests) {
 
 function localYMD(d) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function buildTinyLanderHomeCard(missions, allDone, progress) {
+    const stars = totalStarsEarned(progress?.stars_by_level);
+    const secondsLeft = Math.max(0, Number(progress?.secondsLeft ?? 600));
+    const currentLevel = progress?.current_level || 1;
+    const remainingCount = missions.filter((m) => !m.done).length;
+
+    if (!allDone) {
+        return `
+            <a href="#/learner/tiny-lander" class="tl-home-card tl-home-locked">
+                <div class="tl-home-icon">🚀</div>
+                <div class="tl-home-info">
+                    <div class="tl-home-title">Tiny Lander <span class="tl-home-tag">Daily Reward · 10 min</span></div>
+                    <div class="tl-home-sub">
+                        Complete ${remainingCount} more mission${remainingCount === 1 ? "" : "s"} today to unlock
+                    </div>
+                </div>
+                <div class="tl-home-right">🔒</div>
+            </a>`;
+    }
+
+    if (secondsLeft <= 0) {
+        return `
+            <a href="#/learner/tiny-lander" class="tl-home-card tl-home-used">
+                <div class="tl-home-icon">🌙</div>
+                <div class="tl-home-info">
+                    <div class="tl-home-title">Tiny Lander <span class="tl-home-tag">Level ${currentLevel} · ⭐ ${stars}</span></div>
+                    <div class="tl-home-sub">Today's 10 minutes are used up — see you tomorrow!</div>
+                </div>
+                <div class="tl-home-right">0:00</div>
+            </a>`;
+    }
+
+    return `
+        <a href="#/learner/tiny-lander" class="tl-home-card tl-home-unlocked">
+            <div class="tl-home-icon">🚀</div>
+            <div class="tl-home-info">
+                <div class="tl-home-title">Tiny Lander <span class="tl-home-tag">Unlocked!</span></div>
+                <div class="tl-home-sub">
+                    ⏱️ ${formatRemainingTime(secondsLeft)} left · Level ${currentLevel} · ⭐ ${stars}
+                </div>
+                <div class="tl-home-cta">Play Tiny Lander →</div>
+            </div>
+            <div class="tl-home-right">▶</div>
+        </a>`;
 }
 
 function esc(str) {

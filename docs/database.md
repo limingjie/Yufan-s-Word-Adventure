@@ -178,4 +178,24 @@ current_streak   int   DEFAULT 0
 updated_at       timestamptz DEFAULT now()
 ```
 
+### `tiny_lander_progress` (Tiny Lander daily reward game)
+```sql
+user_id           uuid  PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE
+current_level     int   NOT NULL DEFAULT 1 CHECK (1..999)
+highest_level     int   NOT NULL DEFAULT 1 CHECK (1..999)
+score             int   NOT NULL DEFAULT 0 CHECK (score >= 0)
+best_score        int   NOT NULL DEFAULT 0 CHECK (best_score >= 0)
+lives             int   NOT NULL DEFAULT 5 CHECK (0..9)
+stars_by_level    jsonb NOT NULL DEFAULT '{}'
+resume_state      jsonb DEFAULT NULL  -- { level, x, y, vx, vy, fuel, lives, score }
+play_date         date  DEFAULT NULL
+play_seconds_used int   NOT NULL DEFAULT 0 CHECK (0..600)
+last_heartbeat_at timestamptz DEFAULT NULL
+updated_at        timestamptz NOT NULL DEFAULT now()
+```
+
+RLS permits learners to `SELECT` only their own row and parents (`is_parent()`) to `SELECT` learner rows. There are **no** direct INSERT/UPDATE/DELETE policies for learners; all writes flow through two `SECURITY DEFINER` RPCs:
+- `tiny_lander_heartbeat(p_local_date date)` → `int` (seconds left today, `0..600`): validates `p_local_date` is within 1 day of server `CURRENT_DATE`, resets `play_seconds_used = 0` when `play_date <> p_local_date`, adds elapsed server time capped at `15` seconds per call, and returns `600 - play_seconds_used`.
+- `tiny_lander_save(p_state jsonb)` → `jsonb`: clamps ranges (`level` `1..999`, `lives` `0..9`, scores `>= 0`), enforces monotonic `highest_level`, `best_score`, and per-level `stars_by_level` (`0..3`), sanitizes `resume_state`, and cannot modify `play_date`, `play_seconds_used`, or `last_heartbeat_at`.
+
 **RLS:** Enable RLS on all tables. Core policy: users can only read/write rows where `user_id = auth.uid()`. Parent role gets additional read-only access to learner data. Public leaderboard policies allow reading `profiles` and `achievements` where `is_public = true`.

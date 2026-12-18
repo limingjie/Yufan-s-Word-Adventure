@@ -451,3 +451,255 @@ CREATE POLICY "public_learner_garden_plants_readable"
 CREATE POLICY "parent_select_learner_garden_plants"
   ON garden_plants FOR SELECT
   USING ((SELECT role FROM profiles WHERE id = auth.uid()) = 'parent');
+
+-- ============================================================================
+-- 10. TINY LANDER REWARD GAME (daily 10-min limit + progress via RPCs)
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS tiny_lander_progress (
+  user_id           uuid PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+  current_level     int NOT NULL DEFAULT 1 CHECK (current_level BETWEEN 1 AND 999),
+  highest_level     int NOT NULL DEFAULT 1 CHECK (highest_level BETWEEN 1 AND 999),
+  score             int NOT NULL DEFAULT 0 CHECK (score >= 0),
+  best_score        int NOT NULL DEFAULT 0 CHECK (best_score >= 0),
+  lives             int NOT NULL DEFAULT 5 CHECK (lives BETWEEN 0 AND 9),
+  stars_by_level    jsonb NOT NULL DEFAULT '{}'::jsonb,
+  resume_state      jsonb DEFAULT NULL,
+  play_date         date DEFAULT NULL,
+  play_seconds_used int NOT NULL DEFAULT 0 CHECK (play_seconds_used BETWEEN 0 AND 600),
+  last_heartbeat_at timestamptz DEFAULT NULL,
+  updated_at        timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE tiny_lander_progress ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "tiny_lander_select_own" ON tiny_lander_progress;
+CREATE POLICY "tiny_lander_select_own"
+  ON tiny_lander_progress FOR SELECT
+  USING (user_id = auth.uid());
+
+DROP POLICY IF EXISTS "tiny_lander_parent_select_learners" ON tiny_lander_progress;
+CREATE POLICY "tiny_lander_parent_select_learners"
+  ON tiny_lander_progress FOR SELECT
+  USING (
+    public.is_parent()
+    AND EXISTS (SELECT 1 FROM public.profiles WHERE id = user_id AND role = 'learner')
+  );
+
+-- No direct INSERT / UPDATE / DELETE policies: all writes go through the
+-- SECURITY DEFINER RPCs below so timer and progress cannot be forged.
+
+CREATE OR REPLACE FUNCTION public.tiny_lander_heartbeat(p_local_date date)
+RETURNS int
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_uid     uuid := auth.uid();
+  v_now     timestamptz := now();
+  v_row     record;
+  v_elapsed int;
+  v_used    int;
+  v_next_hb timestamptz;
+BEGIN
+  IF v_uid IS NULL OR NOT EXISTS (
+    SELECT 1 FROM public.profiles WHERE id = v_uid AND role = 'learner'
+  ) THEN
+    RAISE EXCEPTION 'Only authenticated learners can play Tiny Lander';
+  END IF;
+
+  IF p_local_date IS NULL OR ABS(p_local_date - CURRENT_DATE) > 1 THEN
+    RAISE EXCEPTION 'Invalid local date';
+  END IF;
+
+  INSERT INTO public.tiny_lander_progress (
+    user_id, play_date, play_seconds_used, last_heartbeat_at, updated_at
+  )
+  VALUES (v_uid, p_local_date, 0, v_now, v_now)
+  ON CONFLICT (user_id) DO NOTHING;
+
+  SELECT play_date, play_seconds_used, last_heartbeat_at
+  INTO v_row
+  FROM public.tiny_lander_progress
+  WHERE user_id = v_uid
+  FOR UPDATE;
+
+  IF v_row.play_date IS DISTINCT FROM p_local_date THEN
+    v_used := 0;
+    v_next_hb := v_now;
+  ELSE
+    v_elapsed := CASE
+      WHEN v_row.last_heartbeat_at IS NULL THEN 0
+      ELSE GREATEST(0, LEAST(15, FLOOR(EXTRACT(EPOCH FROM (v_now - v_row.last_heartbeat_at)))::int))
+    END;
+    v_used := LEAST(600, COALESCE(v_row.play_seconds_used, 0) + v_elapsed);
+    v_next_hb := CASE
+      WHEN v_row.last_heartbeat_at IS NULL OR v_elapsed >= 15 THEN v_now
+      ELSE v_row.last_heartbeat_at + make_interval(secs => v_elapsed)
+    END;
+  END IF;
+
+  UPDATE public.tiny_lander_progress
+  SET play_date = p_local_date,
+      play_seconds_used = v_used,
+      last_heartbeat_at = v_next_hb,
+      updated_at = v_now
+  WHERE user_id = v_uid;
+
+  RETURN GREATEST(0, 600 - v_used);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.tiny_lander_heartbeat(date) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.tiny_lander_heartbeat(date) TO authenticated;
+
+CREATE OR REPLACE FUNCTION public.tiny_lander_save(p_state jsonb)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_uid           uuid := auth.uid();
+  v_now           timestamptz := now();
+  v_row           public.tiny_lander_progress%ROWTYPE;
+  v_current_level int;
+  v_highest_level int;
+  v_score         int;
+  v_best_score    int;
+  v_lives         int;
+  v_merged_stars  jsonb;
+  v_resume        jsonb;
+  v_in_resume     jsonb;
+  v_k             text;
+  v_v             jsonb;
+  v_new_star      int;
+  v_old_star      int;
+BEGIN
+  IF v_uid IS NULL OR NOT EXISTS (
+    SELECT 1 FROM public.profiles WHERE id = v_uid AND role = 'learner'
+  ) THEN
+    RAISE EXCEPTION 'Only authenticated learners can save Tiny Lander progress';
+  END IF;
+
+  IF p_state IS NULL OR jsonb_typeof(p_state) <> 'object' THEN
+    RAISE EXCEPTION 'State payload must be a JSON object';
+  END IF;
+
+  INSERT INTO public.tiny_lander_progress (user_id, updated_at)
+  VALUES (v_uid, v_now)
+  ON CONFLICT (user_id) DO NOTHING;
+
+  SELECT *
+  INTO v_row
+  FROM public.tiny_lander_progress
+  WHERE user_id = v_uid
+  FOR UPDATE;
+
+  v_current_level := LEAST(999, GREATEST(1, CASE
+    WHEN jsonb_typeof(p_state->'current_level') = 'number'
+      THEN ROUND((p_state->>'current_level')::numeric)::int
+    ELSE v_row.current_level
+  END));
+
+  v_highest_level := GREATEST(
+    v_row.highest_level,
+    v_current_level,
+    LEAST(999, GREATEST(1, CASE
+      WHEN jsonb_typeof(p_state->'highest_level') = 'number'
+        THEN ROUND((p_state->>'highest_level')::numeric)::int
+      ELSE v_current_level
+    END))
+  );
+
+  v_score := GREATEST(0, CASE
+    WHEN jsonb_typeof(p_state->'score') = 'number'
+      THEN ROUND((p_state->>'score')::numeric)::int
+    ELSE v_row.score
+  END);
+
+  v_best_score := GREATEST(
+    v_row.best_score,
+    v_score,
+    GREATEST(0, CASE
+      WHEN jsonb_typeof(p_state->'best_score') = 'number'
+        THEN ROUND((p_state->>'best_score')::numeric)::int
+      ELSE v_score
+    END)
+  );
+
+  v_lives := LEAST(9, GREATEST(0, CASE
+    WHEN jsonb_typeof(p_state->'lives') = 'number'
+      THEN ROUND((p_state->>'lives')::numeric)::int
+    ELSE v_row.lives
+  END));
+
+  v_merged_stars := COALESCE(v_row.stars_by_level, '{}'::jsonb);
+  IF jsonb_typeof(p_state->'stars_by_level') = 'object' THEN
+    FOR v_k, v_v IN SELECT key, value FROM jsonb_each(p_state->'stars_by_level') LOOP
+      IF v_k ~ '^[1-9][0-9]{0,2}$' AND jsonb_typeof(v_v) = 'number' THEN
+        v_new_star := LEAST(3, GREATEST(0, ROUND((v_v::text)::numeric)::int));
+        v_old_star := COALESCE((v_merged_stars->>v_k)::int, 0);
+        IF v_new_star > v_old_star THEN
+          v_merged_stars := jsonb_set(v_merged_stars, ARRAY[v_k], to_jsonb(v_new_star), true);
+        END IF;
+      END IF;
+    END LOOP;
+  END IF;
+
+  v_resume := v_row.resume_state;
+  IF p_state ? 'resume_state' THEN
+    IF jsonb_typeof(p_state->'resume_state') = 'null' THEN
+      v_resume := NULL;
+    ELSIF jsonb_typeof(p_state->'resume_state') = 'object' THEN
+      v_in_resume := p_state->'resume_state';
+      IF jsonb_typeof(v_in_resume->'level') = 'number'
+         AND jsonb_typeof(v_in_resume->'x') = 'number'
+         AND jsonb_typeof(v_in_resume->'y') = 'number'
+         AND jsonb_typeof(v_in_resume->'vx') = 'number'
+         AND jsonb_typeof(v_in_resume->'vy') = 'number'
+         AND jsonb_typeof(v_in_resume->'fuel') = 'number'
+         AND jsonb_typeof(v_in_resume->'lives') = 'number'
+         AND jsonb_typeof(v_in_resume->'score') = 'number' THEN
+        v_resume := jsonb_build_object(
+          'level', LEAST(999, GREATEST(1, ROUND((v_in_resume->>'level')::numeric)::int)),
+          'x',     LEAST(960, GREATEST(0, ROUND((v_in_resume->>'x')::numeric, 2))),
+          'y',     LEAST(540, GREATEST(0, ROUND((v_in_resume->>'y')::numeric, 2))),
+          'vx',    LEAST(400, GREATEST(-400, ROUND((v_in_resume->>'vx')::numeric, 2))),
+          'vy',    LEAST(400, GREATEST(-400, ROUND((v_in_resume->>'vy')::numeric, 2))),
+          'fuel',  LEAST(2000, GREATEST(0, ROUND((v_in_resume->>'fuel')::numeric, 2))),
+          'lives', LEAST(9, GREATEST(0, ROUND((v_in_resume->>'lives')::numeric)::int)),
+          'score', GREATEST(0, ROUND((v_in_resume->>'score')::numeric)::int)
+        );
+      END IF;
+    END IF;
+  END IF;
+
+  UPDATE public.tiny_lander_progress
+  SET current_level  = v_current_level,
+      highest_level  = v_highest_level,
+      score          = v_score,
+      best_score     = v_best_score,
+      lives          = v_lives,
+      stars_by_level = v_merged_stars,
+      resume_state   = v_resume,
+      updated_at     = v_now
+  WHERE user_id = v_uid
+  RETURNING * INTO v_row;
+
+  RETURN jsonb_build_object(
+    'current_level',  v_row.current_level,
+    'highest_level',  v_row.highest_level,
+    'score',          v_row.score,
+    'best_score',     v_row.best_score,
+    'lives',          v_row.lives,
+    'stars_by_level', v_row.stars_by_level,
+    'resume_state',   v_row.resume_state,
+    'updated_at',     v_row.updated_at
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.tiny_lander_save(jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.tiny_lander_save(jsonb) TO authenticated;

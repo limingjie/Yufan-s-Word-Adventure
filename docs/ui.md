@@ -63,3 +63,10 @@ The app must be fully usable on a smartphone. Apply these rules everywhere:
 - Avoid hover-only interactions — all interactions must work with touch
 - Quiz answer buttons and review cards must be full-width on mobile, multi-column on desktop
 - IPA text may use a smaller font (14px) but must remain readable
+
+### Tiny Lander iPad-First Controls (`pages/tiny-lander.js`)
+
+- Designed for iPad Safari landscape first (`1024×768` to `1366×1024`), with portrait showing a non-blocking rotate hint above a scaled 16:9 canvas, plus phone and desktop support.
+- Thumb controls use Pointer Events with per-`pointerId` tracking (`pointerdown` / `pointerup` / `pointercancel` / `lostpointercapture` + `setPointerCapture`) so holding `THRUST` (bottom-right, `>= 72px`) and tapping/holding `◀`/`▶` (bottom-left, `>= 72px`) works simultaneously in any press/release order.
+- `.tl-stage` uses `touch-action: none`, `overscroll-behavior: none`, `user-select: none`, `-webkit-touch-callout: none`, and passive-false `touchstart`/`touchmove` `preventDefault()` on the playfield to prevent Safari scrolling, double-tap zoom, or pull-to-refresh while keeping overlays clickable.
+- All menu/top-bar/overlay buttons are `>= 48px` touch targets, and `:hover` effects are scoped to `@media (hover: hover)` so touch taps never stick.

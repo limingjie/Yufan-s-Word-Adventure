@@ -1330,3 +1330,82 @@ export async function completeReview(wordId, correct) {
     if (error) throw error;
     return newLevel;
 }
+
+// ============================================================================
+// TINY LANDER REWARD GAME
+// ============================================================================
+
+const TINY_LANDER_COLUMNS =
+    "user_id, current_level, highest_level, score, best_score, lives, stars_by_level, resume_state, play_date, play_seconds_used, last_heartbeat_at, updated_at";
+
+export const DEFAULT_TINY_LANDER_PROGRESS = Object.freeze({
+    current_level: 1,
+    highest_level: 1,
+    score: 0,
+    best_score: 0,
+    lives: 5,
+    stars_by_level: {},
+    resume_state: null,
+    play_date: null,
+    play_seconds_used: 0,
+    secondsLeft: 600,
+});
+
+export function normalizeTinyLanderProgress(row, today = localYMD(new Date())) {
+    if (!row) {
+        return { ...DEFAULT_TINY_LANDER_PROGRESS, stars_by_level: {} };
+    }
+    const playDate = row.play_date || null;
+    const usedToday = playDate === today ? Math.max(0, Math.min(600, Number(row.play_seconds_used) || 0)) : 0;
+    return {
+        current_level: Math.max(1, Math.min(999, Number(row.current_level) || 1)),
+        highest_level: Math.max(1, Math.min(999, Number(row.highest_level) || 1)),
+        score: Math.max(0, Number(row.score) || 0),
+        best_score: Math.max(0, Number(row.best_score) || 0),
+        lives: Math.max(0, Math.min(9, row.lives ?? 5)),
+        stars_by_level: row.stars_by_level && typeof row.stars_by_level === "object" ? { ...row.stars_by_level } : {},
+        resume_state: row.resume_state && typeof row.resume_state === "object" ? { ...row.resume_state } : null,
+        play_date: playDate,
+        play_seconds_used: usedToday,
+        secondsLeft: Math.max(0, 600 - usedToday),
+    };
+}
+
+/** Read the learner's Tiny Lander progress, falling back to defaults if unavailable. */
+export async function getTinyLanderProgress(userId) {
+    if (!userId) {
+        const user = await getCurrentUser();
+        userId = user?.id;
+    }
+    if (!userId) return normalizeTinyLanderProgress(null);
+
+    const { data, error } = await supabase
+        .from("tiny_lander_progress")
+        .select(TINY_LANDER_COLUMNS)
+        .eq("user_id", userId)
+        .maybeSingle();
+
+    if (error) {
+        console.error("Could not read Tiny Lander progress; using defaults:", error);
+        return normalizeTinyLanderProgress(null);
+    }
+    return normalizeTinyLanderProgress(data);
+}
+
+/** Advance server-authoritative daily play timer (max +15s/call) and return seconds left today. */
+export async function tinyLanderHeartbeat(localDate = localYMD(new Date())) {
+    const { data, error } = await supabase.rpc("tiny_lander_heartbeat", {
+        p_local_date: localDate,
+    });
+    if (error) throw error;
+    return Math.max(0, Math.min(600, Number(data) || 0));
+}
+
+/** Persist Tiny Lander progress and optional mid-flight resume_state via SECURITY DEFINER RPC. */
+export async function saveTinyLanderProgress(state) {
+    const { data, error } = await supabase.rpc("tiny_lander_save", {
+        p_state: state,
+    });
+    if (error) throw error;
+    return data;
+}
