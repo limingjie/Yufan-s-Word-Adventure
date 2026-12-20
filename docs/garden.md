@@ -133,9 +133,11 @@ onto chosen blocks:
   block beside an existing runway. It faces the nearest runway and generates a
   visible gate. Airplanes can be styled per item with Air Canada, Westjet, Flair,
   China Eastern, or Air China colours and Gloss, Matte, or Metallic coating.
-- **`rotation` is retired for the UI** — auto-connecting tiles and auto-facing
-  vehicles made it do nothing, so the Arrange panel only offers 🗑 Remove (the
-  column stays in the DB, harmless).
+- **`rotation` matters only for footprint items** — auto-connecting tiles and
+  auto-facing vehicles ignore it. The Arrange panel offers ↻ Rotate for
+  buildings and for non-square squishies (Toast Loaf 4×2, Butter Bar 5×1,
+  rotating 0°/90° with the footprint swapped and collision-checked); square
+  squishies keep their facing. Rotation persists on `garden_items.rotation`.
 
 - **Plants** are **voxel growth-stage models** (`buildPlant(level)`, group tagged
   `userData.wordId`) — 6 stages mapped to SRS mastery (seed → sprout → flowering
@@ -152,8 +154,8 @@ onto chosen blocks:
   "💧 N need watering → Review" CTA. (No Add/Quiz buttons here — those are
   reached from the nav tabs / Home; the garden bar is review-focused.)
 - **Garden Shop** (bottom sheet) spends coins via `buyGardenItem()`/`buyGardenItems()`, laid out as a
-  **card grid grouped by category** (`cat`: playset · structures · animals · decor ·
-  themes). Repeatable items have a quantity field so several can be bought in one
+  **card grid grouped by category** (`cat`: paths · transit · attractions · waterfront ·
+  structures · squishies · animals · decor · themes). Repeatable items have a quantity field so several can be bought in one
   validated purchase. Items **stack** (decorations show ×count;
   themes/boosters/gnome are one-off). Each purchase adds one instance live and
   persists (`getGardenItems`): structures via `addStructure`, placeables to the
@@ -174,8 +176,34 @@ onto chosen blocks:
   free flight, landing on a plant, or grouping up — show speech bubbles, and make
   their natural sound on a per-critter cooldown (bees buzz, birds tweet,
   butterflies silent).
+- **Squishies** (`js/lib/squishies.js` models, `cat: "squishies"` in the shop):
+  twelve soft rounded placeables — Strawberry/Peach (1×1, 15🪙),
+  Frog/Bunny/Donut (1×1, 20🪙), Cat Paw with bow (1×1, 25🪙), Boba Tea and
+  Cake Slice (2×2, 60/70🪙), Toast Loaf (4×2, 120🪙), Butter Bar with a bite
+  on a dish (5×1, 150🪙), Giant Panda and Giant Cat (3×3, 200🪙). Bought into
+  the tray like structures, multiples allowed; the whole footprint is
+  reserved/selectable/in field bounds and must sit on clear grass (not
+  water/road/rail/runway/crossing, no stacking; a roaming animal whose home
+  is covered re-homes). All breathe with idle squash-and-stretch anchored at
+  the base (per-item phase; bigger = slower/deeper). In normal mode a short
+  tap (<6 px, <400 ms — orbit drags and Arrange mode are unaffected) presses
+  a squishy flat and it bounces back through a damped-spring overshoot
+  (~1 s) with heart/sparkle particles and a soft synthesized boing;
+  press-and-hold squashes it until released. The **Giant Cat** blinks,
+  twitches its ears, flicks its curled tail, occasionally stretches/yawns
+  and meows softly (synthesized formant meow, rate-limited); tap = squash +
+  meow, hold = purr with a tremble, and after ~60 s untouched it falls
+  asleep (eyes shut, slow breathing, 💤 particles) until tapped awake. The
+  **Giant Panda** nibbles its bamboo in occasional bursts. Animation pauses
+  with the render loop when the page is hidden; particles are a capped,
+  reused sprite pool.
+- **Grass tiles** are two-tone checkerboard cushions with sparse deterministic
+  decoration (tiny flowers/clover/pebbles/tufts seeded by `(col,row)`, ~18% of
+  empty grass tiles) — purely visual, no surface/occupancy change, and
+  decoration is hidden under occupants.
 - **Audio** (`js/lib/audio.js`): NES-style chiptune loop (4 phrases, ~12s) + a
-  buzzing `bee()` and tweeting `bird()` via Web Audio (no files). Starts on first
+  buzzing `bee()` and tweeting `bird()` via Web Audio (no files), plus
+  synthesized squishy boing/meow/purr (`squishySound`). Starts on first
   tap (autoplay rules); on/off persists in localStorage; 🔊 toggle in the top bar.
 - **Help** (`js/lib/help.js`): the `?` button (home + garden) opens a modal
   explaining how Sunlight and Coins are earned.

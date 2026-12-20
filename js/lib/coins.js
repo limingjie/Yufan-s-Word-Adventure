@@ -25,7 +25,9 @@ export function computeCoins({
 // ============================================================================
 // layer: where a decoration renders in the 3D scene ('sky' | 'ground' | 'theme').
 // type:  'decoration' (a 3D prop) or 'booster' (cosmetic-only — NO SRS/level effect).
-// cat:   shop-grid grouping ('paths' | 'transit' | 'attractions' | 'waterfront' | 'decor' | 'animals' | 'structures' | 'themes').
+// cat:   shop-grid grouping ('paths' | 'transit' | 'attractions' | 'waterfront' | 'decor' | 'animals' | 'structures' | 'squishies' | 'themes').
+// squishy: true → a soft animated placeable (js/lib/squishies.js models);
+//   breathes idly and squash-bounces when tapped in the garden.
 // walk:  true → a ground animal walker (voxel model, stacks).
 // animal:true → a ground animal with a persisted home cell; fences constrain roam.
 // placeable: true → the learner drags it from the tray onto a specific block and
@@ -760,6 +762,20 @@ export const SHOP = {
         desc: "Mostly follows Sidewalks and Trails; some roam freely",
     },
 
+    // --- Squishies (soft animated placeables; tap to squish) ---
+    squish_strawberry: { name: "Strawberry Squishy", icon: "🍓", cost: 15, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [1, 1], desc: "1×1 · tap to squish" },
+    squish_peach: { name: "Peach Squishy", icon: "🍑", cost: 15, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [1, 1], desc: "1×1 · tap to squish" },
+    squish_frog: { name: "Frog Squishy", icon: "🐸", cost: 20, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [1, 1], desc: "1×1 · tap to squish" },
+    squish_bunny: { name: "Bunny Squishy", icon: "🐰", cost: 20, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [1, 1], desc: "1×1 · tap to squish" },
+    squish_catpaw: { name: "Cat Paw Squishy", icon: "🐾", cost: 25, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [1, 1], desc: "1×1 paw with a bow · tap to squish" },
+    squish_donut: { name: "Donut Squishy", icon: "🍩", cost: 20, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [1, 1], desc: "1×1 · tap to squish" },
+    squish_boba: { name: "Boba Tea Squishy", icon: "🧋", cost: 60, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [2, 2], desc: "2×2 · tap to squish" },
+    squish_cake: { name: "Cake Slice Squishy", icon: "🍰", cost: 70, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [2, 2], desc: "2×2 · tap to squish" },
+    squish_toast: { name: "Toast Loaf Squishy", icon: "🍞", cost: 120, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [4, 2], desc: "4×2 · tap to squish · rotate in Arrange" },
+    squish_butter: { name: "Butter Bar Squishy", icon: "🧈", cost: 150, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [5, 1], desc: "5×1 with a bite taken out · tap to squish · rotate in Arrange" },
+    squish_panda: { name: "Giant Panda Squishy", icon: "🐼", cost: 200, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [3, 3], desc: "3×3 · tap to squish" },
+    squish_cat: { name: "Giant Cat Squishy", icon: "🐱", cost: 200, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [3, 3], desc: "3×3 · tap to meow, hold to purr" },
+
     // --- Themes and boosters (cosmetic only — deliberately do NOT touch SRS/mastery) ---
     sunnyday: {
         name: "Sunny Day",
@@ -819,4 +835,8 @@ export function isOneOffItem(itemCode) {
 // Placeable items are dragged onto a chosen block and remember col/grid_row.
 export function isPlaceable(itemCode) {
     return !!SHOP[itemCode]?.placeable;
+}
+
+export function isSquishy(itemCode) {
+    return !!SHOP[itemCode]?.squishy;
 }

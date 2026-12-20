@@ -52,7 +52,7 @@ earned is derived (`computeCoins`), purchases live in `garden_items`.
 `type: 'decoration'` (a 3D prop) or `'booster'` (**cosmetic-only — never touches
 SRS/mastery**). Spent in the Garden Shop (see [garden.md](garden.md)).
 
-`placeable: true` items (road/rail/crossing/fence/runway/station/controltower/car/bus/train/traincar/privatejet) are dragged
+`placeable: true` items (road/rail/crossing/fence/runway/station/controltower/car/bus/train/traincar/privatejet, buildings, and the twelve `squishy: true` squishies in shop category `squishies` — 15–200🪙, footprints 1×1 to 5×1/3×3) are dragged
 onto chosen blocks and remember their position (`col/grid_row/rotation` on
 `garden_items`). Ground animals also keep a persisted home cell there so fences
 can constrain their roaming — see [garden.md](garden.md). Removing a placed item

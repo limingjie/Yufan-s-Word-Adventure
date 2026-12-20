@@ -38,7 +38,8 @@ import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/+esm";
 
 import { masteryEmoji } from "./srs.js";
 import { SHOP } from "./coins.js";
-import { creatureSound, vehicleSound } from "./audio.js";
+import { creatureSound, vehicleSound, squishySound } from "./audio.js";
+import { buildGrassCushion, buildGrassDecoration, buildSquishy } from "./squishies.js";
 
 const PHRASES = ["Great!", "Yay!", "Nice!", "Wow!", "Bloom! 🌸", "Keep going!", "Lovely!", "Hello! 👋", "So pretty!"];
 const STRUCTURE_CODES = ["pond", "fountain", "cottage"];
@@ -1924,6 +1925,7 @@ export function createGarden(canvas, opts = {}) {
     let placedItems = (opts.placed || []).map((p) => ({ ...p })); // { id, code, col, row, rotation }
     const isStructure = (code) => STRUCTURE_CODES.includes(code);
     const isBuilding = (code) => BUILDING_CODES.has(code);
+    const isSquishy = (code) => !!SHOP[code]?.squishy;
     const isAnimal = (code) => !!SHOP[code]?.animal;
     const isStation = (code) => !!(SHOP[code]?.station || SHOP[code]?.monorailStation);
     const isMonorailStation = (code) => !!SHOP[code]?.monorailStation;
@@ -2068,9 +2070,13 @@ export function createGarden(canvas, opts = {}) {
                     code: it.code,
                     ...(monorailSurface ? { monorailSurface } : {}),
                 });
-            } else if (isBuilding(it.code)) {
+            } else if (isBuilding(it.code) || isSquishy(it.code)) {
                 for (const spot of footprintCells(it.code, it.col, it.row, it.rotation || 0))
-                    set(spot.col, spot.row, { occupant: "structure", code: it.code, ref: it.id });
+                    set(spot.col, spot.row, {
+                        occupant: isSquishy(it.code) ? "squishy" : "structure",
+                        code: it.code,
+                        ref: it.id,
+                    });
             } else if (isStructure(it.code) || isAttraction(it.code))
                 set(it.col, it.row, { surface: structureSurface(it.code), occupant: "structure", code: it.code });
             else if (isStation(it.code) || isTower(it.code) || isTerminal(it.code))
@@ -2242,8 +2248,9 @@ export function createGarden(canvas, opts = {}) {
         for (const [, p] of plantsModel) if (p.col != null) all.push([p.col, p.row]);
         for (const it of placedItems) {
             if (it.col == null) continue;
-            if (isBuilding(it.code)) {
-                for (const spot of footprintCells(it.code, it.col, it.row)) all.push([spot.col, spot.row]);
+            if (isBuilding(it.code) || isSquishy(it.code)) {
+                for (const spot of footprintCells(it.code, it.col, it.row, it.rotation || 0))
+                    all.push([spot.col, spot.row]);
             } else all.push([it.col, it.row]);
         }
         if (!all.length) {
@@ -2322,6 +2329,83 @@ export function createGarden(canvas, opts = {}) {
     let plantSprites = []; // plant: { group, baseY, phase, wordId, due, pop?, dropEntry? } | drop: { sprite, baseY, phase, drop:true }
     let vehicleSprites = []; // { group, id, code, phase } — 3D voxel models
     let attractionModels = []; // { group, code, phase } — animated playset landmarks
+    let squishyModels = []; // { group, inner, id, code, big, phase, state, parts } — rebuilt each layout
+    // Squishy animation state persists across layout rebuilds (keyed by item
+    // id) so breathing phase, sleep and spring motion don't reset on edits.
+    const squishyState = new Map();
+    let gardenTime = 0; // seconds, advanced in tick() (clock is created later)
+    function squishyStateFor(id, code) {
+        let st = squishyState.get(id);
+        if (!st) {
+            const now = gardenTime;
+            st = {
+                squash: 0,
+                vel: 0,
+                phase: Math.random() * Math.PI * 2,
+                lastTouch: now,
+                asleep: false,
+                held: false,
+                purrAt: 0,
+                meowAt: now + 14 + Math.random() * 22, // first idle meow
+                blinkAt: now + 2 + Math.random() * 3,
+                earAt: now + 3 + Math.random() * 5,
+                tailAt: now + 2 + Math.random() * 4,
+                stretchAt: now + 16 + Math.random() * 20,
+                stretchT: -1,
+                nibbleAt: now + 5 + Math.random() * 7,
+                nibbleT: -1,
+                zzzAt: 0,
+            };
+            squishyState.set(id, st);
+        }
+        return st;
+    }
+    // Capped particle pool (hearts/sparkles on tap, Zzz while the cat sleeps).
+    // Sprites live in the scene (not props) so layout rebuilds don't kill them;
+    // objects are reused — no per-frame allocation.
+    const PARTICLE_CAP = 60;
+    const particles = [];
+    function spawnParticles(x, y, z, emojis, count, spread = 0.55, rise = 0.85) {
+        for (let i = 0; i < count; i++) {
+            let pt = particles.find((q) => q.life <= 0);
+            if (!pt) {
+                if (particles.length >= PARTICLE_CAP) return;
+                pt = { sprite: makeSprite(emojis[0], 0.42), life: 0, maxLife: 1, vx: 0, vy: 0, vz: 0 };
+                pt.sprite.visible = false;
+                scene.add(pt.sprite);
+                particles.push(pt);
+            }
+            pt.sprite.material.map = emojiTexture(emojis[i % emojis.length]);
+            pt.sprite.material.needsUpdate = true;
+            pt.maxLife = pt.life = 0.9 + Math.random() * 0.5;
+            pt.sprite.position.set(
+                x + (Math.random() - 0.5) * spread,
+                y + Math.random() * 0.25,
+                z + (Math.random() - 0.5) * spread,
+            );
+            pt.vx = (Math.random() - 0.5) * 0.45;
+            pt.vy = rise * (0.8 + Math.random() * 0.45);
+            pt.vz = (Math.random() - 0.5) * 0.45;
+            const sc = 0.34 + Math.random() * 0.22;
+            pt.sprite.scale.set(sc, sc, 1);
+            pt.sprite.material.opacity = 1;
+            pt.sprite.visible = true;
+        }
+    }
+    function updateParticles(dt) {
+        for (const pt of particles) {
+            if (pt.life <= 0) continue;
+            pt.life -= dt;
+            if (pt.life <= 0) {
+                pt.sprite.visible = false;
+                continue;
+            }
+            pt.sprite.position.x += pt.vx * dt;
+            pt.sprite.position.y += pt.vy * dt;
+            pt.sprite.position.z += pt.vz * dt;
+            pt.sprite.material.opacity = Math.min(1, pt.life / (pt.maxLife * 0.45));
+        }
+    }
     let plantTops = []; // creature landing spots
     let cottageSpot = null;
     let trafficLights = []; // { headV, headH } — 3-lamp heads, refreshed each build
@@ -3008,6 +3092,7 @@ export function createGarden(canvas, opts = {}) {
         plantSprites = [];
         vehicleSprites = [];
         attractionModels = [];
+        squishyModels = [];
         plantTops = [];
         runwayLights = [];
         cottageSpot = null;
@@ -3035,6 +3120,21 @@ export function createGarden(canvas, opts = {}) {
                 b.userData = { col: c, row: r };
                 ground.add(b);
                 blockCells.push({ mesh: b, col: c, row: r });
+
+                // Grass upgrade (visual only): cushion tile top flush with TOP
+                // plus sparse seeded flowers/clover/pebbles/tufts on empty grass.
+                if (!cell?.surface || cell.surface === "grass") {
+                    const cushion = buildGrassCushion(THREE, c, r);
+                    cushion.position.set(x, TOP, z);
+                    ground.add(cushion);
+                    if (!cell?.occupant) {
+                        const decor = buildGrassDecoration(THREE, c, r);
+                        if (decor) {
+                            decor.position.set(x, TOP, z);
+                            ground.add(decor);
+                        }
+                    }
+                }
 
                 if (cell?.surface === "road")
                     addRoadTile(x, z, adjacentTrack(c, r, "road", cells), { highway: cell.code === "highway" });
@@ -3186,6 +3286,52 @@ export function createGarden(canvas, opts = {}) {
             if (it.code === "cottage") cottageSpot = new THREE.Vector3(x, TOP + 0.6, z);
         }
 
+        // Squishies — soft animated placeables. Outer group carries position,
+        // rotation and squash scale (anchored at the base, y = TOP); the inner
+        // model keeps its approved preview pose.
+        const liveSquishyIds = new Set();
+        for (const it of placedItems) {
+            if (it.col == null || !isSquishy(it.code)) continue;
+            liveSquishyIds.add(it.id);
+            const inner = buildSquishy(THREE, it.code);
+            if (!inner) continue;
+            // Preview poses angle the toast/cake for the lineup; in the garden
+            // they sit axis-aligned so the model stays inside its footprint.
+            if (it.code === "squish_toast") inner.rotation.y = 0.5;
+            if (it.code === "squish_cake") inner.rotation.y = -0.35;
+            const group = new THREE.Group();
+            group.add(inner);
+            const [footWidth, footDepth] = footprintSize(it.code, it.rotation || 0);
+            group.position.set(
+                worldX(it.col) - (footWidth % 2 === 0 ? SP / 2 : 0),
+                TOP,
+                worldZ(it.row) - (footDepth % 2 === 0 ? SP / 2 : 0),
+            );
+            group.rotation.y = Number(it.rotation || 0) * (Math.PI / 2);
+            group.userData = { itemId: it.id, squishy: it.code };
+            props.add(group);
+            const fp = SHOP[it.code].footprint || [1, 1];
+            const parts = {};
+            inner.traverse((o) => {
+                if (["earL", "earR", "eyes", "mouth", "tail", "bamboo"].includes(o.name)) parts[o.name] = o;
+            });
+            if (parts.eyes) parts.eyesBaseY = parts.eyes.scale.y;
+            if (parts.mouth) parts.mouthBaseY = parts.mouth.scale.y;
+            if (parts.bamboo) parts.bambooBaseZ = parts.bamboo.rotation.z;
+            if (parts.earL) parts.earLBaseZ = parts.earL.rotation.z;
+            if (parts.earR) parts.earRBaseZ = parts.earR.rotation.z;
+            squishyModels.push({
+                group,
+                inner,
+                id: it.id,
+                code: it.code,
+                big: fp[0] * fp[1] >= 4,
+                state: squishyStateFor(it.id, it.code),
+                parts,
+            });
+        }
+        for (const id of [...squishyState.keys()]) if (!liveSquishyIds.has(id)) squishyState.delete(id);
+
         // Persisted ground animals. They are walkers, but their saved home cell
         // is selectable/movable and defines the fenced region they may roam.
         for (const it of placedItems) {
@@ -3283,7 +3429,8 @@ export function createGarden(canvas, opts = {}) {
     // Dispose one group's per-instance geometries (shared mats/geos are kept).
     function disposeOne(group) {
         group.traverse((o) => {
-            if (o.geometry && o.geometry !== blockGeo && o.geometry !== slabGeo) o.geometry.dispose();
+            if (o.geometry && o.geometry !== blockGeo && o.geometry !== slabGeo && !o.userData?.sharedGeometry)
+                o.geometry.dispose();
             if (o.material?.isSpriteMaterial) o.material.dispose();
         });
         group.removeFromParent?.();
@@ -3324,6 +3471,25 @@ export function createGarden(canvas, opts = {}) {
                 return roadNeighbour(next) || next?.surface === "roadbridge";
             });
             return nextToRoad ? { ok: true } : { ok: false, reason: "A sidewalk must touch a road." };
+        }
+        if (kind === "squishy") {
+            // Whole footprint on clear grass/flat ground: no hard surface
+            // (water/road/rail/runway/crossing/…), no monorail overhead, no
+            // crosswalk, and no other occupant (no stacking). A roaming
+            // animal's home cell is allowed — it re-homes after the drop.
+            for (const spot of footprintCells(code, c, r, rotation)) {
+                const target = cells.get(cellKey(spot.col, spot.row));
+                if (!target) continue;
+                if (
+                    (target.occupant && target.occupant !== "animal") ||
+                    isHardSurface(target.surface) ||
+                    target.monorailSurface ||
+                    target.crosswalk ||
+                    (target.surface && target.surface !== "grass")
+                )
+                    return { ok: false, reason: "Squishies need clear grass blocks for their whole footprint." };
+            }
+            return { ok: true };
         }
         if (kind === "building") {
             for (const spot of footprintCells(code, c, r, rotation)) {
@@ -3488,6 +3654,7 @@ export function createGarden(canvas, opts = {}) {
         const info = SHOP[code];
         if (code === "pedestrian") return "pedestrian";
         if (info?.animal) return "animal";
+        if (isSquishy(code)) return "squishy";
         if (isBuilding(code)) return "building";
         if (info?.station) return "station";
         if (info?.monorailStation) return "station";
@@ -3930,6 +4097,152 @@ export function createGarden(canvas, opts = {}) {
         }
     }
 
+    // ── Squishy animation + interaction ─────────────────────────────────────
+    // Tuning mirrors the approved preview: idle breathing squash-and-stretch
+    // (bigger = slower/deeper), tap = pressed squash released through a
+    // damped spring that overshoots into a stretch and settles in ~1 s.
+    const SQUISH = {
+        breatheRate: { small: 2.4, big: 1.5 },
+        breatheDepth: { small: 0.06, big: 0.045 },
+        tapSquash: { small: 0.46, big: 0.4 },
+        stiffness: { small: 110, big: 70 },
+        damping: { small: 8, big: 6.5 },
+        holdSquash: 0.34,
+        catSleepAfter: 60, // seconds untouched → asleep
+        meowMinGap: 9, // rate limit between any two meows
+    };
+    let lastMeowAt = -99;
+    function catMeow(st, force = false) {
+        if (gardenTime - lastMeowAt < SQUISH.meowMinGap && !force) return;
+        lastMeowAt = gardenTime;
+        squishySound("meow");
+        if (st) st.meowAt = gardenTime + 18 + Math.random() * 30;
+    }
+    function tapSquishy(entry) {
+        const st = entry.state;
+        const wasAsleep = st.asleep;
+        st.asleep = false;
+        st.lastTouch = gardenTime;
+        st.squash = entry.big ? SQUISH.tapSquash.big : SQUISH.tapSquash.small;
+        st.vel = 0;
+        if (wasAsleep) st.stretchT = 0; // wake-up stretch
+        const pos = entry.group.position;
+        spawnParticles(pos.x, TOP + (entry.big ? 1.5 : 0.85), pos.z, ["💗", "✨", "💖"], entry.big ? 10 : 7);
+        if (entry.code === "squish_cat") catMeow(st, true);
+        else squishySound(entry.big ? "boing-big" : "boing");
+    }
+    function updateSquishies(dt, t) {
+        for (const entry of squishyModels) {
+            const st = entry.state;
+            const size = entry.big ? "big" : "small";
+            const isCat = entry.code === "squish_cat";
+            if (isCat && !st.asleep && gardenTime - st.lastTouch > SQUISH.catSleepAfter) st.asleep = true;
+
+            // Breathing (cat slows and deepens asleep) + spring/hold squash.
+            let rate = SQUISH.breatheRate[size];
+            let depth = SQUISH.breatheDepth[size];
+            if (st.asleep) {
+                rate = 0.85;
+                depth = 0.07;
+            }
+            const breathe = Math.sin(t * rate + st.phase) * depth;
+            if (st.held) {
+                // Press-and-hold: ease into a held squash; cat purrs + trembles.
+                st.squash += (SQUISH.holdSquash - st.squash) * Math.min(1, dt * 10);
+                st.vel = 0;
+                if (isCat && gardenTime >= st.purrAt) {
+                    squishySound("purr");
+                    st.purrAt = gardenTime + 0.85;
+                }
+            } else {
+                st.vel += (-SQUISH.stiffness[size] * st.squash - SQUISH.damping[size] * st.vel) * dt;
+                st.squash += st.vel * dt;
+                if (Math.abs(st.squash) < 0.001 && Math.abs(st.vel) < 0.01) {
+                    st.squash = 0;
+                    st.vel = 0;
+                }
+            }
+            let a = breathe + st.squash;
+            if (st.held && isCat) a += Math.sin(t * 46) * 0.008; // purr tremble
+
+            // Occasional stretch/yawn (cat) — lengthens briefly, mouth opens.
+            let stretch = 0;
+            if (isCat && !st.asleep) {
+                if (st.stretchT < 0 && gardenTime >= st.stretchAt) st.stretchT = 0;
+                if (st.stretchT >= 0) {
+                    st.stretchT += dt / 1.7;
+                    if (st.stretchT >= 1) {
+                        st.stretchT = -1;
+                        st.stretchAt = gardenTime + 20 + Math.random() * 26;
+                    } else stretch = Math.sin(st.stretchT * Math.PI);
+                }
+            }
+            entry.group.scale.set(
+                1 + a * 0.75 + stretch * 0.1,
+                1 - a + stretch * 0.05,
+                1 + a * 0.75 + stretch * 0.16,
+            );
+
+            if (isCat) {
+                const parts = entry.parts;
+                // Blink (or eyes shut asleep).
+                let eyeScale = 1;
+                if (st.asleep) eyeScale = 0.08;
+                else if (gardenTime >= st.blinkAt) {
+                    const bt = (gardenTime - st.blinkAt) / 0.22;
+                    if (bt >= 1) st.blinkAt = gardenTime + 2.2 + Math.random() * 3.4;
+                    else eyeScale = 1 - Math.sin(bt * Math.PI) * 0.92;
+                }
+                if (parts.eyes) parts.eyes.scale.y = (parts.eyesBaseY || 1) * eyeScale;
+                // Mouth: small asleep, wide on yawn/stretch.
+                if (parts.mouth)
+                    parts.mouth.scale.y =
+                        (parts.mouthBaseY || 1) * (st.asleep ? 0.35 : 1 + stretch * 0.55);
+                // Ear twitches.
+                if (!st.asleep && gardenTime >= st.earAt) {
+                    const et = (gardenTime - st.earAt) / 0.45;
+                    if (et >= 1) st.earAt = gardenTime + 3.5 + Math.random() * 6;
+                    else {
+                        const flick = Math.sin(et * Math.PI * 3) * 0.16 * (1 - et);
+                        if (parts.earL) parts.earL.rotation.z = (parts.earLBaseZ || 0) + flick;
+                        if (parts.earR) parts.earR.rotation.z = (parts.earRBaseZ || 0) - flick * 0.6;
+                    }
+                }
+                // Tail-tip flicks (whole curled tail sways from its base).
+                if (parts.tail) {
+                    let sway = Math.sin(t * 0.9 + st.phase) * 0.05;
+                    if (!st.asleep && gardenTime >= st.tailAt) {
+                        const tt = (gardenTime - st.tailAt) / 0.9;
+                        if (tt >= 1) st.tailAt = gardenTime + 2.5 + Math.random() * 5;
+                        else sway += Math.sin(tt * Math.PI * 4) * 0.22 * (1 - tt);
+                    }
+                    parts.tail.rotation.y = sway;
+                }
+                // Rare soft idle meow; Zzz while asleep.
+                if (!st.asleep && gardenTime >= st.meowAt) catMeow(st);
+                if (st.asleep && gardenTime >= st.zzzAt) {
+                    st.zzzAt = gardenTime + 2.6;
+                    const pos = entry.group.position;
+                    spawnParticles(pos.x - 0.5, TOP + 1.9, pos.z + 0.4, ["💤"], 1, 0.15, 0.42);
+                }
+            }
+            if (entry.code === "squish_panda" && entry.parts.bamboo) {
+                // Occasional bamboo nibble: quick bobbing bursts.
+                let bob = Math.sin(t * 1.1 + st.phase) * 0.02;
+                if (st.nibbleT < 0 && gardenTime >= st.nibbleAt) st.nibbleT = 0;
+                if (st.nibbleT >= 0) {
+                    st.nibbleT += dt / 1.4;
+                    if (st.nibbleT >= 1) {
+                        st.nibbleT = -1;
+                        st.nibbleAt = gardenTime + 6 + Math.random() * 9;
+                    } else bob += Math.sin(st.nibbleT * Math.PI * 6) * 0.07 * Math.sin(st.nibbleT * Math.PI);
+                }
+                entry.parts.bamboo.rotation.z = (entry.parts.bambooBaseZ || 0) + bob;
+            }
+        }
+        updateParticles(dt);
+    }
+
     // ── Drag-to-place / arrange ─────────────────────────────────────────────────
     const ray = new THREE.Raycaster();
     const ndc = new THREE.Vector2();
@@ -3974,8 +4287,11 @@ export function createGarden(canvas, opts = {}) {
         for (const [wid, p] of plantsModel) if (p.col === col && p.row === row) return { kind: "plant", wordId: wid };
         for (const it of placedItems) {
             const isInsideBuilding =
-                isBuilding(it.code) &&
-                footprintCells(it.code, it.col, it.row).some((spot) => spot.col === col && spot.row === row);
+                (isBuilding(it.code) || isSquishy(it.code)) &&
+                it.col != null &&
+                footprintCells(it.code, it.col, it.row, it.rotation || 0).some(
+                    (spot) => spot.col === col && spot.row === row,
+                );
             if (
                 ((it.col === col && it.row === row) || isInsideBuilding) &&
                 !SHOP[it.code]?.vehicle &&
@@ -4017,6 +4333,7 @@ export function createGarden(canvas, opts = {}) {
             coating: it.coating || null,
             custom_label: it.custom_label || null,
         });
+        rehomeBlockedAnimals();
         buildLayout();
         return true;
     }
@@ -4111,6 +4428,7 @@ export function createGarden(canvas, opts = {}) {
 
     function setArrangeMode(on) {
         arrange = !!on;
+        cancelSquishPress();
         if (arrange) cancelSetCenterMode();
         if (arrange) parkMoversForArrange();
         if (!arrange) {
@@ -4184,6 +4502,33 @@ export function createGarden(canvas, opts = {}) {
         userChangedView = false,
         setCenterMode = false;
     const pointers = new Map();
+    // Squishy press tracking (normal mode only): a short tap (<6 px, <400 ms)
+    // squishes; holding still ≥420 ms press-and-holds (cat purrs). Moving
+    // ≥6 px cancels the press and hands the gesture back to camera orbit.
+    let squishPress = null; // { pointerId, entry, x, y, at, holding, timer }
+    function squishyEntryAt(clientX, clientY) {
+        const ent = entityAt(clientX, clientY);
+        if (ent?.itemId) {
+            const entry = squishyModels.find((m) => m.id === ent.itemId);
+            if (entry) return entry;
+        }
+        const cell = cellAt(clientX, clientY);
+        if (cell) {
+            const occ = occupantAt(cell.col, cell.row);
+            if (occ?.kind === "item" && isSquishy(occ.it.code))
+                return squishyModels.find((m) => m.id === occ.it.id) || null;
+        }
+        return null;
+    }
+    function cancelSquishPress(releaseHold = true) {
+        if (!squishPress) return;
+        clearTimeout(squishPress.timer);
+        if (releaseHold && squishPress.holding) {
+            squishPress.entry.state.held = false;
+            squishPress.entry.state.lastTouch = gardenTime;
+        }
+        squishPress = null;
+    }
 
     function defaultViewDistance() {
         const w = canvas.clientWidth || canvas.parentElement.clientWidth || 1;
@@ -4338,7 +4683,33 @@ export function createGarden(canvas, opts = {}) {
         pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         moved = false;
         idle = 0;
-        if (pointers.size === 2) pinchD = pinchDist();
+        if (pointers.size === 2) {
+            pinchD = pinchDist();
+            cancelSquishPress();
+        }
+        if (!arrange && !setCenterMode && pointers.size === 1) {
+            const entry = squishyEntryAt(e.clientX, e.clientY);
+            if (entry) {
+                squishPress = {
+                    pointerId: e.pointerId,
+                    entry,
+                    x: e.clientX,
+                    y: e.clientY,
+                    at: performance.now(),
+                    holding: false,
+                    timer: setTimeout(() => {
+                        if (!squishPress || squishPress.entry !== entry) return;
+                        squishPress.holding = true;
+                        entry.state.held = true;
+                        entry.state.lastTouch = gardenTime;
+                        if (entry.state.asleep) {
+                            entry.state.asleep = false;
+                            entry.state.stretchT = 0;
+                        }
+                    }, 420),
+                };
+            }
+        }
         // In arrange mode, grabbing an entity starts a move (and suppresses orbit).
         // Try the sprite first (good for roaming vehicles), then fall back to the
         // block cell under the finger — a big, reliable target — so plants and
@@ -4400,6 +4771,12 @@ export function createGarden(canvas, opts = {}) {
             moved = true;
             return;
         }
+        if (squishPress && squishPress.pointerId === e.pointerId) {
+            const dist = Math.hypot(e.clientX - squishPress.x, e.clientY - squishPress.y);
+            if (dist < 6) return; // still a tap/hold candidate — don't orbit
+            cancelSquishPress(); // it's a drag: orbit takes over
+            moved = true;
+        }
         if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
         azim -= dx * 0.008;
         polar -= dy * 0.006;
@@ -4410,6 +4787,15 @@ export function createGarden(canvas, opts = {}) {
         const wasSingle = pointers.size === 1;
         pointers.delete(e.pointerId);
         pinchD = 0;
+        if (squishPress && squishPress.pointerId === e.pointerId) {
+            const press = squishPress;
+            const dist = Math.hypot(e.clientX - press.x, e.clientY - press.y);
+            const duration = performance.now() - press.at;
+            cancelSquishPress();
+            if (e.type !== "pointercancel" && !press.holding && dist < 6 && duration < 400)
+                tapSquishy(press.entry);
+            return;
+        }
         if (drag) {
             if (drag.moved) endDrag(true);
             else {
@@ -4554,6 +4940,8 @@ export function createGarden(canvas, opts = {}) {
         if (document.hidden) return;
         const dt = Math.min(0.05, clock.getDelta());
         const t = clock.getElapsedTime();
+        gardenTime += dt; // accumulates only while visible — sleep/meow timers pause in background
+        updateSquishies(dt, t);
 
         // Plants — voxel groups sway/tilt; the floating 💧 (sprite) bobs.
         for (const p of plantSprites) {
@@ -5056,7 +5444,8 @@ export function createGarden(canvas, opts = {}) {
     // reused across rebuilds and must NOT be disposed here.
     function disposeGroup(group) {
         group.traverse((o) => {
-            if (o.geometry && o.geometry !== blockGeo && o.geometry !== slabGeo) o.geometry.dispose();
+            if (o.geometry && o.geometry !== blockGeo && o.geometry !== slabGeo && !o.userData?.sharedGeometry)
+                o.geometry.dispose();
             if (o.material?.isSpriteMaterial) o.material.dispose(); // leave .map (texCache)
             if (o.userData?.labelMaterial) o.material.dispose();
         });
@@ -5065,6 +5454,7 @@ export function createGarden(canvas, opts = {}) {
     }
 
     function dispose() {
+        cancelSquishPress(false);
         cancelAnimationFrame(raf);
         ro.disconnect();
         canvas.removeEventListener("pointerdown", onDown);

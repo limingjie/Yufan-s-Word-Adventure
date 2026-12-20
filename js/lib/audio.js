@@ -208,3 +208,89 @@ export function vehicleSound(kind) {
     if (kind === 'car') carEngine();
     else if (kind === 'train') trainWhistle();
 }
+
+// ── Squishy sounds (synthesized, no files) ───────────────────────────────────
+// All respect the 🔊 mute preference via ready(); the AudioContext is only
+// created/resumed inside a user gesture (ensureStarted from the garden page),
+// so idle meows stay silent until the learner has tapped something.
+
+// Boing: a springy pitch drop-and-recover, like a squishy bouncing back.
+function boing(big = false) {
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    const f0 = big ? 320 : 460;
+    o.type = 'sine';
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(f0 * 0.45, t + 0.09);
+    o.frequency.exponentialRampToValueAtTime(f0 * 1.25, t + 0.22);
+    o.frequency.exponentialRampToValueAtTime(f0 * 0.9, t + 0.34);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.16, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.38);
+    o.connect(g); g.connect(master);
+    o.start(t); o.stop(t + 0.4);
+}
+
+// Meow: pitch-bent sawtooth through two bandpass "formant" filters, so it
+// reads as "mee-ow" rather than a plain tone. Pitch/length vary per call.
+function meow() {
+    const t = ctx.currentTime;
+    const base = 520 + Math.random() * 160;      // 520–680 Hz fundamental start
+    const dur = 0.42 + Math.random() * 0.22;
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(base * 0.82, t);
+    o.frequency.exponentialRampToValueAtTime(base * 1.28, t + dur * 0.35);
+    o.frequency.exponentialRampToValueAtTime(base * 0.72, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.14, t + 0.06);          // volume-capped
+    g.gain.setValueAtTime(0.14, t + dur * 0.7);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur + 0.05);
+    // Formants sweep down as the mouth closes ("ee" → "ow").
+    for (const [f0, f1, q, mix] of [[1400, 700, 6, 0.9], [2400, 1100, 9, 0.45]]) {
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.Q.value = q;
+        bp.frequency.setValueAtTime(f0, t);
+        bp.frequency.exponentialRampToValueAtTime(f1, t + dur);
+        const mg = ctx.createGain();
+        mg.gain.value = mix;
+        o.connect(bp); bp.connect(mg); mg.connect(g);
+    }
+    g.connect(master);
+    o.start(t); o.stop(t + dur + 0.08);
+}
+
+// Purr: low pulsing rumble (~25 Hz amplitude flutter on a 55 Hz tone).
+// One ~0.9 s burst; the garden re-triggers it while the cat is held.
+function purr() {
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = 'triangle';
+    o.frequency.value = 55;
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 25;
+    const lfoG = ctx.createGain();
+    lfoG.gain.value = 0.05;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(0.09, t + 0.12);
+    g.gain.setValueAtTime(0.09, t + 0.7);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.95);
+    lfo.connect(lfoG); lfoG.connect(g.gain);
+    o.connect(g); g.connect(master);
+    o.start(t); lfo.start(t);
+    o.stop(t + 1); lfo.stop(t + 1);
+}
+
+/** Squishy interaction sounds. kind: 'boing' | 'boing-big' | 'meow' | 'purr'. */
+export function squishySound(kind) {
+    if (!ready()) return;
+    if (kind === 'boing') boing(false);
+    else if (kind === 'boing-big') boing(true);
+    else if (kind === 'meow') meow();
+    else if (kind === 'purr') purr();
+}

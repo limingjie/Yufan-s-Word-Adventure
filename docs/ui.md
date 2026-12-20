@@ -70,3 +70,13 @@ The app must be fully usable on a smartphone. Apply these rules everywhere:
 - Thumb controls use Pointer Events with per-`pointerId` tracking (`pointerdown` / `pointerup` / `pointercancel` / `lostpointercapture` + `setPointerCapture`) so holding `THRUST` (bottom-right, `>= 72px`) and tapping/holding `◀`/`▶` (bottom-left, `>= 72px`) works simultaneously in any press/release order.
 - `.tl-stage` uses `touch-action: none`, `overscroll-behavior: none`, `user-select: none`, `-webkit-touch-callout: none`, and passive-false `touchstart`/`touchmove` `preventDefault()` on the playfield to prevent Safari scrolling, double-tap zoom, or pull-to-refresh while keeping overlays clickable.
 - All menu/top-bar/overlay buttons are `>= 48px` touch targets, and `:hover` effects are scoped to `@media (hover: hover)` so touch taps never stick.
+
+### Garden Squishy Touch (`js/lib/garden3d.js`)
+
+- Squishies are tapped directly in the 3D garden (whole footprint cell is the
+  fallback target, like plants/structures — no small hit areas).
+- A tap is <6px movement and <400ms; moving ≥6px hands the gesture to camera
+  orbit, and Arrange mode taps select/move instead of squishing.
+- Press-and-hold (≥420ms, still) squashes a squishy until release; holding
+  the Giant Cat makes it purr. Sounds respect the garden 🔊 mute toggle and
+  only start after a user gesture (iPad Safari autoplay rules).

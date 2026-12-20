@@ -460,7 +460,7 @@ export async function render(container) {
             <div class="tray-hint">${
                 unplaced.length
                     ? "Drag onto a block. Tap a placed item to rotate or remove it."
-                    : "Buy roads, rails, fences, runways, vehicles or towers in the 🛒 Shop, then drag them here."
+                    : "Buy roads, rails, fences, runways, vehicles, towers or squishies in the 🛒 Shop, then drag them here."
             }</div>
             <div class="tray-row">${chips}</div>`;
         tray.querySelectorAll(".tray-chip").forEach((chip) =>
@@ -479,7 +479,10 @@ export async function render(container) {
             return;
         }
         const item = items.find((i) => i.id === id);
-        const canRotate = !!item && !!SHOP[item.item_code]?.footprint;
+        const fp = item ? SHOP[item.item_code]?.footprint : null;
+        // Square squishies keep their facing; non-square ones (toast/butter)
+        // rotate 0°/90°. Buildings keep the existing rotate behaviour.
+        const canRotate = !!fp && !(SHOP[item.item_code]?.squishy && fp[0] === fp[1]);
         const paint =
             item?.item_code === "car"
                 ? `
@@ -561,6 +564,7 @@ export async function render(container) {
         ["attractions", "🎡 Playground & Rides"],
         ["waterfront", "🌊 Waterfront"],
         ["structures", "🏡 Structures"],
+        ["squishies", "🧸 Squishies"],
         ["animals", "🐾 Animals"],
         ["decor", "✨ Decorations"],
         ["themes", "🌗 Themes & Boosters"],
