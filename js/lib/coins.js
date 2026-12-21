@@ -800,7 +800,7 @@ export const SHOP = {
         type: "theme",
         cat: "themes",
         oneOff: true,
-        desc: "Warmer daytime light",
+        desc: "Extra-warm light in Auto/Day daytime",
     },
     night: {
         name: "Night Theme",
@@ -810,7 +810,7 @@ export const SHOP = {
         type: "theme",
         cat: "themes",
         oneOff: true,
-        desc: "Moonlight and sleeping gnomes",
+        desc: "Force night anytime (Auto night is free)",
     },
     goldencan: {
         name: "Golden Can",

@@ -21,9 +21,8 @@ import { shopList, SHOP, isPlaceable } from "../js/lib/coins.js";
 import { runAfterActivity } from "../js/lib/awards.js";
 import { toast, celebrateEvents } from "../js/lib/celebrate.js";
 import { showEarnHelp } from "../js/lib/help.js";
-import { ensureStarted, stopMusic, toggle as toggleMusic, isOn as musicOn } from "../js/lib/audio.js";
-
-const THEME_KEY = "wordAdventureGardenTheme";
+import { ensureStarted, stopMusic, audioIcon, mountAudioControls, setAudioTheme } from "../js/lib/audio.js";
+import { loadClimate, saveClimate, resolveSky, localHour, resolveHoliday, HOLIDAY_INFO } from "../js/lib/sky.js";
 
 export async function render(container) {
     container.innerHTML = `<div class="empty-state"><div class="empty-icon">🌱</div><p>Growing your garden…</p></div>`;
@@ -44,7 +43,19 @@ export async function render(container) {
     const itemCounts = new Map();
     items.forEach((i) => itemCounts.set(i.item_code, (itemCounts.get(i.item_code) || 0) + 1));
     let balance = coins.balance;
-    let activeTheme = initialTheme(owned);
+    // Sky follows local time (Auto) + chosen weather; see js/lib/sky.js.
+    let climate = loadClimate(owned);
+    if (climate.sky === "night" && !owned.has("night")) climate.sky = "auto";
+    let forcedHour = null; // test hook only
+    const currentSky = () =>
+        resolveSky(climate, {
+            hour: forcedHour ?? localHour(),
+            warm: owned.has("sunnyday"),
+        });
+    let skyState = currentSky();
+    let activeHoliday = resolveHoliday(climate.holiday);
+    let skyAnim = 0;
+    let precipWeather = null;
 
     // Stored layout: plant positions + positioned ground items. Structures and
     // animals are passed even when col is null so the garden auto-assigns +
@@ -95,17 +106,17 @@ export async function render(container) {
     };
 
     container.innerHTML = `
-        <div class="garden-fs" data-night="${activeTheme === "night" ? "1" : "0"}" data-theme="${activeTheme}" data-rank="${rank.level}">
+        <div class="garden-fs" data-night="${skyState.isNight ? "1" : "0"}" data-weather="${climate.weather}">
             <div class="garden-topbar">
                 <div class="gt-row gt-top">
                     <span class="gt-rank">${rank.emoji} ${esc(rank.name)}</span>
                     <span class="gt-sun">☀️ ${sunData.sun}</span>
                     <span class="gt-counts">${countsHtml()}</span>
-                    <span id="themeSwitch" class="theme-switch"${owned.has("night") || owned.has("sunnyday") ? "" : " hidden"}>${themeSwitchHtml(activeTheme, owned.has("night"))}</span>
+                    <button id="climateBtn" class="btn btn-secondary btn-sm gt-icon-btn" title="Sky & weather" aria-label="Sky and weather controls" aria-haspopup="dialog" aria-expanded="false">${skyState.icon}</button>
                     <span style="flex:1"></span>
                     <span class="coin-chip" id="coinWallet">🪙 ${balance}</span>
                     <button id="shopBtn" class="btn btn-secondary btn-sm gt-icon-btn">🛒 Shop</button>
-                    <button id="musicBtn" class="btn btn-secondary btn-sm gt-icon-btn" title="Music">${musicOn() ? "🔊" : "🔇"}</button>
+                    <button id="musicBtn" class="btn btn-secondary btn-sm gt-icon-btn" title="Sound controls" aria-haspopup="dialog" aria-expanded="false">${audioIcon()}</button>
                     <button id="helpBtn" class="help-btn" title="How to earn">?</button>
                 </div>
                 <div class="gt-row gt-actions">
@@ -115,11 +126,15 @@ export async function render(container) {
             </div>
 
             <div class="garden-sky-decor" aria-hidden="true">
-                <span id="skyBody" class="sky-body">${activeTheme === "night" ? "🌙" : "☀️"}</span>
-                <span class="sky-cloud sky-cloud-a">☁️</span>
-                <span class="sky-cloud sky-cloud-b">☁️</span>
-                <span class="sky-cloud sky-cloud-c">☁️</span>
+                <span class="sky-stars"></span>
+                <span id="skyBody" class="sky-body" data-kind="${skyState.body}">${skyBodySvg(skyState.body)}</span>
+                <span class="sky-cloud sky-cloud-a">${CLOUD_SVG}</span>
+                <span class="sky-cloud sky-cloud-b">${CLOUD_SVG}</span>
+                <span class="sky-cloud sky-cloud-c">${CLOUD_SVG}</span>
+                <span class="sky-cloud sky-cloud-d">${CLOUD_SVG}</span>
+                <span class="sky-cloud sky-cloud-e">${CLOUD_SVG}</span>
             </div>
+            <div id="skyPrecip" class="sky-precip" aria-hidden="true"></div>
 
             ${
                 words.length === 0
@@ -177,8 +192,10 @@ export async function render(container) {
             plantPos,
             placed,
             items: decorCodes, // sky critters / gnome (stack)
-            night: activeTheme === "night",
-            warm: activeTheme === "sunnyday" && owned.has("sunnyday"),
+            night: skyState.isNight,
+            warm: owned.has("sunnyday"),
+            light: skyState,
+            holiday: activeHoliday,
             onPlantClick: (id) => showPlantPopup(wordById.get(id)),
             onAssignHomes: (homes) => {
                 if (homes.length) setPlantPositions(homes).catch(() => {});
@@ -223,40 +240,61 @@ export async function render(container) {
     function bindGardenNav() {
         const nav = document.getElementById("gardenNav");
         if (!nav || !controller) return;
-        let repeatDelay = null;
-        let repeatTimer = null;
-        let activePan = null;
-
-        const stopPan = () => {
-            if (repeatDelay) clearTimeout(repeatDelay);
-            if (repeatTimer) clearInterval(repeatTimer);
-            repeatDelay = repeatTimer = null;
-            activePan?.classList.remove("active");
-            activePan = null;
-            window.removeEventListener("pointerup", stopPan);
-            window.removeEventListener("pointercancel", stopPan);
-            window.removeEventListener("blur", stopPan);
+        // Hold-to-repeat for pan AND zoom: one step on tap, then smooth
+        // continuous movement while held (rAF, time-based so speed is the
+        // same at any refresh rate). Stops on up/cancel/leave/blur/hidden —
+        // no stuck panning. Other buttons act on click as before.
+        let hold = null; // { btn, raf, last, heldMs }
+        const stopHold = () => {
+            if (!hold) return;
+            cancelAnimationFrame(hold.raf);
+            hold.btn.classList.remove("active");
+            hold = null;
+            window.removeEventListener("pointerup", stopHold);
+            window.removeEventListener("pointercancel", stopHold);
+            window.removeEventListener("blur", stopHold);
+            document.removeEventListener("visibilitychange", stopHold);
         };
-        const runPan = (btn) => {
-            controller.panView(Number(btn.dataset.panX || 0), Number(btn.dataset.panZ || 0));
+        const stepHold = (btn, dtMs) => {
+            // ~2.2 steps/sec after a 220ms tap grace period.
+            const steps = dtMs / 450;
+            if (btn.dataset.navPan !== undefined) {
+                controller.panView(
+                    Number(btn.dataset.panX || 0) * steps,
+                    Number(btn.dataset.panZ || 0) * steps,
+                );
+            } else if (btn.dataset.nav === "zoom-in" || btn.dataset.nav === "zoom-out") {
+                controller.zoomView(btn.dataset.nav === "zoom-in" ? "in" : "out", steps);
+            }
         };
-
         nav.addEventListener("pointerdown", (e) => {
-            const btn = e.target.closest("[data-nav-pan]");
-            if (!btn) return;
+            const btn = e.target.closest("[data-nav-pan], [data-nav='zoom-in'], [data-nav='zoom-out']");
+            if (!btn || e.button > 0) return;
             e.preventDefault();
             e.stopPropagation();
-            stopPan();
-            activePan = btn;
-            activePan.classList.add("active");
-            runPan(btn);
-            repeatDelay = setTimeout(() => {
-                repeatTimer = setInterval(() => runPan(btn), 90);
-            }, 240);
-            window.addEventListener("pointerup", stopPan);
-            window.addEventListener("pointercancel", stopPan);
-            window.addEventListener("blur", stopPan);
+            stopHold();
+            btn.classList.add("active");
+            // Immediate single step so a tap feels responsive.
+            if (btn.dataset.navPan !== undefined)
+                controller.panView(Number(btn.dataset.panX || 0), Number(btn.dataset.panZ || 0));
+            else controller.zoomView(btn.dataset.nav === "zoom-in" ? "in" : "out");
+            hold = { btn, raf: 0, last: performance.now(), heldMs: 0 };
+            const tick = (now) => {
+                if (!hold || hold.btn !== btn) return;
+                const dt = Math.min(100, now - hold.last);
+                hold.last = now;
+                hold.heldMs += dt;
+                if (hold.heldMs > 220) stepHold(btn, dt);
+                hold.raf = requestAnimationFrame(tick);
+            };
+            hold.raf = requestAnimationFrame(tick);
+            window.addEventListener("pointerup", stopHold);
+            window.addEventListener("pointercancel", stopHold);
+            window.addEventListener("blur", stopHold);
+            document.addEventListener("visibilitychange", stopHold);
         });
+        nav.addEventListener("pointerleave", stopHold);
+        nav.addEventListener("contextmenu", (e) => e.preventDefault());
 
         nav.addEventListener("click", (e) => {
             e.preventDefault();
@@ -264,9 +302,8 @@ export async function render(container) {
             const btn = e.target.closest("[data-nav]");
             if (!btn) return;
             const action = btn.dataset.nav;
-            if (action === "zoom-in") controller.zoomView("in");
-            else if (action === "zoom-out") controller.zoomView("out");
-            else if (action === "target") {
+            if (action === "zoom-in" || action === "zoom-out") return; // handled on pointerdown
+            if (action === "target") {
                 const active = btn.classList.contains("active");
                 if (active) controller.cancelSetCenterMode();
                 else {
@@ -282,7 +319,22 @@ export async function render(container) {
         });
     }
 
-    // Start chiptune on the first tap (browser autoplay rules); pref persists.
+    // Fit the app to the *visible* viewport: iOS Safari's dynamic toolbar
+    // and rotation change visualViewport without a reliable window resize,
+    // which used to leave the nav pad / popup clipped below the fold.
+    const syncAppHeight = () => {
+        const h = window.visualViewport?.height || window.innerHeight;
+        if (h) document.documentElement.style.setProperty("--garden-app-height", `${Math.round(h)}px`);
+    };
+    syncAppHeight();
+    window.visualViewport?.addEventListener("resize", syncAppHeight);
+    window.visualViewport?.addEventListener("scroll", syncAppHeight);
+    window.addEventListener("resize", syncAppHeight);
+    window.addEventListener("orientationchange", syncAppHeight);
+
+    setAudioTheme(skyState.isNight ? "night" : "day");
+    applySky(false);
+    // Start soft music on the first tap (browser autoplay rules); prefs persist.
     const startAudioOnce = () => {
         ensureStarted();
         document.removeEventListener("pointerdown", startAudioOnce);
@@ -296,17 +348,37 @@ export async function render(container) {
         cleanedUp = true;
         controller?.dispose();
         stopMusic();
+        cleanupAudioControls();
+        window.visualViewport?.removeEventListener("resize", syncAppHeight);
+        window.visualViewport?.removeEventListener("scroll", syncAppHeight);
+        window.removeEventListener("resize", syncAppHeight);
+        window.removeEventListener("orientationchange", syncAppHeight);
+        document.documentElement.style.removeProperty("--garden-app-height");
         document.removeEventListener("pointerdown", startAudioOnce);
+        clearInterval(skyTimer);
+        document.removeEventListener("visibilitychange", onSkyVisibility);
+        cleanupClimateControls();
+        if (window.__gardenSky) delete window.__gardenSky;
         globalThis.removeEventListener("hashchange", cleanupGarden);
     };
     globalThis.addEventListener("hashchange", cleanupGarden);
 
-    // ── Top-bar buttons: help + music ──────────────────────────────────────────
+    // ── Top-bar buttons: help + sound controls popover ─────────────────────────
     document.getElementById("helpBtn").addEventListener("click", showEarnHelp);
-    document.getElementById("musicBtn").addEventListener("click", (e) => {
-        e.currentTarget.textContent = toggleMusic() ? "🔊" : "🔇";
-    });
-    bindThemeButtons();
+    const cleanupAudioControls = mountAudioControls(document.getElementById("musicBtn"));
+    const cleanupClimateControls = mountClimateControls(document.getElementById("climateBtn"));
+    // Sky tracks the clock: refresh every minute and when the tab returns.
+    const skyTimer = setInterval(() => applySky(false), 60_000);
+    const onSkyVisibility = () => {
+        if (!document.hidden) applySky(false);
+    };
+    document.addEventListener("visibilitychange", onSkyVisibility);
+    // Test hook (headless screenshots): force an hour / climate.
+    window.__gardenSky = {
+        setHour: (h) => { forcedHour = h; applySky(false); },
+        setClimate: (c) => { climate = { ...climate, ...c }; applySky(false); },
+        state: () => ({ climate, sky: skyState }),
+    };
 
     // ── Plant popup ───────────────────────────────────────────────────────────
     const popup = document.getElementById("plantPopup");
@@ -320,31 +392,235 @@ export async function render(container) {
         document.getElementById("waterSlot").innerHTML = waterCtaHtml();
     }
 
-    function setActiveTheme(theme) {
-        if (theme === "night" && !owned.has("night")) return;
-        activeTheme = theme === "night" ? "night" : "sunnyday";
-        localStorage.setItem(THEME_KEY, activeTheme);
-        applyTheme();
-    }
-
-    function applyTheme() {
+    // ── Sky & climate ──────────────────────────────────────────────────────
+    function applySky(animate = true) {
+        const target = currentSky();
         const fs = document.querySelector(".garden-fs");
-        const night = activeTheme === "night";
-        fs.dataset.night = night ? "1" : "0";
-        fs.dataset.theme = activeTheme;
-        document.getElementById("skyBody").textContent = night ? "🌙" : "☀️";
-        document.getElementById("themeSwitch").innerHTML = themeSwitchHtml(activeTheme, owned.has("night"));
-        controller?.setTheme({ night, warm: activeTheme === "sunnyday" && owned.has("sunnyday") });
-        bindThemeButtons();
+        if (!fs) return;
+        const paint = (st) => {
+            fs.style.setProperty("--sky-top", st.top);
+            fs.style.setProperty("--sky-horizon", st.horizon);
+            fs.style.setProperty("--sky-stars", String(st.nightFactor));
+            fs.dataset.night = st.isNight ? "1" : "0";
+            fs.dataset.weather = st.weather;
+            fs.dataset.holiday = activeHoliday || "";
+            const body = document.getElementById("skyBody");
+            if (body) {
+                if (body.dataset.kind !== st.body) {
+                    body.dataset.kind = st.body;
+                    body.innerHTML = skyBodySvg(st.body);
+                }
+                body.style.left = `${8 + st.bodyX * 84}%`;
+                body.style.top = `${34 - st.bodyY * 20}%`;
+            }
+            const btn = document.getElementById("climateBtn");
+            if (btn) btn.textContent = st.icon;
+            controller?.setTheme({ night: st.isNight, warm: owned.has("sunnyday"), light: st });
+            setAudioTheme(st.isNight ? "night" : "day");
+        };
+        const nextHoliday = resolveHoliday(climate.holiday);
+        if (nextHoliday !== activeHoliday) {
+            activeHoliday = nextHoliday;
+            controller?.setHoliday(activeHoliday);
+        }
+        buildPrecip(target.weather, activeHoliday);
+        const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+        cancelAnimationFrame(skyAnim);
+        if (!animate || reduced || !skyState) {
+            skyState = target;
+            paint(target);
+            return;
+        }
+        // Smooth ~0.9s colour/light transition on manual changes.
+        const from = skyState;
+        const t0 = performance.now();
+        const parse = (css) => css.match(/\d+/g).map(Number);
+        const mixCss = (a, b, t) =>
+            `rgb(${parse(a).map((v, i) => Math.round(v + (parse(b)[i] - v) * t)).join(", ")})`;
+        const step = (now) => {
+            const t = Math.min(1, (now - t0) / 900);
+            const e = t * t * (3 - 2 * t);
+            paint({
+                ...target,
+                top: mixCss(from.top, target.top, e),
+                horizon: mixCss(from.horizon, target.horizon, e),
+                ambientColour: mixCss(from.ambientColour, target.ambientColour, e),
+                sunColour: mixCss(from.sunColour, target.sunColour, e),
+                ambient: from.ambient + (target.ambient - from.ambient) * e,
+                sun: from.sun + (target.sun - from.sun) * e,
+                nightFactor: from.nightFactor + (target.nightFactor - from.nightFactor) * e,
+                bodyX: from.bodyX + (target.bodyX - from.bodyX) * e,
+                bodyY: from.bodyY + (target.bodyY - from.bodyY) * e,
+            });
+            if (t < 1) skyAnim = requestAnimationFrame(step);
+            else skyState = target;
+        };
+        skyAnim = requestAnimationFrame(step);
     }
 
-    function bindThemeButtons() {
-        document.querySelectorAll(".theme-choice").forEach((b) =>
-            b.addEventListener("click", (e) => {
-                e.stopPropagation();
-                setActiveTheme(b.dataset.themeChoice);
-            }),
-        );
+    function buildPrecip(weather, holiday = null) {
+        const key = weather + "|" + (holiday || "");
+        if (key === precipWeather) return;
+        precipWeather = key;
+        const box = document.getElementById("skyPrecip");
+        if (!box) return;
+        box.innerHTML = "";
+        const petals = holiday === "spring" && weather === "clear";
+        if (weather !== "rain" && weather !== "snow" && weather !== "candy" && !petals) return;
+        // Deterministic pseudo-random spread; modest counts for iPad.
+        const n = weather === "rain" ? 70 : weather === "candy" ? 42 : petals ? 30 : 55;
+        let seed = 42;
+        const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+        for (let i = 0; i < n; i++) {
+            const el = document.createElement("span");
+            if (weather === "rain") {
+                el.className = "sky-drop";
+                el.style.left = `${rnd() * 104 - 2}%`;
+                el.style.animationDuration = `${0.55 + rnd() * 0.35}s`;
+                el.style.animationDelay = `${-rnd() * 0.9}s`;
+                el.style.opacity = String(0.45 + rnd() * 0.5);
+            } else if (petals) {
+                el.className = "sky-petal";
+                el.style.left = `${rnd() * 100}%`;
+                el.style.animationDuration = `${7 + rnd() * 6}s`;
+                el.style.animationDelay = `${-rnd() * 12}s`;
+                el.style.setProperty("--candy-sway", `${(rnd() * 8 - 4).toFixed(1)}vw`);
+                el.style.setProperty("--candy-spin", `${Math.round(rnd() * 360 - 180)}deg`);
+                el.style.opacity = String(0.65 + rnd() * 0.35);
+            } else if (weather === "candy") {
+                const palettes = [["#ff8fb8","#ffd3e4"],["#7fd4c1","#d8f6ee"],["#ffc46b","#ffe9c4"],["#a8c8ff","#e2eeff"],["#ff9d8a","#ffe0d6"],["#c3a6ff","#eee6ff"]];
+                const [c1, c2] = palettes[i % palettes.length];
+                el.className = "sky-candy";
+                el.innerHTML = CANDY_SVGS[i % CANDY_SVGS.length](c1, c2);
+                el.style.left = `${rnd() * 98}%`;
+                el.style.width = `${22 + rnd() * 20}px`;
+                el.style.animationDuration = `${6 + rnd() * 5}s`;
+                el.style.animationDelay = `${-rnd() * 10}s`;
+                el.style.setProperty("--candy-sway", `${(rnd() * 6 - 3).toFixed(1)}vw`);
+                el.style.setProperty("--candy-spin", `${Math.round(rnd() * 360 - 180)}deg`);
+                el.style.opacity = String(0.85 + rnd() * 0.15);
+            } else {
+                el.className = "sky-flake";
+                el.textContent = "❄";
+                el.style.left = `${rnd() * 100}%`;
+                el.style.fontSize = `${10 + rnd() * 14}px`;
+                el.style.animationDuration = `${5 + rnd() * 5}s`;
+                el.style.animationDelay = `${-rnd() * 9}s`;
+                el.style.opacity = String(0.6 + rnd() * 0.4);
+            }
+            box.appendChild(el);
+        }
+    }
+
+    function setClimate(partial) {
+        const next = { ...climate, ...partial };
+        // Manual Night anytime is the Night Theme shop item; Auto night
+        // (real local time) is free for everyone.
+        if (next.sky === "night" && !owned.has("night")) return;
+        climate = next;
+        saveClimate(climate);
+        applySky(true);
+    }
+
+    function mountClimateControls(button) {
+        const pop = document.createElement("div");
+        pop.className = "climate-popover";
+        pop.hidden = true;
+        pop.setAttribute("role", "dialog");
+        pop.setAttribute("aria-label", "Sky and weather controls");
+        document.body.appendChild(pop);
+        const skyChoices = [
+            ["auto", "🕐 Auto"],
+            ["day", "☀️ Day"],
+            ["night", "🌙 Night"],
+        ];
+        const weatherChoices = [
+            ["clear", "🌤️ Clear"],
+            ["cloudy", "☁️ Cloudy"],
+            ["rain", "🌧️ Rain"],
+            ["snow", "🌨️ Snow"],
+            ["candy", "🍬 Candy"],
+        ];
+        const sync = () => {
+            const now = new Date();
+            const hh = String(now.getHours()).padStart(2, "0");
+            const mm = String(now.getMinutes()).padStart(2, "0");
+            const canNight = owned.has("night");
+            pop.innerHTML = `
+                <div class="climate-head"><strong>Sky &amp; weather</strong>
+                    <span class="climate-now">${skyState.icon} ${skyState.label} · ${hh}:${mm}</span></div>
+                <div class="climate-label">Sky</div>
+                <div class="climate-row">${skyChoices
+                    .map(
+                        ([v, label]) =>
+                            `<button type="button" class="climate-choice${climate.sky === v ? " active" : ""}" data-sky="${v}" ${v === "night" && !canNight ? 'disabled title="Buy Night Theme in the Shop to force night"' : ""}>${label}${v === "night" && !canNight ? " 🔒" : ""}</button>`,
+                    )
+                    .join("")}</div>
+                <div class="climate-label">Weather</div>
+                <div class="climate-row">${weatherChoices
+                    .map(
+                        ([v, label]) =>
+                            `<button type="button" class="climate-choice${climate.weather === v ? " active" : ""}" data-weather="${v}">${label}</button>`,
+                    )
+                    .join("")}</div>
+                <div class="climate-label">Holiday decor ${activeHoliday ? `· ${HOLIDAY_INFO[activeHoliday].icon} ${HOLIDAY_INFO[activeHoliday].label}` : ""}</div>
+                <select class="climate-select" data-holiday aria-label="Holiday decorations">
+                    <option value="auto" ${climate.holiday === "auto" ? "selected" : ""}>🎉 Auto (by date)</option>
+                    <option value="off" ${climate.holiday === "off" ? "selected" : ""}>Off</option>
+                    ${Object.entries(HOLIDAY_INFO).map(([v, h]) => `<option value="${v}" ${climate.holiday === v ? "selected" : ""}>${h.icon} ${h.label} (preview)</option>`).join("")}
+                </select>
+                <div class="climate-hint">Auto follows your local time — dawn, midday, dusk and night. 🍬 Candy rain is free for everyone. Holiday decor appears automatically in its season${
+                    canNight ? "" : "; night arrives free at night-time, 🔒 Night forces it anytime (Shop)"
+                }${owned.has("sunnyday") ? ". ☀️ Sunny Day adds extra-warm daytime light." : "."}</div>`;
+            button.setAttribute("aria-expanded", pop.hidden ? "false" : "true");
+        };
+        const place = () => {
+            const r = button.getBoundingClientRect();
+            pop.style.top = `${r.bottom + 8}px`;
+            pop.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 328))}px`;
+        };
+        const close = () => {
+            pop.hidden = true;
+            sync();
+        };
+        const onButton = (e) => {
+            e.stopPropagation();
+            pop.hidden = !pop.hidden;
+            if (!pop.hidden) place();
+            sync();
+        };
+        const onDocPointer = (e) => {
+            if (!pop.hidden && !pop.contains(e.target) && e.target !== button) close();
+        };
+        const onKey = (e) => {
+            if (e.key === "Escape" && !pop.hidden) close();
+        };
+        const onChange = (e) => {
+            const sel = e.target.closest("[data-holiday]");
+            if (!sel) return;
+            setClimate({ holiday: sel.value });
+            sync();
+        };
+        const onClick = (e) => {
+            const b = e.target.closest("[data-sky], [data-weather]");
+            if (!b || b.disabled) return;
+            if (b.dataset.sky) setClimate({ sky: b.dataset.sky });
+            else setClimate({ weather: b.dataset.weather });
+            sync();
+        };
+        button.addEventListener("click", onButton);
+        document.addEventListener("pointerdown", onDocPointer);
+        document.addEventListener("keydown", onKey);
+        pop.addEventListener("click", onClick);
+        pop.addEventListener("change", onChange);
+        pop.addEventListener("pointerdown", (e) => e.stopPropagation());
+        sync();
+        return () => {
+            button.removeEventListener("click", onButton);
+            document.removeEventListener("pointerdown", onDocPointer);
+            document.removeEventListener("keydown", onKey);
+            pop.remove();
+        };
     }
 
     function showPlantPopup(word) {
@@ -576,7 +852,7 @@ export async function render(container) {
         if (oneOff && qty > 0) {
             btn =
                 it.type === "theme"
-                    ? it.code === activeTheme
+                    ? (it.code === "night" ? climate.sky === "night" : climate.sky === "auto")
                         ? `<span class="shop-owned">Active ✓</span>`
                         : `<button class="btn btn-secondary btn-sm shop-theme" data-code="${it.code}">Use</button>`
                     : `<span class="shop-owned">Owned ✓</span>`;
@@ -596,7 +872,7 @@ export async function render(container) {
                   : "";
         return `
             <div class="shop-item ${qty > 0 ? "owned" : ""}">
-                <span class="shop-ic">${it.icon}</span>
+                <span class="shop-ic shop-ic-${it.type === "theme" ? "theme" : it.type === "booster" ? "booster" : it.cat || "decor"}">${it.icon}</span>
                 <div class="shop-name">${esc(it.name)}${tag}${countBadge}</div>
                 ${it.desc ? `<div class="shop-desc">${esc(it.desc)}</div>` : ""}
                 <div class="shop-price">${it.cost} 🪙</div>
@@ -634,7 +910,9 @@ export async function render(container) {
         );
         drawer.querySelectorAll(".shop-theme").forEach((b) =>
             b.addEventListener("click", () => {
-                setActiveTheme(b.dataset.code);
+                // Owned theme card = apply it: Night forces night, Sunny Day
+                // returns to Auto with the warm boost.
+                setClimate({ sky: b.dataset.code === "night" ? "night" : "auto" });
                 renderShop();
             }),
         );
@@ -651,8 +929,14 @@ export async function render(container) {
             itemCounts.set(code, (itemCounts.get(code) || 0) + res.ids.length);
             res.ids.forEach((id) => items.push({ id, item_code: code, col: null, grid_row: null, rotation: 0 }));
             document.getElementById("coinWallet").textContent = `🪙 ${balance}`;
-            if (SHOP[code]?.type === "theme") setActiveTheme(code);
-            document.getElementById("themeSwitch").hidden = !(owned.has("night") || owned.has("sunnyday"));
+            if (SHOP[code]?.type === "theme") {
+                setClimate({ sky: code === "night" ? "night" : "auto" });
+                toast(
+                    code === "night"
+                        ? "🌙 Night Theme owned — force night anytime from the sky button."
+                        : "☀️ Sunny Day owned — extra-warm daytime light.",
+                );
+            }
             if (isPlaceable(code)) {
                 // Goes to the tray; the shop STAYS OPEN so the learner can stock
                 // up on roads/rails, then hit ✋ Arrange and drag them on.
@@ -691,19 +975,6 @@ export async function render(container) {
     }
 }
 
-function initialTheme(owned) {
-    const saved = localStorage.getItem(THEME_KEY);
-    if (saved === "night" && owned.has("night")) return "night";
-    return "sunnyday";
-}
-
-function themeSwitchHtml(activeTheme, canUseNight = false) {
-    const activeDay = activeTheme !== "night";
-    return `
-        <button class="theme-choice${activeDay ? " active" : ""}" data-theme-choice="sunnyday" title="Sunny day">☀️</button>
-        <button class="theme-choice${!activeDay ? " active" : ""}${canUseNight ? "" : " locked"}" data-theme-choice="night" title="${canUseNight ? "Night" : "Buy Night Theme to use"}" ${canUseNight ? "" : "disabled"}>🌙</button>`;
-}
-
 function esc(str) {
     return String(str ?? "")
         .replaceAll("&", "&amp;")
@@ -711,3 +982,15 @@ function esc(str) {
         .replaceAll(">", "&gt;")
         .replaceAll('"', "&quot;");
 }
+
+// ── Soft SVG sky shapes (replace emoji sun/moon/clouds) ─────────────────────
+const SUN_SVG = `<svg viewBox="0 0 100 100" aria-hidden="true"><g class="sky-sun-rays">${Array.from({length:12},(_,i)=>`<rect x="47" y="2" width="6" height="16" rx="3" transform="rotate(${i*30} 50 50)"/>`).join("")}</g><circle cx="50" cy="50" r="26" class="sky-sun-core"/><circle cx="42" cy="44" r="4" class="sky-sun-eye"/><circle cx="58" cy="44" r="4" class="sky-sun-eye"/><path d="M40 58 Q50 66 60 58" class="sky-sun-smile"/><circle cx="34" cy="54" r="5" class="sky-cheek"/><circle cx="66" cy="54" r="5" class="sky-cheek"/></svg>`;
+const MOON_SVG = `<svg viewBox="0 0 100 100" aria-hidden="true"><path d="M68 12 A38 38 0 1 0 88 68 A30 30 0 1 1 68 12Z" class="sky-moon-core"/><circle cx="38" cy="42" r="3.5" class="sky-moon-eye"/><path d="M30 56 Q38 61 46 56" class="sky-moon-smile"/><circle cx="28" cy="52" r="4.5" class="sky-cheek"/><path d="M78 18 l2.5 6 6 2.5 -6 2.5 -2.5 6 -2.5 -6 -6 -2.5 6 -2.5Z" class="sky-star-shape"/><path d="M88 48 l1.8 4.2 4.2 1.8 -4.2 1.8 -1.8 4.2 -1.8 -4.2 -4.2 -1.8 4.2 -1.8Z" class="sky-star-shape"/></svg>`;
+const CLOUD_SVG = `<svg viewBox="0 0 160 90" aria-hidden="true"><path d="M38 78 a24 20 0 0 1 -4-47 a30 26 0 0 1 28-18 a34 28 0 0 1 34-9 a28 24 0 0 1 30 16 a22 19 0 0 1 8 38 a18 14 0 0 1 -12 20Z" class="sky-cloud-shape"/><ellipse cx="62" cy="34" rx="20" ry="10" class="sky-cloud-hi"/></svg>`;
+function skyBodySvg(kind) { return kind === "moon" ? MOON_SVG : SUN_SVG; }
+// Candy shapes for candy rain: wrapped candy / lollipop / gumdrop, pastel.
+const CANDY_SVGS = [
+  (c1,c2)=>`<svg viewBox="0 0 60 40" aria-hidden="true"><path d="M14 20 L2 10 L6 20 L2 30Z" fill="${c2}"/><path d="M46 20 L58 10 L54 20 L58 30Z" fill="${c2}"/><ellipse cx="30" cy="20" rx="17" ry="13" fill="${c1}"/><path d="M22 10 Q30 20 22 30 M38 10 Q30 20 38 30" stroke="#fff" stroke-width="3.5" fill="none" stroke-linecap="round" opacity=".75"/></svg>`,
+  (c1,c2)=>`<svg viewBox="0 0 44 64" aria-hidden="true"><rect x="20" y="30" width="4.5" height="32" rx="2" fill="#fff7ea"/><circle cx="22" cy="20" r="18" fill="${c1}"/><path d="M22 20 m-11 0 a11 11 0 1 1 11 11 a7 7 0 1 0 -7 -7" stroke="${c2}" stroke-width="4" fill="none" stroke-linecap="round"/></svg>`,
+  (c1,c2)=>`<svg viewBox="0 0 48 44" aria-hidden="true"><path d="M8 40 a16 26 0 0 1 32 0Z" fill="${c1}"/><circle cx="17" cy="24" r="2.6" fill="#fff" opacity=".85"/><circle cx="27" cy="16" r="2.2" fill="${c2}"/><circle cx="32" cy="29" r="2.6" fill="#fff" opacity=".85"/><rect x="5" y="38" width="38" height="5" rx="2.5" fill="${c2}"/></svg>`,
+];

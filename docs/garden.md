@@ -3,10 +3,33 @@
 > Detail doc for [CLAUDE.md](../CLAUDE.md). The full-screen 3D voxel garden scene.
 
 Full-screen (minus navbar) **3D scene** rendered with Three.js
-(`js/lib/garden3d.js`). Flat colours, **no gradients** — a Minecraft-style grid
-of dirt+grass **voxel blocks**, one occupant per block. The renderer is transparent
-so the **flat** CSS sky colour on `.garden-fs` shows behind it (sky tint warms
-with Gardener rank and goes dark when the 🌙 theme is owned).
+(`js/lib/garden3d.js`). Soft rounded toy-like models on a grid of dirt+grass
+blocks, one occupant per block. The renderer is transparent so the CSS sky
+gradient on `.garden-fs` shows behind it.
+
+## Sky & climate (`js/lib/sky.js`)
+
+- **Rank no longer tints the sky** (rank 7/8 orange and rank 9/10 purple were
+  removed — a Nature Sage garden was permanently purple).
+- **Auto (default): sky follows local time.** Colours + 3D lighting
+  interpolate continuously between hourly keyframes — dawn (warm peach
+  horizon), morning, bright midday, afternoon, golden hour/dusk, evening,
+  night (deep blue, stars fade in, window glow, calmer audio). Refreshed
+  every minute and on tab return. Sun/moon emoji arcs across the sky;
+  clouds drift slowly (paused under `prefers-reduced-motion`).
+- **Climate popover** (🌤️ button in the top bar, same pattern as audio
+  controls): Sky **Auto / Day / Night** + Weather **Clear / Cloudy / Rain /
+  Snow**, persisted per browser in `localStorage` (`gardenClimate`). No
+  external weather API, no location permission. Cloudy = extra darker
+  clouds + dimmer light; rain/snow = capped particle overlay
+  (pointer-events none, hidden under reduced motion) + tinted sky/light.
+  Manual changes transition colours/lighting smoothly (~0.9s).
+- **Shop theme ownership:** Auto night is free for everyone (it is just the
+  real time). **Night Theme** (120🪙) unlocks *forcing* Night anytime
+  (🔒 in the popover until owned); **Sunny Day** (20🪙) adds extra-warm
+  light during Auto/Day daytime. Buying/using a theme card in the shop sets
+  Night / Auto respectively. A previously saved manual Night migrates to
+  the climate setting; the old forced Sunny-Day default migrates to Auto.
 
 ## Stored layout (positions are persisted, not derived)
 
@@ -110,8 +133,8 @@ onto chosen blocks:
   never an immediate reverse unless there's nowhere else. Motion state
   (`vehicleState`, by item id) **persists across rebuilds** and is **re-routed** by
   `reconcileVehicle` when track moves/disappears; dragging a vehicle restarts it.
-  Car/bus engine / train whistle (`vehicleSound`) on a per-vehicle cooldown while
-  moving (🔊 toggle). Vehicles **freeze in Arrange mode**. Stored cell is the
+  Soft car hum / train whistle (`vehicleSound`) while moving, passed through
+  the global ambience gate (below). Vehicles **freeze in Arrange mode**. Stored cell is the
   *home*; the live driving position is runtime-only.
 - **Level crossings** are a **dedicated `crossing` tile** (its own shop item), so
   Decision #10's one-surface-per-block rule is untouched: a crossing cell renders a
@@ -171,8 +194,8 @@ onto chosen blocks:
   then `controller.growPlant()` swaps in the next growth stage with a pop and the
   top-bar counts/wallet update live — no jump to the review page. (The top-bar
   "Review all →" still opens a full session.)
-- **Top action bar** merges everything: rank + Sunlight, per-mastery counts
-  (🌱🌿🌷🌳🏆 from `gardenStats`), the 🪙 wallet, 🛒 Shop, 🔊 music toggle,
+- **Top action bar** merges everything: rank + Sunlight, per-mastery counts, 🌤️ sky/weather (climate) popover,
+  (🌱🌿🌷🌳🏆 from `gardenStats`), the 🪙 wallet, 🛒 Shop, 🔊 sound-controls popover,
   `?` help (a round white circle chip — the shared `.help-btn`), and the
   "💧 N need watering → Review" CTA. (No Add/Quiz buttons here — those are
   reached from the nav tabs / Home; the garden bar is review-focused.)
@@ -249,17 +272,29 @@ onto chosen blocks:
   decoration (tiny flowers/clover/pebbles/tufts seeded by `(col,row)`, ~18% of
   empty grass tiles, shared cached geometries) — purely visual, no
   surface/occupancy change, and decoration is hidden under occupants.
-- **Audio** (`js/lib/audio.js`): NES-style chiptune loop (4 phrases, ~12s) + a
-  buzzing `bee()` and tweeting `bird()` via Web Audio (no files), plus
-  synthesized squishy boing/meow/purr (`squishySound`). Starts on first
-  tap (autoplay rules); on/off persists in localStorage; 🔊 toggle in the top bar.
+- **Audio** (`js/lib/audio.js`): soft synthesized sound, no files — generative
+  music-box melody (pentatonic random walk, varied phrases) over a warm chord
+  pad with generated-impulse reverb + feedback delay; night theme is calmer,
+  sparser and darker. Critter/vehicle sounds are soft/filtered and random
+  ambience passes one global gate (at most one ambient sound every ~20–40s
+  total, not per critter); tap sounds (squishy boing/meow/purr) always play
+  and duck the music briefly. Separate Music / Sounds / Ambience controls
+  (on/off + volume sliders) in the 🔊 popover, persisted in localStorage
+  (`gardenAudioSettings`, migrating the old `gardenMusicOn`); quiet defaults
+  (music 35%, sounds 70%). Starts on first tap (autoplay rules), resumes after
+  tab switches, stops + suspends on leaving the garden.
 - **Help** (`js/lib/help.js`): the `?` button (home + garden) opens a modal
   explaining how Sunlight and Coins are earned.
-- **Controls:** pointer-based — 1 finger orbit, 2-finger pinch zoom, mouse-wheel
-  zoom, tap to select, idle auto-spin (no extra addon; avoids a 2nd Three.js
-  copy). Wheel/pinch zoom anchors to the pointer or pinch midpoint, so the garden
-  can zoom toward any field area instead of only the scene centre. Scene is
-  disposed + music stopped on navigation (RAF/GL freed) via a `hashchange` listener.
+- **Controls:** pointer-based — 1 finger orbit, 2-finger pinch zoom + two-finger
+  pan, mouse-wheel zoom, tap to select, idle auto-spin (no extra addon; avoids a
+  2nd Three.js copy). Wheel/pinch zoom anchors to the pointer or pinch midpoint,
+  so the garden can zoom toward any field area instead of only the scene centre.
+  The 3×3 nav pad (pan / zoom / ⌖ set-centre / ◎ recenter / ⛶ fit) supports
+  hold-to-repeat pan and zoom. Layout fits the *visible* viewport
+  (`visualViewport` height + `dvh` + safe-area insets) so the pad, popup, shop
+  sheet and tray stay reachable under iOS Safari's dynamic toolbar / home
+  indicator on iPhone and iPad, portrait and landscape. Scene is disposed +
+  music stopped on navigation (RAF/GL freed) via a `hashchange` listener.
 - **Buildings/structures** (cottage, city hall, church, museum, store, library,
   parkade, castle, apartment, gas station, restaurant, supermarket, school,
   ferry/transit/monorail stations, control tower, airport terminal, basketball
@@ -284,5 +319,37 @@ onto chosen blocks:
   materials only; the `vbox`/`vellipsoid`/`vcyl`/`vcone` helpers are the
   shared-unit-geometry versions from the performance work (no per-mesh
   unique geometry).
+
+- **Flying critters/jet/seagull/windsock** use thick rounded patterned wings
+  (no flat membranes): striped bee, blue bird with fanned tail, pink/blue
+  butterfly with spots, all with correct body axis vs travel and flap pivots.
+  The private jet pitches/banks in flight and retracts its gear in cruise;
+  the seagull looks around, the windsock sock sways in the breeze.
+- **Sky sun/moon/clouds** are soft SVG shapes (smiling sun with rays, crescent
+  moon + stars, puffy clouds) keeping the time arc, drift and weather tints.
+  Shop cards show their emoji on a pastel category chip (themes/hints get a
+  gradient chip); real 3D thumbnails were skipped — the model builders are
+  not exported and a second WebGL context risks iPad Safari context loss.
+- **Candy rain** (🍬, free for everyone, never shop-gated): a Weather choice
+  in the climate popover — wrapped candies, lollipops and gumdrops (SVG,
+  pastel, capped at 42, pointer-events none, off with reduced motion) fall
+  under a pink-warm sky. Persisted like other weather.
+- **Seasonal holiday decor** (free, auto by local date; `sky.js`
+  `holidayForDate`/`resolveHoliday`, climate popover Holiday: Auto/Off/
+  preview): 🎄 Christmas Dec 1–31 (big tree + gifts, snowmen, wreaths,
+  string lights), 🎃 Halloween Oct 1–31 (pumpkins, ghosts, bats, lights),
+  🏮 Lunar New Year 7 days before → 15 days after the new year (lantern
+  strings, gold ingots, firecrackers; date table 2025–2040, lanterns win
+  over Valentine's from 3 days before), 💗 Valentine's Feb 1–14 (hearts,
+  rose bushes, bunting), 🍁 Canada Day Jun 25–Jul 7 (flags with maple leaf,
+  red/white bunting and balloons), 🌸 Spring/Easter April (blossom trees,
+  eggs, bunnies, falling petals). Decor is a deterministic 3D overlay on
+  empty grass + building fronts + lamps/trees — no layout or DB change,
+  shared geometry/materials, capped counts (≤17 ground pieces, ≤14
+  attachments), twinkle/bob animation, rebuilt only on layout edits.
+- **Compact chrome:** slimmer site navbar (38px logo, tighter padding) and
+  garden topbar — watering/Arrange merge into the top row when it fits and
+  wrap below on narrow screens; topbar buttons are 36px on mouse/trackpad
+  desktops and stay ≥40px on touch devices.
 
 `js/lib/garden.js` still exports `gardenStats(words)` (per-mastery counts).

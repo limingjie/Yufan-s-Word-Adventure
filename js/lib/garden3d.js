@@ -107,6 +107,7 @@ export function createGarden(canvas, opts = {}) {
         setCenterMode: opts.onSetCenterModeChange || (() => {}),
     };
     let isNight = !!opts.night;
+    let holidayName = opts.holiday || null; // seasonal decor overlay (free)
     let isWarm = !!opts.warm;
     let arrange = false;
 
@@ -155,12 +156,22 @@ export function createGarden(canvas, opts = {}) {
     sunLight.shadow.bias = -0.0004;
     sunLight.shadow.radius = 4;
     scene.add(sunLight);
-    function setTheme({ night = isNight, warm = isWarm } = {}) {
+    // Lighting follows the sky/climate state from js/lib/sky.js: warm low
+    // sun at dawn/dusk, bright noon, dim blue night (window glow on).
+    // `light` carries interpolated values; night/warm kept for compat.
+    function setTheme({ night = isNight, warm = isWarm, light = null } = {}) {
         isNight = !!night;
         isWarm = !!warm;
-        ambientLight.intensity = isNight ? 0.55 : isWarm ? 0.85 : 0.7;
-        sunLight.color.set(isNight ? 0xbfd4ff : isWarm ? 0xffe9b0 : 0xfff0d0);
-        sunLight.intensity = isNight ? 0.45 : 1.3;
+        if (light) {
+            ambientLight.intensity = light.ambient;
+            ambientLight.color.set(light.ambientColour);
+            sunLight.color.set(light.sunColour);
+            sunLight.intensity = light.sun;
+        } else {
+            ambientLight.intensity = isNight ? 0.55 : isWarm ? 0.85 : 0.7;
+            sunLight.color.set(isNight ? 0xbfd4ff : isWarm ? 0xffe9b0 : 0xfff0d0);
+            sunLight.intensity = isNight ? 0.45 : 1.3;
+        }
         updateWalkerSleep();
         updateNightGlow();
     }
@@ -334,10 +345,10 @@ export function createGarden(canvas, opts = {}) {
         beeDk: flat(0x2a2a2a),
         wing: flat(0xeaf6ff, { transparent: true, opacity: 0.58, side: THREE.DoubleSide, depthWrite: false }),
         wingVein: new THREE.LineBasicMaterial({ color: 0x82aeca, transparent: true, opacity: 0.42, depthWrite: false }),
-        bfA: flat(0xff7fb0, { transparent: true, opacity: 0.92, side: THREE.DoubleSide }),
-        bfB: flat(0x7fb6ff, { transparent: true, opacity: 0.9, side: THREE.DoubleSide }),
-        bfEdge: flat(0x2f2250, { side: THREE.DoubleSide }),
-        bfSpot: flat(0xfff2a8, { side: THREE.DoubleSide }),
+        bfA: flat(0xff7fb0),
+        bfB: flat(0x7fb6ff),
+        bfEdge: flat(0x2f2250),
+        bfSpot: flat(0xfff2a8),
         birdBody: flat(0x6fb0e8),
         birdWing: flat(0x4a86c8),
         birdWingFace: flat(0x4a86c8, { side: THREE.DoubleSide }),
@@ -410,6 +421,15 @@ export function createGarden(canvas, opts = {}) {
         mountainRockDark: flat(0x535b60),
         mountainSnow: flat(0xe5edf0),
         cheek: flat(0xffa8c5), cream: flat(0xfff3df), eyeDark: flat(0x333a40),
+        // Holiday decor (seasonal overlay, free).
+        holRed: flat(0xe23b3b), holRedDk: flat(0xb91f2e), holGold: flat(0xffc93c, { emissive: 0xc98a00, emissiveIntensity: 0.45 }),
+        holGreen: flat(0x1f8a4c), holGreenDk: flat(0x14663a), holOrange: flat(0xf28c28),
+        holPink: flat(0xff8fb8), holWhite: flat(0xffffff), holPurple: flat(0x7a4fd0),
+        holLightWarm: flat(0xffd94a, { emissive: 0xffb300, emissiveIntensity: 1.1 }),
+        holLightRed: flat(0xff5a5a, { emissive: 0xd42018, emissiveIntensity: 1.0 }),
+        holLightBlue: flat(0x6fc3ff, { emissive: 0x2f8fe8, emissiveIntensity: 1.0 }),
+        holLightPink: flat(0xff9ec4, { emissive: 0xe84f8a, emissiveIntensity: 1.0 }),
+        holLightGreen: flat(0x7fe08a, { emissive: 0x2fae4c, emissiveIntensity: 1.0 }),
         tunnelDark: flat(0x1d2226),
     };
     // ── Phase 2 building helpers (shared geometry, main-volume shadows) ───────
@@ -601,48 +621,11 @@ export function createGarden(canvas, opts = {}) {
         group.add(m);
         return m;
     }
-    function wingShape(type) {
-        const s = new THREE.Shape();
-        if (type === "beeHind") {
-            s.moveTo(-0.04, 0);
-            s.bezierCurveTo(-0.12, 0.04, -0.13, 0.16, -0.03, 0.2);
-            s.bezierCurveTo(0.06, 0.18, 0.08, 0.05, 0.01, 0);
-        } else if (type === "butterFore") {
-            s.moveTo(0.02, 0);
-            s.bezierCurveTo(0.2, 0.04, 0.25, 0.24, 0.11, 0.38);
-            s.bezierCurveTo(-0.04, 0.43, -0.08, 0.16, 0.02, 0);
-        } else if (type === "butterHind") {
-            s.moveTo(-0.02, 0);
-            s.bezierCurveTo(-0.18, 0.04, -0.23, 0.22, -0.09, 0.32);
-            s.bezierCurveTo(0.06, 0.28, 0.08, 0.08, -0.02, 0);
-        } else if (type === "birdWing") {
-            s.moveTo(-0.12, 0);
-            s.bezierCurveTo(0.02, 0.02, 0.2, 0.12, 0.23, 0.25);
-            s.bezierCurveTo(0.1, 0.31, -0.09, 0.22, -0.16, 0.08);
-            s.bezierCurveTo(-0.18, 0.04, -0.16, 0.01, -0.12, 0);
-        } else {
-            s.moveTo(-0.02, 0);
-            s.bezierCurveTo(-0.12, 0.04, -0.14, 0.2, -0.02, 0.26);
-            s.bezierCurveTo(0.12, 0.24, 0.16, 0.07, 0.03, 0);
-        }
-        return s;
-    }
-    function orientWingSurface(obj, side) {
-        obj.rotation.x = side > 0 ? Math.PI / 2 : -Math.PI / 2;
-    }
-    function wingMembrane(type, mat, side, scale = 1) {
-        const mesh = new THREE.Mesh(new THREE.ShapeGeometry(wingShape(type), 10), mat);
-        orientWingSurface(mesh, side);
-        mesh.scale.set(scale, scale, scale);
-        return mesh;
-    }
-    function wingDot(parent, side, x, span, r, mat) {
-        const dot = new THREE.Mesh(new THREE.CircleGeometry(r, 12), mat);
-        dot.position.set(x, 0.003, side * span);
-        orientWingSurface(dot, side);
-        parent.add(dot);
-        return dot;
-    }
+    // Thick rounded wing: a flattened ellipsoid (never a paper-thin membrane,
+    // which read as a strange sliver edge-on). Pivot at the body side; the
+    // wing extends along ±z, chord along x, slight sweep via rotY.
+    // flap sign: rotation.x = base + flap*side*scale lifts both wings together
+    // (base is negative*side = dihedral up).
     function wingPivot(side, x, y, z, base, flapScale = 1) {
         const pivot = new THREE.Group();
         pivot.position.set(x, y, z);
@@ -651,6 +634,16 @@ export function createGarden(canvas, opts = {}) {
         pivot.userData.flapScale = flapScale;
         pivot.rotation.x = base;
         return pivot;
+    }
+    function thickWing(pivot, side, { chord = 0.16, span = 0.34, thick = 0.022, x = 0, sweep = 0.25, mat }) {
+        const wing = bball(pivot, chord, thick, span, x, 0, side * span * 0.92, mat);
+        wing.rotation.y = side * sweep;
+        wing.castShadow = true;
+        return wing;
+    }
+    function wingSpot(pivot, side, x, span, r, mat) {
+        // Pattern dot sitting proud of the wing's top surface.
+        return bball(pivot, r, 0.012, r, x, 0.02, side * span, mat);
     }
     function vwheel(group, radius, width, x, y, z, mat = PAL.tyre, hub = PAL.cream) {
         const wheel = bcyl(group, radius, width, x, y, z, mat, "z", false, false);
@@ -937,6 +930,8 @@ export function createGarden(canvas, opts = {}) {
         if (coating === "Matte") finish = { roughness: 1, flatShading: false };
         const bodyMat = flat(bodyColor, finish);
         const stripeMat = flat(stripeColor, finish);
+        // Wings/stabilizers in soft blue-grey so they read against sky + fuselage.
+        const wingMat = flat(0xc7d6e4, finish);
         // Fuselage: straight cabin tube + tapered nose + upswept tail cone.
         // Nose tip x=0.56, tail tip x=-0.56, centreline y=0.30, radius 0.145.
         bcyl(g, 0.145, 0.62, 0.02, 0.3, 0, bodyMat, "x", false, true); // cabin tube
@@ -960,7 +955,7 @@ export function createGarden(canvas, opts = {}) {
                 0,
                 0.24,
                 0,
-                bodyMat,
+                wingMat,
                 { rotX: -Math.PI / 2 - 0.1 * sgn },
             );
             wing.castShadow = true;
@@ -985,9 +980,13 @@ export function createGarden(canvas, opts = {}) {
             bcyl(g, 0.05, 0.02, 0.145, 0.18, 0.34 * sgn, PAL.eyeDark, "x"); // intake
             const pylon = bbox(g, 0.16, 0.055, 0.025, -0.01, 0.235, 0.34 * sgn, bodyMat);
             pylon.rotation.z = 0.08;
-            // Passenger window band, proud of the cabin tube (no z-fight).
-            const winBand = bbox(g, 0.52, 0.042, 0.02, -0.02, 0.358, 0.138 * sgn, PAL.buildingDark, true);
-            winBand.userData.glowDay = PAL.buildingDark; // dark by day, lit at night
+            // Airline cheatline stripe along the cabin.
+            bbox(g, 0.62, 0.045, 0.018, -0.03, 0.27, 0.14 * sgn, stripeMat);
+            // Round passenger windows proud of the cabin tube (no z-fight).
+            for (let i = 0; i < 6; i++) {
+                const win = bball(g, 0.026, 0.03, 0.014, 0.16 - i * 0.09, 0.36, 0.136 * sgn, PAL.buildingDark, true);
+                win.userData.glowDay = PAL.buildingDark; // dark by day, lit at night
+            }
         }
         // Swept tail fin in the airline colour, proportioned to the fuselage.
         const fin = vshape(
@@ -1019,20 +1018,25 @@ export function createGarden(canvas, opts = {}) {
             0,
             0.38,
             0,
-            bodyMat,
+            wingMat,
         );
         // Airline decal on the forward fuselage sides, outside the skin
         // (radius 0.145) so the logo + name actually show.
         g.add(buildAirlineDecal(airline, 0.152));
         g.add(buildAirlineDecal(airline, -0.152));
-        // Landing gear: nose strut + wheel, main struts up to the wing.
+        // Landing gear in its own group so tick() can retract it in flight.
         // Wheel bottoms sit on local y=0, as before.
-        bcyl(g, 0.016, 0.14, 0.36, 0.09, 0, PAL.pole); // nose strut
-        bcyl(g, 0.045, 0.04, 0.36, 0.045, 0, PAL.tyre, "z"); // nose wheel
+        const gear = new THREE.Group();
+        gear.name = "jetGear";
+        bcyl(gear, 0.016, 0.14, 0.36, 0.09, 0, PAL.pole); // nose strut
+        bcyl(gear, 0.045, 0.04, 0.36, 0.045, 0, PAL.tyre, "z"); // nose wheel
         for (const sz of [0.17, -0.17]) {
-            bcyl(g, 0.016, 0.22, -0.08, 0.14, sz, PAL.pole); // main strut
-            bcyl(g, 0.055, 0.045, -0.08, 0.055, sz, PAL.tyre, "z"); // main wheel
+            bcyl(gear, 0.016, 0.22, -0.08, 0.14, sz, PAL.pole); // main strut
+            bcyl(gear, 0.055, 0.045, -0.08, 0.055, sz, PAL.tyre, "z"); // main wheel
         }
+        g.add(gear);
+        g.userData.gear = gear;
+        g.rotation.order = "YZX"; // yaw, then pitch (z), then roll/bank (x)
         g.scale.setScalar(1.5);
         return g;
     }
@@ -1600,27 +1604,42 @@ export function createGarden(canvas, opts = {}) {
                 tball(g, 0.09, 0.09, 0.09, sx, 0.52, 0.4, PAL.stoneWarm);
             }
         } else if (code === "windsock") {
-            tcyl(g, 0.13, 0.09, 0, 0.045, 0, PAL.pole);
-            tcyl(g, 0.04, 1.2, 0, 0.64, 0, PAL.signWhite);
-            tball(g, 0.06, 0.06, 0, 0, 1.28, 0, PAL.sockOrange);
+            tcyl(g, 0.14, 0.09, 0, 0.045, 0, PAL.pole);
+            tcyl(g, 0.04, 1.25, 0, 0.66, 0, PAL.signWhite);
+            tball(g, 0.065, 0.065, 0.065, 0, 1.32, 0, PAL.sockOrange);
             const sock = new THREE.Group();
-            sock.position.set(0, 1.2, 0);
-            sock.rotation.z = 0.14; // gentle droop in the breeze
-            const ring = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.025, 8, 18), PAL.pole);
+            sock.name = "windsockSock";
+            sock.position.set(0, 1.24, 0);
+            // Support arm from pole to the mouth ring.
+            tube(sock, 0, 0.02, 0, 0.14, 0.02, 0, 0.022, PAL.pole);
+            const ring = new THREE.Mesh(new THREE.TorusGeometry(0.155, 0.028, 10, 22), PAL.pole);
             ring.rotation.y = Math.PI / 2;
-            ring.position.x = 0.06;
+            ring.position.x = 0.16;
             ring.castShadow = true;
+            ring.userData.sharedGeometry = true;
             sock.add(ring);
-            let x = 0.06;
-            for (const [len, r, mat] of [[0.26, 0.145, PAL.sockOrange], [0.23, 0.122, PAL.sockWhite], [0.2, 0.098, PAL.sockOrange], [0.17, 0.074, PAL.sockWhite]]) {
-                const seg = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.82, r, len, 14, 1, true), mat);
+            // Continuous tapered cone: each segment starts where the last
+            // ended, radii matching at the joins (no gaps / reversed taper).
+            // CylinderGeometry(rTop, rBottom) rotated z=+90° puts rTop at -x,
+            // so rTop is the mouth-side (larger) radius.
+            let x = 0.16;
+            let r = 0.15;
+            const sockMats = [PAL.sockOrange, PAL.sockWhite, PAL.sockOrange, PAL.sockWhite, PAL.sockOrange];
+            for (let i = 0; i < 5; i++) {
+                const len = 0.19;
+                const rNext = r * 0.86;
+                const seg = new THREE.Mesh(new THREE.CylinderGeometry(r, rNext, len + 0.012, 16), sockMats[i]);
                 seg.rotation.z = Math.PI / 2;
                 seg.position.x = x + len / 2;
                 seg.castShadow = true;
                 sock.add(seg);
                 x += len;
+                r = rNext;
             }
+            const tip = tball(sock, 0.05, r, r, x + 0.01, 0, 0, PAL.sockOrange);
+            tip.castShadow = true;
             g.add(sock);
+            g.userData.sock = sock;
         } else if (code === "lifering") {
             tcyl(g, 0.13, 0.09, 0, 0.045, 0, PAL.deckWood);
             tcyl(g, 0.05, 0.82, 0, 0.45, 0, PAL.deckWood);
@@ -1636,23 +1655,37 @@ export function createGarden(canvas, opts = {}) {
             }
             g.add(ring);
         } else if (code === "seagull") {
-            tcyl(g, 0.12, 0.42, 0, 0.21, 0, PAL.deckWood); // perch post
-            tcyl(g, 0.17, 0.07, 0, 0.45, 0, PAL.deckWood); // perch cap
-            tball(g, 0.2, 0.18, 0.28, 0, 0.64, -0.03, PAL.duckWhite); // body
+            // Perched gull facing +z (like buildings), folded grey wings.
+            tcyl(g, 0.13, 0.44, 0, 0.22, 0, PAL.deckWood); // perch post
+            tcyl(g, 0.19, 0.07, 0, 0.47, 0, PAL.deckWood); // perch cap
+            const body = tball(g, 0.21, 0.19, 0.3, 0, 0.68, -0.02, PAL.duckWhite);
+            body.castShadow = true;
+            tball(g, 0.16, 0.13, 0.2, 0, 0.6, 0.08, PAL.duckWhite); // chest
             for (const sx of [-1, 1]) {
-                const wing = tball(g, 0.06, 0.13, 0.23, sx * 0.19, 0.66, -0.07, PAL.gullGrey);
-                wing.rotation.z = sx * 0.2;
-                tball(g, 0.03, 0.04, 0.025, sx * 0.09, 0.92, 0.22, PAL.dark); // eyes
-                tcyl(g, 0.02, 0.12, sx * 0.07, 0.5, 0.04, PAL.duckBill); // legs
+                const wing = tball(g, 0.07, 0.14, 0.26, sx * 0.2, 0.72, -0.08, PAL.gullGrey);
+                wing.rotation.z = sx * 0.18;
+                wing.rotation.x = 0.12;
+                tball(g, 0.05, 0.07, 0.12, sx * 0.22, 0.66, -0.28, PAL.birdTail); // dark wingtips
+                tball(g, 0.032, 0.04, 0.028, sx * 0.095, 0.98, 0.27, PAL.dark); // eyes
+                tball(g, 0.012, 0.014, 0.01, sx * 0.105, 0.998, 0.292, PAL.cream); // highlights
+                tball(g, 0.02, 0.024, 0.04, sx * 0.14, 0.89, 0.22, PAL.cheek);
+                tcyl(g, 0.022, 0.13, sx * 0.08, 0.52, 0.05, PAL.duckBill); // legs
+                tball(g, 0.07, 0.022, 0.1, sx * 0.08, 0.5, 0.1, PAL.duckBill); // webbed feet
             }
-            const tail = tball(g, 0.12, 0.06, 0.19, 0, 0.7, -0.33, PAL.gullGrey);
-            tail.rotation.x = -0.35;
-            tball(g, 0.145, 0.14, 0.145, 0, 0.9, 0.14, PAL.duckWhite); // head
-            const beak = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.2, 10), PAL.duckBill);
+            const tail = tball(g, 0.14, 0.05, 0.2, 0, 0.74, -0.36, PAL.gullGrey);
+            tail.rotation.x = -0.3;
+            const head = new THREE.Group();
+            head.name = "gullHead";
+            head.position.set(0, 0.94, 0.15);
+            tball(head, 0.155, 0.15, 0.155, 0, 0, 0, PAL.duckWhite);
+            const beak = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.22, 12), PAL.duckBill);
             beak.rotation.x = Math.PI / 2;
-            beak.position.set(0, 0.87, 0.36);
+            beak.position.set(0, -0.03, 0.22);
             beak.castShadow = true;
-            g.add(beak);
+            head.add(beak);
+            tball(head, 0.03, 0.035, 0.03, 0, -0.075, 0.3, PAL.ringRed); // red beak spot
+            g.add(head);
+            g.userData.head = head;
         }
         g.traverse((o) => {
             if (o.isMesh) {
@@ -1900,70 +1933,87 @@ export function createGarden(canvas, opts = {}) {
         g.userData.walkLegs = legs;
         return g;
     }
-    // Sky critters — wings tagged userData.wing (±1) so tick() can flap them.
+    // Sky critters — cute chunky bodies facing +x (travel direction), thick
+    // rounded wings on flap pivots (userData.wing ±1, tick() flaps them).
     function buildCritter(kind) {
         const g = new THREE.Group();
         if (kind === "bee") {
-            const body = bball(g, 0.16, 0.1, 0.1, -0.03, 0, 0, PAL.bee); body.castShadow = true;
-            bball(g, 0.085, 0.08, 0.08, 0.12, 0.01, 0, PAL.beeDk); // head
-            for (const dx of [-0.11, -0.02]) { const stripe = btorus(g, 0.095, 0.05, dx, 0, 0, PAL.beeDk); stripe.rotation.y = Math.PI / 2; stripe.rotation.x = 0; }
-            const sting = bcone(g, 0.035, 0.08, -0.21, 0, 0, PAL.beeDk, false, false); sting.rotation.z = Math.PI / 2;
+            // Round yellow abdomen with two black bands, smaller dark head.
+            const body = bball(g, 0.17, 0.13, 0.125, -0.04, 0, 0, PAL.bee); body.castShadow = true;
+            for (const dx of [-0.13, -0.03]) bball(g, 0.045, 0.132, 0.127, dx, 0, 0, PAL.beeDk); // bands
+            bball(g, 0.09, 0.085, 0.085, 0.13, 0.01, 0, PAL.beeDk); // head
+            const sting = bcone(g, 0.035, 0.09, -0.23, 0, 0, PAL.beeDk, false, false);
+            sting.rotation.z = Math.PI / 2;
             for (const sz of [0.04, -0.04]) {
-                bball(g, 0.02, 0.024, 0.02, 0.18, 0.03, sz, PAL.cream);
-                tube(g, 0.16, 0.07, sz, 0.24, 0.15, sz * 1.8, 0.01, PAL.beeDk);
-                bball(g, 0.018, 0.018, 0.018, 0.24, 0.15, sz * 1.8, PAL.bee);
+                bball(g, 0.026, 0.032, 0.026, 0.2, 0.035, sz, PAL.cream); // eye whites
+                bball(g, 0.014, 0.018, 0.014, 0.222, 0.035, sz, PAL.eyeDark); // pupils
+                tube(g, 0.17, 0.08, sz * 0.6, 0.25, 0.17, sz * 1.7, 0.011, PAL.beeDk); // antennae
+                bball(g, 0.022, 0.022, 0.022, 0.25, 0.17, sz * 1.7, PAL.bee);
+                bball(g, 0.016, 0.02, 0.032, 0.18, -0.03, sz * 1.9, PAL.cheek);
             }
-            cheeksBee(g);
+            bbox(g, 0.02, 0.016, 0.05, 0.215, -0.035, 0, PAL.cream); // smile
             for (const side of [1, -1]) {
-                const front = wingPivot(side, 0.02, 0.08, side * 0.04, -side * 0.46, 0.82);
-                front.add(wingMembrane("beeFore", PAL.wing, side, 1.0));
+                const front = wingPivot(side, 0.03, 0.1, side * 0.05, -side * 0.4, 0.85);
+                thickWing(front, side, { chord: 0.11, span: 0.17, thick: 0.014, sweep: 0.35, mat: PAL.wing });
                 g.add(front);
-                const hind = wingPivot(side, -0.05, 0.07, side * 0.035, -side * 0.35, 0.68);
-                hind.add(wingMembrane("beeHind", PAL.wing, side, 0.8));
+                const hind = wingPivot(side, -0.06, 0.09, side * 0.045, -side * 0.3, 0.7);
+                thickWing(hind, side, { chord: 0.085, span: 0.13, thick: 0.012, x: -0.02, sweep: 0.5, mat: PAL.wing });
                 g.add(hind);
             }
+            g.scale.setScalar(1.15);
             return g;
         }
         if (kind === "bird") {
-            const body = bball(g, 0.18, 0.11, 0.1, -0.02, 0, 0, PAL.birdBody); body.castShadow = true;
-            bball(g, 0.09, 0.09, 0.085, 0.15, 0.06, 0, PAL.birdBody); // head
-            bball(g, 0.1, 0.045, 0.07, 0.02, -0.04, 0, PAL.birdChest);
-            const beak = bcone(g, 0.04, 0.1, 0.26, 0.05, 0, PAL.beak, false, false); beak.rotation.z = -Math.PI / 2;
-            for (const sz of [0.05, -0.05]) {
-                bball(g, 0.02, 0.024, 0.02, 0.2, 0.09, sz, PAL.eyeDark);
-                bball(g, 0.015, 0.02, 0.032, 0.18, 0.03, sz * 1.5, PAL.cheek);
+            const body = bball(g, 0.19, 0.125, 0.115, -0.03, 0, 0, PAL.birdBody); body.castShadow = true;
+            bball(g, 0.13, 0.07, 0.09, 0.02, -0.055, 0, PAL.birdChest); // cream belly
+            bball(g, 0.1, 0.095, 0.09, 0.15, 0.06, 0, PAL.birdBody); // head
+            const beak = bcone(g, 0.042, 0.11, 0.27, 0.045, 0, PAL.beak, false, false);
+            beak.rotation.z = -Math.PI / 2;
+            for (const sz of [0.052, -0.052]) {
+                bball(g, 0.022, 0.027, 0.022, 0.21, 0.09, sz, PAL.eyeDark);
+                bball(g, 0.008, 0.01, 0.008, 0.228, 0.102, sz * 1.08, PAL.cream);
+                bball(g, 0.016, 0.02, 0.032, 0.19, 0.025, sz * 1.55, PAL.cheek);
             }
-            bball(g, 0.035, 0.06, 0.03, 0.12, 0.16, 0, PAL.birdWing); // crest
+            const crest = bball(g, 0.035, 0.07, 0.028, 0.11, 0.17, 0, PAL.birdWing);
+            crest.rotation.z = -0.35;
             for (const side of [1, -1]) {
-                const wing = wingPivot(side, -0.05, 0.03, side * 0.07, -side * 0.38, 0.92);
-                wing.add(wingMembrane("birdWing", PAL.birdWingFace, side, 1.15));
+                const wing = wingPivot(side, -0.02, 0.045, side * 0.08, -side * 0.22, 0.95);
+                thickWing(wing, side, { chord: 0.13, span: 0.21, thick: 0.026, sweep: 0.38, mat: PAL.birdWing });
+                // Feather stripes near the tip.
+                wingSpot(wing, side, -0.07, 0.3, 0.045, PAL.birdTail);
+                wingSpot(wing, side, -0.11, 0.38, 0.035, PAL.birdChest);
                 g.add(wing);
             }
-            for (const sz of [-0.06, 0, 0.06]) {
-                const tail = bbox(g, 0.15, 0.025, 0.045, -0.2, 0.03, sz, PAL.birdTail);
-                tail.rotation.z = -0.35;
+            // Fanned tail: three flattened feathers.
+            for (const sz of [-0.07, 0, 0.07]) {
+                const tail = bball(g, 0.11, 0.018, 0.045, -0.24, 0.035, sz, PAL.birdTail);
+                tail.rotation.y = -sz * 2.2;
+                tail.rotation.z = 0.18;
             }
+            g.scale.setScalar(1.2);
             return g;
         }
-        // butterfly
-        bball(g, 0.05, 0.13, 0.04, -0.01, 0.005, 0, PAL.beeDk);
-        bball(g, 0.05, 0.05, 0.045, 0.07, 0.09, 0, PAL.beeDk);
-        for (const sz of [0.05, -0.05]) {
-            tube(g, 0.09, 0.12, sz * 0.5, 0.17, 0.2, sz, 0.01, PAL.beeDk);
-            bball(g, 0.02, 0.02, 0.02, 0.17, 0.2, sz, PAL.bfA);
+        // Butterfly: horizontal body along +x, same colours both sides
+        // (pink forewings, blue hindwings), thick patterned wings.
+        const body = bball(g, 0.16, 0.055, 0.05, -0.03, 0, 0, PAL.beeDk); body.castShadow = true;
+        bball(g, 0.06, 0.058, 0.055, 0.13, 0.015, 0, PAL.beeDk); // head
+        for (const sz of [0.032, -0.032]) {
+            bball(g, 0.018, 0.022, 0.018, 0.18, 0.035, sz, PAL.cream);
+            tube(g, 0.16, 0.06, sz * 0.6, 0.26, 0.17, sz * 2.1, 0.01, PAL.beeDk); // antennae
+            bball(g, 0.024, 0.024, 0.024, 0.26, 0.17, sz * 2.1, PAL.bfA);
+            bball(g, 0.014, 0.017, 0.028, 0.16, -0.015, sz * 1.8, PAL.cheek);
         }
         for (const side of [1, -1]) {
-            const wing = wingPivot(side, -0.005, 0.04, side * 0.03, -side * 0.72, 1.15);
-            wing.add(wingMembrane("butterFore", side > 0 ? PAL.bfA : PAL.bfB, side, 1.1));
-            wing.add(wingMembrane("butterHind", side > 0 ? PAL.bfB : PAL.bfA, side, 1.05));
-            wingDot(wing, side, 0.1, 0.27, 0.032, PAL.bfSpot);
-            wingDot(wing, side, -0.09, 0.2, 0.026, PAL.bfEdge);
+            const wing = wingPivot(side, 0.02, 0.035, side * 0.035, -side * 0.5, 1.1);
+            thickWing(wing, side, { chord: 0.15, span: 0.2, thick: 0.02, x: 0.05, sweep: -0.18, mat: PAL.bfA });
+            thickWing(wing, side, { chord: 0.13, span: 0.17, thick: 0.02, x: -0.13, sweep: 0.3, mat: PAL.bfB });
+            wingSpot(wing, side, 0.09, 0.3, 0.04, PAL.bfSpot);
+            wingSpot(wing, side, -0.02, 0.38, 0.028, PAL.bfEdge);
+            wingSpot(wing, side, -0.17, 0.27, 0.034, PAL.bfSpot);
             g.add(wing);
         }
+        g.scale.setScalar(1.25);
         return g;
-    }
-    function cheeksBee(g) {
-        for (const sz of [0.07, -0.07]) bball(g, 0.015, 0.02, 0.03, 0.16, -0.02, sz, PAL.cheek);
     }
     function buildGnome() {
         const g = new THREE.Group();
@@ -1983,6 +2033,405 @@ export function createGarden(canvas, opts = {}) {
         hat.rotation.z = 0.12;
         bball(g, 0.045, 0.045, 0.045, -0.08, 0.96, 0, PAL.cream); // hat tip pom
         return g;
+    }
+    // ── Seasonal holiday decor (free overlay, auto by date — see sky.js) ─────
+    // Deterministic placement on empty grass + building fronts; no layout/DB
+    // change, shared geometry/materials, mesh-capped for iPad.
+    const HOL_LIGHTS = [PAL.holLightWarm, PAL.holLightRed, PAL.holLightBlue, PAL.holLightPink, PAL.holLightGreen];
+    function holLightString(g, x0, y0, z0, x1, y1, z1, n = 7, sag = 0.16) {
+        let prev = null;
+        for (let i = 0; i < n; i++) {
+            const t = n === 1 ? 0.5 : i / (n - 1);
+            const x = x0 + (x1 - x0) * t;
+            const y = y0 + (y1 - y0) * t - Math.sin(t * Math.PI) * sag;
+            const z = z0 + (z1 - z0) * t;
+            if (prev) tube(g, prev[0], prev[1], prev[2], x, y, z, 0.012, PAL.holGreenDk);
+            const bulb = bball(g, 0.045, 0.055, 0.045, x, y - 0.05, z, HOL_LIGHTS[i % HOL_LIGHTS.length]);
+            holidayAnim.push({ obj: bulb, phase: i * 1.3 + x, kind: "twinkle", baseY: y - 0.05 });
+            prev = [x, y, z];
+        }
+    }
+    function holGift(g, x, z, mat, s = 1) {
+        rbox(g, 0.3 * s, 0.24 * s, 0.3 * s, x, 0.12 * s, z, mat, 0.04);
+        bbox(g, 0.32 * s, 0.05 * s, 0.08 * s, x, 0.26 * s, z, PAL.holGold);
+        bbox(g, 0.08 * s, 0.05 * s, 0.32 * s, x, 0.26 * s, z, PAL.holGold);
+        bball(g, 0.06 * s, 0.04 * s, 0.06 * s, x, 0.31 * s, z, PAL.holGold);
+    }
+    function holChristmasTree(g, big = true) {
+        const s = big ? 1 : 0.55;
+        bcyl(g, 0.09 * s, 0.3 * s, 0, 0.15 * s, 0, PAL.trunk);
+        const tiers = [[0.52, 0.75, 0.62], [0.42, 0.65, 1.05], [0.3, 0.55, 1.45]];
+        for (const [r, h, y] of tiers) {
+            const cone = bcone(g, r * s, h * s, 0, y * s, 0, PAL.holGreen, false, big);
+            cone.castShadow = big;
+            // Snow dusting on each tier rim.
+            bball(g, r * 0.72 * s, 0.05 * s, r * 0.72 * s, 0, (y - h / 2 + 0.1) * s, 0, PAL.holWhite);
+        }
+        // Spiral string lights + baubles.
+        for (let i = 0; i < (big ? 26 : 12); i++) {
+            const t = i / (big ? 26 : 12);
+            const a = t * Math.PI * 5;
+            const r = (0.5 - t * 0.26) * s;
+            const bulb = bball(g, 0.04 * s, 0.05 * s, 0.04 * s, Math.cos(a) * r, (0.42 + t * 1.35) * s, Math.sin(a) * r, HOL_LIGHTS[i % HOL_LIGHTS.length]);
+            holidayAnim.push({ obj: bulb, phase: i * 0.9, kind: "twinkle", baseY: bulb.position.y });
+        }
+        for (let i = 0; i < (big ? 10 : 5); i++) {
+            const a = i * 2.4;
+            const r = (0.44 - (i % 3) * 0.09) * s;
+            bball(g, 0.055 * s, 0.055 * s, 0.055 * s, Math.cos(a) * r, (0.55 + (i % 4) * 0.32) * s, Math.sin(a) * r,
+                [PAL.holRed, PAL.holGold, PAL.bldPink, PAL.bldBlue][i % 4]);
+        }
+        const star = bball(g, 0.11 * s, 0.13 * s, 0.05 * s, 0, 1.86 * s, 0, PAL.holLightWarm);
+        holidayAnim.push({ obj: star, phase: 0, kind: "twinkle", baseY: star.position.y });
+        if (big) {
+            holGift(g, 0.42, 0.3, PAL.holRed);
+            holGift(g, -0.4, 0.34, PAL.bldTeal, 0.85);
+            holGift(g, 0.1, 0.52, PAL.bldPink, 0.75);
+        }
+    }
+    function holSnowman(g) {
+        bball(g, 0.3, 0.26, 0.3, 0, 0.24, 0, PAL.holWhite).castShadow = true;
+        bball(g, 0.21, 0.2, 0.21, 0, 0.62, 0, PAL.holWhite);
+        bball(g, 0.15, 0.15, 0.15, 0, 0.94, 0, PAL.holWhite);
+        const nose = bcone(g, 0.035, 0.18, 0, 0.93, 0.2, PAL.holOrange, false, false);
+        nose.rotation.x = Math.PI / 2;
+        for (const sx of [-1, 1]) {
+            bball(g, 0.025, 0.03, 0.025, sx * 0.06, 1.0, 0.13, PAL.eyeDark);
+            tube(g, sx * 0.18, 0.68, 0, sx * 0.42, 0.88, 0, 0.022, PAL.trunk); // stick arms
+            bball(g, 0.03, 0.03, 0.03, sx * 0.05, 0.66, 0.19, PAL.eyeDark); // buttons
+        }
+        bcyl(g, 0.17, 0.05, 0, 1.08, 0, PAL.eyeDark); // hat brim
+        bcyl(g, 0.12, 0.18, 0, 1.19, 0, PAL.eyeDark);
+        const scarf = btorus(g, 0.16, 0.055, 0, 0.8, 0, PAL.holRed);
+        scarf.rotation.x = Math.PI / 2;
+        bbox(g, 0.1, 0.26, 0.04, 0.14, 0.62, 0.16, PAL.holRed);
+    }
+    function holWreath(g, x, y, z, mat = PAL.holGreen) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.065, 10, 22), mat);
+        ring.position.set(x, y, z);
+        ring.userData.sharedGeometry = true;
+        g.add(ring);
+        for (let i = 0; i < 6; i++) {
+            const a = (i / 6) * Math.PI * 2;
+            bball(g, 0.035, 0.035, 0.035, x + Math.cos(a) * 0.16, y + Math.sin(a) * 0.16, z + 0.05, HOL_LIGHTS[i % HOL_LIGHTS.length]);
+        }
+        bball(g, 0.07, 0.05, 0.04, x, y - 0.19, z + 0.04, PAL.holRed); // bow
+    }
+    function holPumpkin(g, s = 1) {
+        const body = bball(g, 0.3 * s, 0.24 * s, 0.28 * s, 0, 0.23 * s, 0, PAL.holOrange);
+        body.castShadow = true;
+        for (const a of [-0.7, 0, 0.7]) {
+            const ridge = bball(g, 0.29 * s, 0.23 * s, 0.1 * s, Math.sin(a) * 0.16 * s, 0.23 * s, Math.cos(a) * 0.1 * s, PAL.holOrange);
+            ridge.rotation.y = a;
+        }
+        const stem = bcyl(g, 0.045 * s, 0.16 * s, 0, 0.5 * s, 0, PAL.holGreenDk);
+        stem.rotation.z = 0.25;
+        // Cute carved face (dark triangles + grin), front +z.
+        for (const sx of [-1, 1]) {
+            const eye = bcone(g, 0.055 * s, 0.09 * s, sx * 0.11 * s, 0.3 * s, 0.26 * s, PAL.eyeDark, false, false);
+            eye.rotation.x = Math.PI / 2;
+        }
+        bbox(g, 0.22 * s, 0.045 * s, 0.03 * s, 0, 0.16 * s, 0.27 * s, PAL.eyeDark);
+        bbox(g, 0.05 * s, 0.07 * s, 0.03 * s, -0.07 * s, 0.13 * s, 0.27 * s, PAL.eyeDark);
+        bbox(g, 0.05 * s, 0.07 * s, 0.03 * s, 0.07 * s, 0.13 * s, 0.27 * s, PAL.eyeDark);
+        const glow = bball(g, 0.05 * s, 0.04 * s, 0.02 * s, 0, 0.22 * s, 0.28 * s, PAL.holLightWarm);
+        holidayAnim.push({ obj: glow, phase: s * 3, kind: "twinkle", baseY: glow.position.y });
+    }
+    function holGhost(g) {
+        const body = bcone(g, 0.24, 0.62, 0, 0.55, 0, PAL.holWhite, false, false);
+        body.castShadow = true;
+        bball(g, 0.22, 0.2, 0.2, 0, 0.86, 0, PAL.holWhite);
+        for (let i = 0; i < 5; i++) {
+            const a = (i / 5) * Math.PI * 2;
+            bball(g, 0.09, 0.08, 0.09, Math.cos(a) * 0.17, 0.26, Math.sin(a) * 0.17, PAL.holWhite); // wavy hem
+        }
+        for (const sx of [-1, 1]) {
+            bball(g, 0.035, 0.05, 0.03, sx * 0.08, 0.9, 0.18, PAL.eyeDark);
+            bball(g, 0.03, 0.035, 0.05, sx * 0.15, 0.82, 0.15, PAL.cheek);
+            const arm = bball(g, 0.16, 0.06, 0.07, sx * 0.28, 0.72, 0.02, PAL.holWhite);
+            arm.rotation.z = sx * -0.5;
+        }
+        bball(g, 0.045, 0.06, 0.03, 0, 0.79, 0.19, PAL.eyeDark); // ooh mouth
+        holidayAnim.push({ obj: g, phase: Math.random() * 6, kind: "bob", baseY: 0 });
+    }
+    function holBat(g) {
+        bball(g, 0.11, 0.1, 0.09, 0, 0, 0, PAL.holPurple);
+        for (const sx of [-1, 1]) {
+            const ear = bcone(g, 0.04, 0.12, sx * 0.07, 0.13, 0, PAL.holPurple, false, false);
+            ear.rotation.z = sx * -0.3;
+            bball(g, 0.025, 0.03, 0.025, sx * 0.05, 0.03, 0.085, PAL.holLightWarm);
+            const wing = bball(g, 0.2, 0.03, 0.13, sx * 0.26, 0.04, -0.02, PAL.holPurple);
+            wing.rotation.z = sx * 0.35;
+            const tip = bball(g, 0.13, 0.025, 0.09, sx * 0.44, 0.12, -0.05, PAL.holPurple);
+            tip.rotation.z = sx * 0.6;
+        }
+        holidayAnim.push({ obj: g, phase: Math.random() * 6, kind: "bob", baseY: 0 });
+    }
+    function holLantern(g, x, y, z, s = 1) {
+        const body = bball(g, 0.17 * s, 0.15 * s, 0.17 * s, x, y, z, PAL.holRed);
+        body.castShadow = true;
+        for (const dy of [-0.08, 0, 0.08]) {
+            const rib = btorus(g, 0.165 * s, 0.016 * s, x, y + dy * s, z, PAL.holRedDk);
+            rib.rotation.x = Math.PI / 2;
+        }
+        bcyl(g, 0.08 * s, 0.05 * s, x, y + 0.16 * s, z, PAL.holGold);
+        bcyl(g, 0.08 * s, 0.05 * s, x, y - 0.16 * s, z, PAL.holGold);
+        tube(g, x, y - 0.18 * s, z, x, y - 0.34 * s, z, 0.014 * s, PAL.holGold); // tassel
+        bball(g, 0.045 * s, 0.07 * s, 0.045 * s, x, y - 0.4 * s, z, PAL.holGold);
+        const glow = bball(g, 0.07 * s, 0.06 * s, 0.07 * s, x, y, z, PAL.holLightWarm);
+        holidayAnim.push({ obj: glow, phase: x * 2 + z, kind: "twinkle", baseY: y });
+    }
+    function holLanternString(g, x0, y0, z0, x1, y1, z1, n = 3) {
+        let prev = [x0, y0, z0];
+        for (let i = 0; i < n; i++) {
+            const t = (i + 0.5) / n;
+            const x = x0 + (x1 - x0) * t;
+            const y = y0 + (y1 - y0) * t - Math.sin(t * Math.PI) * 0.18;
+            const z = z0 + (z1 - z0) * t;
+            tube(g, prev[0], prev[1], prev[2], x, y + 0.2, z, 0.012, PAL.holRedDk);
+            holLantern(g, x, y, z, 0.9);
+            prev = [x, y + 0.2, z];
+        }
+        tube(g, prev[0], prev[1], prev[2], x1, y1, z1, 0.012, PAL.holRedDk);
+    }
+    function holHeart(g, x, y, z, s = 1, mat = PAL.holPink) {
+        for (const sx of [-1, 1]) bball(g, 0.11 * s, 0.11 * s, 0.07 * s, x + sx * 0.09 * s, y + 0.08 * s, z, mat);
+        const tip = bcone(g, 0.16 * s, 0.26 * s, x, y - 0.08 * s, z, mat, false, false);
+        tip.rotation.x = Math.PI;
+        tip.scale.z = 0.45;
+    }
+    function holBunting(g, x0, y0, z0, x1, y1, z1, mats, n = 7) {
+        let prev = [x0, y0, z0];
+        for (let i = 0; i < n; i++) {
+            const t = (i + 0.5) / n;
+            const x = x0 + (x1 - x0) * t;
+            const y = y0 + (y1 - y0) * t - Math.sin(t * Math.PI) * 0.16;
+            const z = z0 + (z1 - z0) * t;
+            tube(g, prev[0], prev[1], prev[2], x, y, z, 0.01, PAL.cream);
+            const flag = bcone(g, 0.09, 0.18, x, y - 0.1, z, mats[i % mats.length], false, false);
+            flag.rotation.x = Math.PI;
+            flag.scale.z = 0.25;
+            prev = [x, y, z];
+        }
+        tube(g, prev[0], prev[1], prev[2], x1, y1, z1, 0.01, PAL.cream);
+    }
+    function holMapleLeaf(g, x, y, z, s = 1) {
+        // Stylized maple leaf: star-ish flat shape, red.
+        const pts = [[0, 0.22], [0.05, 0.1], [0.16, 0.16], [0.12, 0.04], [0.22, 0.02], [0.12, -0.04],
+            [0.16, -0.14], [0.05, -0.08], [0.03, -0.2], [-0.03, -0.2], [-0.05, -0.08], [-0.16, -0.14],
+            [-0.12, -0.04], [-0.22, 0.02], [-0.12, 0.04], [-0.16, 0.16], [-0.05, 0.1]];
+        const leaf = vshape(g, pts, x, y, z, PAL.holRed, { scale: s, rotX: 0 });
+        leaf.material = PAL.holRed;
+        return leaf;
+    }
+    function holCanadaFlag(g) {
+        bcyl(g, 0.035, 1.7, 0, 0.85, 0, PAL.signWhite);
+        bball(g, 0.06, 0.06, 0.06, 0, 1.74, 0, PAL.holGold);
+        const flag = new THREE.Group();
+        flag.position.set(0, 1.45, 0);
+        bbox(flag, 0.72, 0.42, 0.02, 0.38, 0, 0, PAL.holWhite);
+        bbox(flag, 0.16, 0.42, 0.025, 0.1, 0, 0, PAL.holRed);
+        bbox(flag, 0.16, 0.42, 0.025, 0.66, 0, 0, PAL.holRed);
+        holMapleLeaf(flag, 0.38, 0, 0.03, 0.85);
+        g.add(flag);
+        holidayAnim.push({ obj: flag, phase: 0, kind: "spin", baseY: 1.45 });
+    }
+    function holEgg(g, x, z, mat, s = 1) {
+        const egg = bball(g, 0.16 * s, 0.21 * s, 0.16 * s, x, 0.19 * s, z, mat);
+        egg.castShadow = true;
+        const band = btorus(g, 0.155 * s, 0.03 * s, x, 0.2 * s, z, PAL.holWhite);
+        band.rotation.x = Math.PI / 2;
+        bball(g, 0.04 * s, 0.04 * s, 0.04 * s, x + 0.08 * s, 0.3 * s, z + 0.12 * s, PAL.holWhite);
+        bball(g, 0.035 * s, 0.035 * s, 0.035 * s, x - 0.09 * s, 0.12 * s, z + 0.11 * s, PAL.holWhite);
+    }
+    function holBlossomTree(g) {
+        bcyl(g, 0.07, 0.7, 0, 0.35, 0, PAL.trunk);
+        tube(g, 0, 0.65, 0, 0.3, 1.0, 0.1, 0.04, PAL.trunk);
+        tube(g, 0, 0.65, 0, -0.28, 0.95, -0.08, 0.04, PAL.trunk);
+        for (const [x, y, z, r] of [[0, 1.15, 0, 0.42], [0.34, 1.02, 0.12, 0.3], [-0.32, 1.0, -0.1, 0.3], [0.05, 1.38, -0.05, 0.32]])
+            bball(g, r, r * 0.82, r, x, y, z, PAL.sakura).castShadow = true;
+        for (let i = 0; i < 10; i++) {
+            const a = i * 2.3;
+            bball(g, 0.07, 0.06, 0.07, Math.cos(a) * 0.38, 1.05 + (i % 3) * 0.16, Math.sin(a) * 0.38, PAL.sakuraDk);
+        }
+    }
+    // One ground decor piece for the active holiday.
+    function holGroundDecor(name, variant) {
+        const g = new THREE.Group();
+        if (name === "christmas") {
+            if (variant === 0) holSnowman(g);
+            else if (variant === 1) holChristmasTree(g, false);
+            else holGift(g, 0, 0, [PAL.holRed, PAL.bldTeal, PAL.bldPink][variant % 3], 1.15);
+        } else if (name === "halloween") {
+            if (variant === 0) holGhost(g);
+            else if (variant === 1) { holPumpkin(g, 1); const p2 = new THREE.Group(); p2.position.set(0.42, 0, 0.18); holPumpkin(p2, 0.62); g.add(p2); }
+            else holPumpkin(g, 0.85);
+            if (variant === 2) { const bat = new THREE.Group(); bat.position.set(0, 1.15, 0); holBat(bat); g.add(bat); }
+        } else if (name === "lunar") {
+            if (variant === 0) {
+                bcyl(g, 0.035, 1.5, 0, 0.75, 0, PAL.holRedDk);
+                holLantern(g, 0, 1.35, 0, 1.25);
+            } else if (variant === 1) {
+                // Gold ingots.
+                for (const [x, z, s] of [[0, 0, 1], [0.28, 0.12, 0.8], [-0.26, 0.14, 0.7]]) {
+                    bball(g, 0.2 * s, 0.11 * s, 0.15 * s, x, 0.1 * s, z, PAL.holGold);
+                    bball(g, 0.1 * s, 0.08 * s, 0.09 * s, x, 0.2 * s, z, PAL.holGold);
+                }
+            } else {
+                // Firecracker string on a pole.
+                bcyl(g, 0.03, 1.3, 0, 0.65, 0, PAL.trunk);
+                for (let i = 0; i < 6; i++)
+                    bcyl(g, 0.055, 0.13, (i % 2 ? 0.07 : -0.07), 1.18 - i * 0.15, 0, i % 2 ? PAL.holRed : PAL.holGold);
+            }
+        } else if (name === "canada") {
+            if (variant === 0) holCanadaFlag(g);
+            else if (variant === 1) {
+                for (const [x, z, mat] of [[-0.16, 0, PAL.holRed], [0.16, 0.05, PAL.holWhite], [0, -0.14, PAL.holRed]]) {
+                    tube(g, 0, 0.35, 0, x, 0.85, z, 0.008, PAL.cream);
+                    bball(g, 0.15, 0.18, 0.15, x, 1.02, z, mat);
+                }
+                bcyl(g, 0.09, 0.3, 0, 0.15, 0, PAL.holRed);
+            } else {
+                holMapleLeaf(g, 0, 0.55, 0, 1.6);
+                bcyl(g, 0.03, 0.5, 0, 0.25, 0, PAL.trunk);
+            }
+        } else if (name === "valentine") {
+            if (variant === 0) {
+                holHeart(g, 0, 0.62, 0, 1.7, PAL.holRed);
+                bcyl(g, 0.03, 0.45, 0, 0.22, 0, PAL.holGreenDk);
+            } else if (variant === 1) {
+                bball(g, 0.34, 0.26, 0.34, 0, 0.3, 0, PAL.holGreen);
+                for (let i = 0; i < 8; i++) {
+                    const a = i * 2.2;
+                    bball(g, 0.075, 0.075, 0.075, Math.cos(a) * 0.3, 0.38 + (i % 3) * 0.12, Math.sin(a) * 0.3,
+                        i % 2 ? PAL.holRed : PAL.holPink);
+                }
+            } else {
+                holHeart(g, -0.18, 0.42, 0, 1.0, PAL.holPink);
+                holHeart(g, 0.2, 0.55, 0.05, 1.25, PAL.holRed);
+            }
+        } else if (name === "spring") {
+            if (variant === 0) holBlossomTree(g);
+            else if (variant === 1) {
+                holEgg(g, -0.18, 0, PAL.bldPink, 1);
+                holEgg(g, 0.2, 0.1, PAL.bldBlue, 0.85);
+                holEgg(g, 0.02, -0.22, PAL.holGold, 0.75);
+            } else {
+                // Bunny.
+                bball(g, 0.2, 0.18, 0.24, 0, 0.2, -0.02, PAL.holWhite);
+                bball(g, 0.15, 0.15, 0.15, 0, 0.46, 0.12, PAL.holWhite);
+                for (const sx of [-1, 1]) {
+                    const ear = bball(g, 0.055, 0.2, 0.04, sx * 0.08, 0.78, 0.1, PAL.holWhite);
+                    ear.rotation.z = sx * -0.15;
+                    bball(g, 0.03, 0.13, 0.02, sx * 0.08, 0.78, 0.14, PAL.holPink);
+                    bball(g, 0.028, 0.034, 0.028, sx * 0.07, 0.5, 0.25, PAL.eyeDark);
+                    bball(g, 0.03, 0.035, 0.05, sx * 0.12, 0.42, 0.22, PAL.cheek);
+                }
+                bball(g, 0.035, 0.03, 0.03, 0, 0.44, 0.27, PAL.holPink);
+                bball(g, 0.09, 0.09, 0.09, 0, 0.28, -0.28, PAL.holWhite); // tail
+            }
+        }
+        return g;
+    }
+    // Front-of-building attachment for the active holiday.
+    function holBuildingDecor(name, g, x, z, rot) {
+        const holder = new THREE.Group();
+        holder.position.set(x, TOP, z);
+        holder.rotation.y = rot;
+        if (name === "christmas") {
+            holWreath(holder, 0, 0.78, 0.52);
+            holLightString(holder, -0.5, 1.12, 0.52, 0.5, 1.12, 0.52, 7, 0.14);
+        } else if (name === "halloween") {
+            holLightString(holder, -0.5, 1.1, 0.52, 0.5, 1.1, 0.52, 7, 0.18);
+            const p = new THREE.Group();
+            p.position.set(0.42, 0, 0.55);
+            holPumpkin(p, 0.7);
+            holder.add(p);
+        } else if (name === "lunar") {
+            holLanternString(holder, -0.62, 1.25, 0.55, 0.62, 1.25, 0.55, 3);
+        } else if (name === "canada") {
+            holBunting(holder, -0.55, 1.12, 0.52, 0.55, 1.12, 0.52, [PAL.holRed, PAL.holWhite], 7);
+            holMapleLeaf(holder, 0, 0.72, 0.54, 0.9);
+        } else if (name === "valentine") {
+            holBunting(holder, -0.55, 1.12, 0.52, 0.55, 1.12, 0.52, [PAL.holPink, PAL.holRed, PAL.holWhite], 7);
+            holHeart(holder, 0, 0.7, 0.54, 0.9, PAL.holRed);
+        } else if (name === "spring") {
+            holBunting(holder, -0.55, 1.12, 0.52, 0.55, 1.12, 0.52, [PAL.holPink, PAL.holGold, PAL.bldBlue, PAL.holWhite], 7);
+            holEgg(holder, 0.42, 0.55, PAL.bldPink, 0.8);
+        }
+        g.add(holder);
+    }
+    function buildHoliday() {
+        disposeGroup(holidayLayer);
+        holidayLayer = new THREE.Group();
+        scene.add(holidayLayer);
+        holidayAnim = [];
+        if (!holidayName) return;
+        const name = holidayName;
+        // Empty grass spots, deterministic hash order, spaced apart.
+        const spots = [];
+        for (let r = B.minR - PAD; r <= B.maxR + PAD; r++)
+            for (let c = B.minC - PAD; c <= B.maxC + PAD; c++) {
+                const cell = currentCells.get(cellKey(c, r));
+                if (cell?.occupant) continue;
+                if (cell?.surface && cell.surface !== "grass") continue;
+                spots.push({ c, r, h: tileHash(c, r, 777) });
+            }
+        spots.sort((a, b) => a.h - b.h);
+        const picked = [];
+        for (const spot of spots) {
+            if (picked.length >= 20) break;
+            if (picked.some((q) => Math.abs(q.c - spot.c) + Math.abs(q.r - spot.r) < 3)) continue;
+            picked.push(spot);
+        }
+        // Hero piece nearest the garden centre (big tree / flag / blossom…).
+        const heroCodes = { christmas: "tree", canada: "flag", spring: "blossom" };
+        if (picked.length && heroCodes[name]) {
+            const centre = { c: (B.minC + B.maxC) / 2, r: (B.minR + B.maxR) / 2 };
+            const heroSpot = [...picked].sort(
+                (a, b) => Math.hypot(a.c - centre.c, a.r - centre.r) - Math.hypot(b.c - centre.c, b.r - centre.r),
+            )[0];
+            const hero = new THREE.Group();
+            if (name === "christmas") holChristmasTree(hero, true);
+            else if (name === "canada") holCanadaFlag(hero);
+            else holBlossomTree(hero);
+            hero.position.set(worldX(heroSpot.c), TOP, worldZ(heroSpot.r));
+            holidayLayer.add(hero);
+            picked.splice(picked.indexOf(heroSpot), 1);
+        }
+        picked.slice(0, 16).forEach((spot, i) => {
+            const decor = holGroundDecor(name, i % 3);
+            decor.position.set(worldX(spot.c), TOP, worldZ(spot.r));
+            decor.rotation.y = tileHash(spot.c, spot.r, 778) * Math.PI * 2;
+            holidayLayer.add(decor);
+        });
+        // Building fronts + lamp/tree garlands (capped).
+        let attached = 0;
+        for (const it of placedItems) {
+            if (attached >= 14 || it.col == null) continue;
+            const rot = Number(it.rotation || 0) * (Math.PI / 2);
+            if (isBuilding(it.code) || it.code === "cottage" || it.code === "church") {
+                holBuildingDecor(name, holidayLayer, worldX(it.col), worldZ(it.row), rot);
+                attached++;
+            } else if (it.code === "lamppost" || it.code === "roundtree") {
+                const holder = new THREE.Group();
+                holder.position.set(worldX(it.col), TOP, worldZ(it.row));
+                if (name === "lunar") holLantern(holder, 0, 1.05, 0.18, 0.95);
+                else if (name === "christmas" || name === "halloween")
+                    holLightString(holder, -0.3, 1.15, 0.1, 0.3, 1.15, 0.1, 5, 0.12);
+                else if (name === "valentine") holHeart(holder, 0, 1.0, 0.18, 0.8, PAL.holPink);
+                else if (name === "canada") holMapleLeaf(holder, 0, 1.05, 0.16, 0.9);
+                else holEgg(holder, 0.15, 0.25, PAL.bldPink, 0.8);
+                holidayLayer.add(holder);
+                attached++;
+            }
+        }
+        renderer.shadowMap.needsUpdate = true;
+    }
+    function setHoliday(name) {
+        if (name === holidayName) return;
+        holidayName = name || null;
+        buildHoliday();
     }
     function buildStation(monorail = false) {
         const g = new THREE.Group();
@@ -2571,6 +3020,9 @@ export function createGarden(canvas, opts = {}) {
     let props = new THREE.Group(); // plant + vehicle sprites
     scene.add(ground);
     scene.add(props);
+    let holidayLayer = new THREE.Group(); // seasonal decor, rebuilt with layout
+    scene.add(holidayLayer);
+    let holidayAnim = []; // { obj, phase, kind: "bob"|"spin"|"twinkle", baseY }
     let plantSprites = []; // plant: { group, baseY, phase, wordId, due, pop?, dropEntry? } | drop: { sprite, baseY, phase, drop:true }
     let vehicleSprites = []; // { group, id, code, phase } — 3D voxel models
     let attractionModels = []; // { group, code, phase } — animated playset landmarks
@@ -4057,7 +4509,7 @@ export function createGarden(canvas, opts = {}) {
         }
         if (runway) g.rotation.y = rot + Math.atan2(-(runway.c - it.col), -(runway.r - it.row));
         addItemGroup(it, g);
-        if (isAttraction(it.code))
+        if (isAttraction(it.code) || it.code === "windsock" || it.code === "seagull")
             attractionModels.push({ group: g, code: it.code, phase: it.col * 0.7 + it.row * 0.4 });
         if (it.code === "cottage") cottageSpot = new THREE.Vector3(x, TOP + 0.6, z);
         return g;
@@ -4108,6 +4560,7 @@ export function createGarden(canvas, opts = {}) {
         buildGround();
         buildPlants(true);
         buildItems();
+        buildHoliday();
         if (!userChangedView) {
             dist = defaultViewDistance();
             applyCamera();
@@ -4154,6 +4607,7 @@ export function createGarden(canvas, opts = {}) {
         // Vehicles may need re-anchoring after a track edit; stations,
         // terminals and mountains re-face/re-tunnel against new neighbours.
         for (const it of placedItems) if (SHOP[it.code]?.vehicle && it.col != null) reconcileVehicle(it);
+        if (groundAffecting || boundsChanged) buildHoliday();
         if (groundAffecting && changedItem && !isStation(changedItem.code))
             for (const it of placedItems)
                 if (
@@ -5245,10 +5699,18 @@ export function createGarden(canvas, opts = {}) {
         const up = (e) => {
             window.removeEventListener("pointermove", move);
             window.removeEventListener("pointerup", up);
+            window.removeEventListener("pointercancel", cancel);
             endDrag(true);
+        };
+        const cancel = () => {
+            window.removeEventListener("pointermove", move);
+            window.removeEventListener("pointerup", up);
+            window.removeEventListener("pointercancel", cancel);
+            endDrag(false); // iOS gesture interruption: no stuck ghost
         };
         window.addEventListener("pointermove", move);
         window.addEventListener("pointerup", up);
+        window.addEventListener("pointercancel", cancel);
         if (ev) dragTo(ev.clientX, ev.clientY);
     }
 
@@ -5328,6 +5790,7 @@ export function createGarden(canvas, opts = {}) {
     let idle = 0,
         moved = false,
         pinchD = 0,
+        pinchMid = null,
         userChangedView = false,
         setCenterMode = false;
     const pointers = new Map();
@@ -5394,7 +5857,9 @@ export function createGarden(canvas, opts = {}) {
     }
     function applyCamera() {
         polar = Math.max(0.45, Math.min(1.45, polar));
-        dist = Math.max(7, Math.min(60, dist));
+        // Fit distance for a huge field exceeds the old fixed 60 cap, which
+        // made Fit/zoom-out stop short of seeing the whole garden.
+        dist = Math.max(7, Math.min(Math.max(60, defaultViewDistance() * 1.15), dist));
         clampTarget();
         camera.position.set(
             target.x + dist * Math.sin(polar) * Math.sin(azim),
@@ -5451,9 +5916,10 @@ export function createGarden(canvas, opts = {}) {
         setCenterMode = !!on;
         cb.setCenterMode(setCenterMode);
     }
-    function zoomView(direction) {
+    function zoomView(direction, steps = 1) {
         const r = canvas.getBoundingClientRect();
-        zoomAt(r.left + r.width / 2, r.top + r.height / 2, direction === "in" ? 0.88 : 1.12);
+        const base = direction === "in" ? 0.88 : 1.12;
+        zoomAt(r.left + r.width / 2, r.top + r.height / 2, Math.pow(base, steps));
         userChangedView = true;
         idle = 0;
     }
@@ -5471,7 +5937,7 @@ export function createGarden(canvas, opts = {}) {
     }
     function recenterView() {
         syncViewport();
-        dist = Math.max(dist, Math.min(60, defaultViewDistance() * 0.55));
+        dist = Math.max(dist, defaultViewDistance() * 0.55);
         userChangedView = true;
         idle = 0;
         centerWorldPointOnScreen({ x: 0, z: 0 });
@@ -5509,12 +5975,15 @@ export function createGarden(canvas, opts = {}) {
     }
 
     function onDown(e) {
-        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        moved = false;
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY });
+        if (pointers.size === 1) moved = false;
         idle = 0;
         if (pointers.size === 2) {
             pinchD = pinchDist();
+            pinchMid = pointerMid();
+            moved = true; // a pinch is never a tap
             cancelSquishPress();
+            if (drag) endDrag(false); // second finger = camera, cancel item drag
         }
         if (!arrange && !setCenterMode && pointers.size === 1) {
             const entry = squishyEntryAt(e.clientX, e.clientY);
@@ -5557,7 +6026,7 @@ export function createGarden(canvas, opts = {}) {
             }
             if (grab?.kind === "plant") {
                 startDrag(
-                    { mode: "move", kind: "plant", wordId: grab.wordId, cell: null, moved: false },
+                    { mode: "move", kind: "plant", wordId: grab.wordId, cell: null, moved: false, sx: e.clientX, sy: e.clientY },
                     masteryEmoji(plantsModel.get(grab.wordId)?.level || 0),
                 );
             } else if (grab?.kind === "item") {
@@ -5570,6 +6039,8 @@ export function createGarden(canvas, opts = {}) {
                         cell: null,
                         moved: false,
                         rotation: Number(grab.it.rotation || 0),
+                        sx: e.clientX,
+                        sy: e.clientY,
                     },
                     SHOP[grab.it.code]?.icon || "❓",
                 );
@@ -5582,21 +6053,36 @@ export function createGarden(canvas, opts = {}) {
         if (!prev) return;
         const dx = e.clientX - prev.x,
             dy = e.clientY - prev.y;
-        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        pointers.set(e.pointerId, { ...prev, x: e.clientX, y: e.clientY });
         idle = 0;
-        if (drag) {
+        if (drag && pointers.size === 1) {
+            // Touch jitter must not turn a tap-to-select into a move.
+            if (!drag.moved && drag.sx != null && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 9)
+                return;
             drag.moved = true;
             dragTo(e.clientX, e.clientY);
             return;
         }
         if (pointers.size >= 2) {
             const d = pinchDist();
-            if (pinchD) {
-                const mid = pointerMid();
+            const mid = pointerMid();
+            if (pinchD && d > 0) {
+                // Two-finger pan: garden follows the midpoint, then pinch zoom
+                // anchored at the midpoint.
+                if (pinchMid) {
+                    const p0 = groundPointAt(pinchMid.x, pinchMid.y);
+                    const p1 = groundPointAt(mid.x, mid.y);
+                    if (p0 && p1) {
+                        target.x += p0.x - p1.x;
+                        target.z += p0.z - p1.z;
+                        applyCamera();
+                    }
+                }
                 zoomAt(mid.x, mid.y, pinchD / d);
                 userChangedView = true;
             }
             pinchD = d;
+            pinchMid = mid;
             moved = true;
             return;
         }
@@ -5606,7 +6092,7 @@ export function createGarden(canvas, opts = {}) {
             cancelSquishPress(); // it's a drag: orbit takes over
             moved = true;
         }
-        if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+        if (Math.hypot(e.clientX - prev.sx, e.clientY - prev.sy) > 8) moved = true;
         azim -= dx * 0.008;
         polar -= dy * 0.006;
         userChangedView = true;
@@ -5616,6 +6102,9 @@ export function createGarden(canvas, opts = {}) {
         const wasSingle = pointers.size === 1;
         pointers.delete(e.pointerId);
         pinchD = 0;
+        pinchMid = null;
+        // Remaining finger after a pinch: re-anchor so orbit doesn't jump.
+        for (const p of pointers.values()) { p.sx = p.x; p.sy = p.y; }
         if (squishPress && squishPress.pointerId === e.pointerId) {
             const press = squishPress;
             const dist = Math.hypot(e.clientX - press.x, e.clientY - press.y);
@@ -5667,6 +6156,7 @@ export function createGarden(canvas, opts = {}) {
     }
 
     canvas.style.touchAction = "none";
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     canvas.addEventListener("pointerdown", onDown);
     canvas.addEventListener("pointermove", onMove);
     canvas.addEventListener("pointerup", onUp);
@@ -5685,7 +6175,7 @@ export function createGarden(canvas, opts = {}) {
     // ── Initial build ───────────────────────────────────────────────────────────
     buildLayout();
     (opts.items || []).forEach(addDecoration);
-    setTheme({ night: isNight, warm: isWarm });
+    setTheme({ night: isNight, warm: isWarm, light: opts.light || null });
     const ro = new ResizeObserver(resize);
     ro.observe(canvas.parentElement);
     resize();
@@ -5814,6 +6304,19 @@ export function createGarden(canvas, opts = {}) {
             } else if (p.group && p.group.scale.x !== 1) p.group.scale.set(1, 1, 1);
         }
 
+        for (const a of holidayAnim) {
+            if (a.kind === "bob") {
+                if (a.obj.userData.holBaseY == null) a.obj.userData.holBaseY = a.obj.position.y;
+                a.obj.position.y = a.obj.userData.holBaseY + Math.sin(t * 1.8 + a.phase) * 0.09;
+            } else if (a.kind === "spin") {
+                a.obj.rotation.y = Math.sin(t * 0.9 + a.phase) * 0.35;
+            } else if (a.kind === "twinkle") {
+                if (!a.obj.userData.holBaseScale) a.obj.userData.holBaseScale = a.obj.scale.clone();
+                const k = 1 + Math.sin(t * 3.2 + a.phase) * 0.28;
+                a.obj.scale.copy(a.obj.userData.holBaseScale).multiplyScalar(k);
+            }
+        }
+
         for (const ride of attractionModels) {
             const { group, code, phase } = ride;
             if (code === "swings") {
@@ -5832,6 +6335,18 @@ export function createGarden(canvas, opts = {}) {
                 group.traverse((o) => {
                     if (o.userData?.pendulumArm) o.rotation.z = Math.sin(t * 0.7 + phase) * 0.32;
                 });
+            } else if (code === "windsock") {
+                const sock = group.userData.sock;
+                if (sock) {
+                    sock.rotation.y = Math.sin(t * 0.35 + phase) * 0.45;
+                    sock.rotation.z = 0.1 + Math.sin(t * 1.6 + phase) * 0.07; // breeze lift/droop
+                }
+            } else if (code === "seagull") {
+                const head = group.userData.head;
+                if (head) {
+                    head.rotation.y = Math.sin(t * 0.6 + phase) * 0.5;
+                    head.rotation.x = Math.max(0, Math.sin(t * 2.2 + phase)) * 0.12; // occasional bob
+                }
             } else if (code === "rollercoaster") {
                 const car = group.children.find((o) => o.material === PAL.playRed || o.material === PAL.playYellow);
                 if (car) car.position.x = -0.18 + ((t * 0.12 + phase) % 0.54);
@@ -6093,7 +6608,8 @@ export function createGarden(canvas, opts = {}) {
                     wz,
                     hx,
                     hz,
-                    bank = 0;
+                    bank = 0,
+                    pitch = 0;
                 const groundY = vehicleRideY(v.code);
                 if (jet.phase === "turn") {
                     const turn = smooth01(u);
@@ -6113,6 +6629,7 @@ export function createGarden(canvas, opts = {}) {
                     wx = takeoff.sx + (takeoff.ex - takeoff.sx) * u;
                     wz = takeoff.sz + (takeoff.ez - takeoff.sz) * u;
                     wy = groundY + lift * (route.p0.y - groundY);
+                    pitch = lift * 0.2; // nose up while climbing away
                     hx = takeoff.fx;
                     hz = takeoff.fz;
                 } else if (jet.phase === "fly") {
@@ -6124,9 +6641,11 @@ export function createGarden(canvas, opts = {}) {
                     hx = h.x;
                     hz = h.z;
                     const cross = hx * landing.fz - hz * landing.fx;
-                    bank = Math.max(-0.32, Math.min(0.32, cross * 0.08));
+                    bank = Math.max(-0.38, Math.min(0.38, cross * 0.1));
+                    pitch = Math.max(-0.14, Math.min(0.16, Math.atan2(h.y, Math.hypot(h.x, h.z) || 1) * 0.7));
                 } else {
                     const flareEnd = 0.42;
+                    pitch = u < flareEnd ? 0.1 * (1 - u / flareEnd) + 0.04 : 0.04 * (1 - (u - flareEnd) / (1 - flareEnd));
                     if (u < flareEnd) {
                         const t = smooth01(u / flareEnd);
                         wx = route.p3.x + (landing.sx - route.p3.x) * t;
@@ -6144,7 +6663,14 @@ export function createGarden(canvas, opts = {}) {
                 st.c = Math.round(wx / SP + centerC);
                 st.r = Math.round(wz / SP + centerR);
                 v.group.position.set(wx, wy, wz);
-                v.group.rotation.set(0, Math.atan2(-hz, hx), bank);
+                v.group.rotation.set(bank, Math.atan2(-hz, hx), pitch);
+                // Gear down on the ground / final approach, tucked away in cruise.
+                const gear = v.group.userData.gear;
+                if (gear)
+                    gear.visible =
+                        jet.phase === "turn" ||
+                        (jet.phase === "takeoff" && u < 0.75) ||
+                        (jet.phase === "land" && u > 0.25);
                 continue;
             }
             const stopped = st.eout.dc === 0 && st.eout.dr === 0;
@@ -6349,6 +6875,7 @@ export function createGarden(canvas, opts = {}) {
         waterPlant,
         growPlant,
         setTheme,
+        setHoliday,
         setArrangeMode,
         beginPlaceFromTray,
         removeSelected,
