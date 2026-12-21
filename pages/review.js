@@ -2,6 +2,7 @@ import { getWordsForReviewToday, completeReview, recordTestResult, undoReview } 
 import { runAfterActivity } from '../js/lib/awards.js';
 import { celebrateEvents, comboPopup } from '../js/lib/celebrate.js';
 import { playPronunciation, pronButtonsHtml, bindPronButtons } from '../js/lib/lookup.js';
+import { mountSayIt } from '../js/lib/sayit.js';
 
 export async function render(container) {
     // Mission-scoped review: 'new' = today's new words, 'curve' = older backlog.
@@ -78,7 +79,7 @@ export function runReviewSession(container, words, opts = {}) {
                         ${w.example_sentence   ? `<p style="color:#555;font-style:italic;margin-top:0.5rem">"${esc(w.example_sentence)}"</p>` : ''}
                     </div>
 
-                    <p style="color:#666;text-align:center;margin-top:0.75rem">🗣️ Say it out loud and recall the meaning first!</p>
+                    <p style="color:#666;text-align:center;margin-top:0.75rem">🗣️ Say it out loud and recall the meaning first!</p><div id="sayItTrial"></div>
                     <div id="showBtnWrap" style="margin-top:1rem">
                         <button id="showBtn" class="btn btn-primary btn-block">Show Answer</button>
                     </div>
@@ -95,6 +96,7 @@ export function runReviewSession(container, words, opts = {}) {
             if (btn) playPronunciation(btn.dataset.word, btn.dataset.lang || 'en-US', btn.dataset.src, btn);
         });
 
+        mountSayIt(document.getElementById('sayItTrial'), () => w.example_sentence && shown ? w.example_sentence : w.word);
         document.getElementById('showBtn').addEventListener('click', () => {
             if (shown) return;
             shown = true;

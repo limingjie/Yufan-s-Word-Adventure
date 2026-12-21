@@ -11,6 +11,7 @@ import {
 import { runAfterActivity } from "../js/lib/awards.js";
 import { celebrateEvents, comboPopup } from "../js/lib/celebrate.js";
 import { playPronunciation, pronButtonsHtml, bindPronButtons } from "../js/lib/lookup.js";
+import { mountSayIt } from "../js/lib/sayit.js";
 import { DEFAULT_LEARNER_SETTINGS, missionThreshold } from "../js/lib/missions.js";
 import {
     MODALITIES, testTypeFor, clozeSentence, parseWordList, modalityForLevel,
@@ -843,12 +844,17 @@ export async function startMixed(container, allWords, opts = {}) {
                 <div class="review-card" style="text-align:center">
                     <div class="review-word">${esc(w.word)}</div>
                     ${w.ipa ? `<div class="review-ipa">${esc(w.ipa)}</div>` : ""}
-                    <p style="color:#666">Say it out loud, then shadow the voice. No microphone needed!</p>
+                    <p style="color:#666">Say it out loud, then shadow the voice. Microphone is optional trial practice.</p>
                     <div style="display:flex;gap:0.5rem;justify-content:center;flex-wrap:wrap;margin:1rem 0">
                         <button id="playBtn" class="btn btn-secondary" type="button">🔊 Hear it</button>
                         <button id="slowBtn" class="btn btn-secondary" type="button">🐢 Slow</button>
                     </div><div style="margin:0.35rem 0">${pronButtonsHtml(w)}</div>
-                    ${w.example_sentence ? `<p style="color:#555;font-style:italic">"${esc(w.example_sentence)}"</p>` : ""}
+                    ${w.example_sentence ? `<p style="color:#555;font-style:italic">"${esc(w.example_sentence)}"</p>
+                    <div style="display:flex;gap:0.5rem;justify-content:center;margin:0.5rem 0">
+                        <button id="sayTargetWord" class="btn btn-primary btn-sm" type="button">Say the word</button>
+                        <button id="sayTargetSentence" class="btn btn-secondary btn-sm" type="button">Say the sentence</button>
+                    </div>` : ""}
+                    <div id="sayItTrial"></div>
                     <div id="feedback" role="status" style="min-height:1.5rem;font-weight:700"></div>
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;margin-top:0.75rem">
                         <button id="sayWrong" class="btn btn-danger" type="button">✗ Still tricky</button>
@@ -858,6 +864,11 @@ export async function startMixed(container, allWords, opts = {}) {
             </div>`;
         document.getElementById("playBtn").addEventListener("click", () => speak(w));
         document.getElementById("slowBtn").addEventListener("click", () => tts(w.word, 0.55));
+        let sayTarget = w.word;
+        mountSayIt(document.getElementById("sayItTrial"), () => sayTarget);
+        const tw = document.getElementById("sayTargetWord"), ts = document.getElementById("sayTargetSentence");
+        tw?.addEventListener("click", () => { sayTarget = w.word; tw.className = "btn btn-primary btn-sm"; ts.className = "btn btn-secondary btn-sm"; });
+        ts?.addEventListener("click", () => { sayTarget = w.example_sentence; ts.className = "btn btn-primary btn-sm"; tw.className = "btn btn-secondary btn-sm"; tts(w.example_sentence, 0.8); });
         let answered = false;
         const rate = ok => {
             if (answered) return;

@@ -87,3 +87,5 @@ Mocked-delay harness (dictionaryapi 200 ms, MyMemory 400 ms, Wiktionary
   🃏 Cards / ☰ List view with search, level/category filters, sort,
   50/page pagination; Today rows show review/meaning/spelling status.
   Home priority card's 📅 Today's Words link opens the Today scope.
+
+Say-it trial pronunciation evaluation lives in `js/lib/sayit.js` (recognition → fuzzy score; record/playback fallback; privacy notice in UI/Settings).

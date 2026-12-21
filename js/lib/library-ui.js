@@ -330,7 +330,10 @@ export async function mountWordLibrary(root, { user, settings, daily }) {
                     const i = cursor++;
                     const [word, zh, example] = entries[i];
                     let fill = { chineseDefinition: zh || null, exampleSentence: example || null };
-                    if (!zh || !example) {
+                    // Always look up: curated packs carry Chinese + example
+                    // only, so English meaning/IPA/POS/audio come from the
+                    // lookup. Curated Chinese/example always win.
+                    {
                         if (msg) msg.textContent = `Looking up meanings… ${i + 1}/${entries.length}`;
                         try {
                             const hit = await lookupWord(word);

@@ -364,3 +364,5 @@ Tasks are prioritized on Home in one card: incomplete work first
 Garden, bonus words) only as the primary action once missions are
 complete. Mission rules/targets unchanged; this is presentation and
 ordering only (`buildPriorityCard` in `pages/learner-home.js`).
+
+**Say-it trial (optional mic):** Review/Quiz say-it offers a 🎤 trial (`js/lib/sayit.js`): Web Speech Recognition where supported, else record/playback self-check (some iPad Safari). Word or example-sentence target, fuzzy transcript score with heard text, bonus practice only — never mission fail, always skippable, self-rating still decides the answer. Disable in Settings → Pronunciation (device-local). Recognition audio may go to the browser vendor speech service; app stores no recording.

@@ -4,6 +4,7 @@ import { showOnboarding } from '../js/lib/onboarding.js';
 import { getLearnerSettings } from '../js/db.js';
 import { getPronAccent, setPronAccent } from '../js/lib/prefs.js';
 import { playPronunciation } from '../js/lib/lookup.js';
+import { sayItEnabled, setSayItEnabled, recognitionSupported } from '../js/lib/sayit.js';
 import { getAudioSettings, updateAudioSettings } from '../js/lib/audio.js';
 import { loadClimate, saveClimate } from '../js/lib/sky.js';
 import { showEarnHelp } from '../js/lib/help.js';
@@ -105,6 +106,15 @@ export async function render(container) {
                     <button type="button" class="btn accent-choice" data-accent="UK">🇬🇧 UK English</button>
                     <button type="button" id="pronTestBtn" class="btn btn-secondary">▶ Test “schedule”</button>
                 </div>
+                <label class="setting-row setting-row-divided" style="margin-top:0.75rem">
+                    <input type="checkbox" role="switch" class="setting-switch" id="sayItToggle" aria-label="Say-it microphone trial">
+                    <span class="setting-row-text">
+                        <span class="setting-row-title">🎤 Say-it trial (microphone)</span>
+                        <span class="setting-row-desc">Optional pronunciation practice in Review/Quiz. Bonus only, never fails a mission, always skippable.
+                        Speech recognition may send audio to your browser's speech service to transcribe it; this app stores no recording.
+                        ${'${recognitionSupported() ? "Supported in this browser." : "Not supported in this browser — record/playback self-check is used instead."}'}</span>
+                    </span>
+                </label>
             </div>
 
             <div class="card" id="soundCard" style="margin-bottom:1rem">
@@ -182,6 +192,7 @@ export async function render(container) {
     paintAccent();
     document.querySelectorAll('.accent-choice').forEach((b) =>
         b.addEventListener('click', () => { setPronAccent(b.dataset.accent); paintAccent(); }));
+    const sayItToggle = document.getElementById('sayItToggle'); sayItToggle.checked = sayItEnabled(); sayItToggle.addEventListener('change', () => setSayItEnabled(sayItToggle.checked));
     document.getElementById('pronTestBtn').addEventListener('click', (e) =>
         playPronunciation('schedule', getPronAccent() === 'UK' ? 'en-GB' : 'en-US', null, e.currentTarget));
 
