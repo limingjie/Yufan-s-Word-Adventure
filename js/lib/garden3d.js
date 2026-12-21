@@ -5075,6 +5075,10 @@ export function createGarden(canvas, opts = {}) {
         if (!elevated && cell?.surface === "trail") addTrailTile(x, z, adjacentTrack(c, r, "trail", cells), c, r);
         if (!elevated && cell?.surface === "sidewalk")
             addSidewalkTile(x, z, adjacentTrack(c, r, "sidewalk", cells), adjacentTrack(c, r, "road", cells));
+        // Plain rail at ground level; bridge decks/ramps render elevated
+        // via addElevatedGroundTile instead (this line was dropped in the
+        // raised-bridge rewrite, leaving plain rail as bare grass plates).
+        if (!elevated && cell?.surface === "rail") addRailTile(x, z, adjacentTrack(c, r, "rail", cells));
         if (cell?.surface === "roundabout") addRoundaboutTile(x, z, cell, adjacentTrack(c, r, "road", cells));
         if (cell?.surface === "fence") addFenceTile(x, z, adjacentFence(c, r, cells));
         if (cell?.surface === "crossing") {
