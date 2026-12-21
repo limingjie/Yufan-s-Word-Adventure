@@ -8,9 +8,10 @@ import {
     getTinyLanderProgress,
     updateAvatar,
     getBadgeCount,
+    getFirstAttemptRetention,
 } from "../js/db.js";
 import { getRankInfo, getRankProgress } from "../js/lib/growth.js";
-import { buildMissions, renderMissionList, allMissionsDone } from "../js/lib/missions.js";
+import { buildMissions, renderMissionList, allMissionsDone, dynamicTargets } from "../js/lib/missions.js";
 import { totalStarsEarned, formatRemainingTime } from "../js/lib/tiny-lander.js";
 import { showEarnHelp } from "../js/lib/help.js";
 import { supabase } from "../js/supabase.js";
@@ -70,6 +71,7 @@ export async function render(container) {
         getTinyLanderProgress(),
     ]);
     const daily = await getDailyProgress(user?.id, settings);
+    const retention = await getFirstAttemptRetention(user?.id).catch(() => null);
 
     const { sun } = sunData;
     const rankInfo = getRankInfo(sun);
@@ -133,10 +135,11 @@ export async function render(container) {
             <div style="margin:1.1rem 0">
                 <div class="section-label">Today's Missions ${allDone ? "🎉" : ""}</div>
                 <div style="font-size:0.82rem;color:#777;margin:-0.35rem 0 0.65rem">
-                    Goal: ${settings.dailyNewWords} new · ${settings.dailyOlderWords} older · pass at ${settings.missionPassPct}%
+                    Goal: ${settings.dailyNewWords}+ new · ${dynamicTargets(daily.wordsAdded, settings).effectiveOlderTarget} older today · pass at ${settings.missionPassPct}%${dynamicTargets(daily.wordsAdded, settings).bonusWords ? ` · +${dynamicTargets(daily.wordsAdded, settings).bonusWords} bonus 🎉 (+${sunData.bonus?.today?.extraCoins || 0} bonus 🪙/☀️ today)` : ' · bonus words earn extra ⭐'}
                 </div>
                 ${allDone ? `<div class="all-done-banner">🎉 All missions complete — amazing work!</div>` : ""}
                 ${renderMissionList(missions)}
+                ${retention?.pct != null && retention.total >= 5 ? `<div style="font-size:0.82rem;color:#777;margin-top:0.5rem">🧠 Remembering older words: <strong>${retention.pct}%</strong> first-try (words from 7+ days ago)</div>` : ""}
                 ${landerCardHtml}
             </div>
         </div>`;
@@ -157,6 +160,10 @@ export async function render(container) {
         },
         spelling: () => {
             sessionStorage.setItem("quizMode", "spelling");
+            location.hash = "#/learner/quiz";
+        },
+        bonusRound: () => {
+            sessionStorage.setItem("quizMode", "bonus");
             location.hash = "#/learner/quiz";
         },
         reviewCurve: () => {

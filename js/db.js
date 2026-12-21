@@ -8,10 +8,13 @@ import { getCurrentUser } from "./auth.js";
 import { nextLevel, nextReviewDate, intervalDays } from "./lib/srs.js";
 import { computeSunlight } from "./lib/growth.js";
 import { computeCoins, itemCost, isOneOffItem } from "./lib/coins.js";
+import { computeBonusEarning, BONUS_EFFECTIVE_DATE } from "./lib/bonus.js";
+import { firstAttemptRetention } from "./lib/questions.js";
 import {
     DEFAULT_LEARNER_SETTINGS,
     normalizeLearnerSettings,
     missionThreshold,
+    dynamicTargets,
 } from "./lib/missions.js";
 
 function localYMD(d) {
@@ -102,6 +105,41 @@ export async function getLearnerSettingsMap(userIds) {
     }
     for (const row of data || []) settingsById.set(row.user_id, normalizeLearnerSettings(row));
     return settingsById;
+}
+
+/**
+ * Bonus-word earning for a learner, derived from history (bonus.js).
+ * Only rows from around the effective date are fetched; the pure
+ * calculator applies the exact local-date cutoff. Settings RLS means a
+ * learner reading another learner falls back to the default target —
+ * parent and own views are exact.
+ */
+export async function getBonusEarningForUser(userId, settings) {
+    const empty = computeBonusEarning({ dailyNewWords: settings?.dailyNewWords });
+    if (!userId) return empty;
+    try {
+        const since = new Date(BONUS_EFFECTIVE_DATE + "T12:00:00");
+        since.setDate(since.getDate() - 2); // timezone slack; calculator filters exactly
+        const sinceIso = since.toISOString();
+        const [learnerSettings, words, tests] = await Promise.all([
+            settings || getLearnerSettings(userId),
+            fetchAllRows(supabase.from("words").select("id, created_at, deleted_at")
+                .eq("user_id", userId).gte("created_at", sinceIso).order("created_at", { ascending: true })),
+            fetchAllRows(supabase.from("test_results").select("word_id, test_type, correct, tested_at")
+                .eq("user_id", userId).eq("correct", true).gte("tested_at", sinceIso)
+                .order("tested_at", { ascending: true })),
+        ]);
+        return computeBonusEarning({ words, tests, dailyNewWords: learnerSettings.dailyNewWords });
+    } catch (err) {
+        console.error("Could not compute bonus earning; treating as none:", err);
+        return empty;
+    }
+}
+
+export async function getBonusEarning() {
+    const user = await getCurrentUser();
+    if (!user) return computeBonusEarning({});
+    return getBonusEarningForUser(user.id);
 }
 
 /** Save settings as the authenticated parent; RLS independently enforces this. */
@@ -658,10 +696,13 @@ export async function calculateUserStats(userId) {
             .select("id", { count: "exact" })
             .eq("user_id", userId);
 
-        const { testsTaken: testsCount, testsCorrect } = await getTestCountsForUser(userId);
+        const [{ testsTaken: testsCount, testsCorrect }, bonus] = await Promise.all([
+            getTestCountsForUser(userId),
+            getBonusEarningForUser(userId),
+        ]);
         const accuracy = testsCount > 0 ? Math.round((testsCorrect / testsCount) * 100) : 0;
 
-        const totalSun = computeSunlight({ wordsAdded: wordsCount || 0, testsTaken: testsCount, testsCorrect });
+        const totalSun = computeSunlight({ wordsAdded: wordsCount || 0, testsTaken: testsCount, testsCorrect, bonusSun: bonus.extraSun });
         const level = Math.floor(totalSun / 100) + 1;
 
         return {
@@ -686,16 +727,17 @@ export async function getUserSunlight() {
     const user = await getCurrentUser();
     if (!user) return { sun: 0, wordsAdded: 0, testsTaken: 0, testsCorrect: 0 };
 
-    const [wordsResult, testCounts] = await Promise.all([
+    const [wordsResult, testCounts, bonus] = await Promise.all([
         supabase.from("words").select("id", { count: "exact", head: true }).eq("user_id", user.id),
         getTestCountsForUser(user.id),
+        getBonusEarningForUser(user.id),
     ]);
 
     const wordsAdded = wordsResult.count || 0;
     const { testsTaken, testsCorrect } = testCounts;
-    const sun = computeSunlight({ wordsAdded, testsTaken, testsCorrect });
+    const sun = computeSunlight({ wordsAdded, testsTaken, testsCorrect, bonusSun: bonus.extraSun });
 
-    return { sun, wordsAdded, testsTaken, testsCorrect };
+    return { sun, wordsAdded, testsTaken, testsCorrect, bonus };
 }
 
 // ============================================================================
@@ -736,11 +778,12 @@ export async function getUserCoins() {
     const user = await getCurrentUser();
     if (!user) return { earned: 0, spent: 0, balance: 0 };
 
-    const [wordsRes, testCounts, badgeRes, itemsRes] = await Promise.all([
+    const [wordsRes, testCounts, badgeRes, itemsRes, bonus] = await Promise.all([
         supabase.from("words").select("id", { count: "exact", head: true }).eq("user_id", user.id),
         getTestCountsForUser(user.id),
         supabase.from("achievements").select("id", { count: "exact", head: true }).eq("user_id", user.id),
         getAllGardenItemRows(user.id, "item_code, col, grid_row"),
+        getBonusEarningForUser(user.id),
     ]);
 
     const wordsAdded = wordsRes.count || 0;
@@ -756,7 +799,7 @@ export async function getUserCoins() {
         .filter((r) => r.item_code === "car" && r.col != null && r.grid_row != null)
         .filter((r) => parkingCells.has(`${r.col}:${r.grid_row}`)).length;
 
-    const earned = computeCoins({ wordsAdded, testsTaken, testsCorrect, badgeCount, parkedCars });
+    const earned = computeCoins({ wordsAdded, testsTaken, testsCorrect, badgeCount, parkedCars, bonusCoins: bonus.extraCoins });
     const seenOneOff = new Set();
     const spent = (Array.isArray(itemsRes.data) ? itemsRes.data : []).reduce((s, r) => {
         if (isOneOffItem(r.item_code)) {
@@ -765,7 +808,7 @@ export async function getUserCoins() {
         }
         return s + itemCost(r.item_code);
     }, 0);
-    return { earned, spent, balance: earned - spent };
+    return { earned, spent, balance: earned - spent, bonus };
 }
 
 export async function getGardenItems() {
@@ -986,6 +1029,8 @@ export async function getDailyProgress(userId, settings = DEFAULT_LEARNER_SETTIN
             meaningTries: 0,
             spellingTries: 0,
             reviewsCurveTries: 0,
+            bonusRoundDone: 0,
+            bonusRoundTries: 0,
         };
 
     const now = new Date();
@@ -994,10 +1039,10 @@ export async function getDailyProgress(userId, settings = DEFAULT_LEARNER_SETTIN
     const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString();
 
     const [wordsRes, testsRes, dueRes] = await Promise.all([
-        supabase.from("words").select("id").eq("user_id", userId).gte("created_at", start).lt("created_at", end),
+        supabase.from("words").select("id, created_at").eq("user_id", userId).gte("created_at", start).lt("created_at", end).order("created_at", { ascending: true }),
         supabase
             .from("test_results")
-            .select("word_id, test_type, correct")
+            .select("word_id, test_type, correct, response")
             .eq("user_id", userId)
             .gte("tested_at", start)
             .lt("tested_at", end),
@@ -1034,7 +1079,7 @@ export async function getDailyProgress(userId, settings = DEFAULT_LEARNER_SETTIN
                 (t) =>
                     isOlder(t.word_id) &&
                     t.correct &&
-                    (t.test_type === "review" || t.test_type === "meaning" || t.test_type === "spelling"),
+                    (t.test_type === "review" || t.test_type === "meaning" || t.test_type === "spelling" || t.test_type === "listening"),
             )
             .map((t) => t.word_id),
     ).size;
@@ -1051,7 +1096,7 @@ export async function getDailyProgress(userId, settings = DEFAULT_LEARNER_SETTIN
     // Mission 5 accuracy spans all three modalities on older words.
     const curveRows = tests.filter(
         (t) =>
-            isOlder(t.word_id) && (t.test_type === "review" || t.test_type === "meaning" || t.test_type === "spelling"),
+            isOlder(t.word_id) && (t.test_type === "review" || t.test_type === "meaning" || t.test_type === "spelling" || t.test_type === "listening"),
     );
     const reviewsCurveAcc = curveRows.length
         ? Math.round((curveRows.filter((t) => t.correct).length / curveRows.length) * 100)
@@ -1069,12 +1114,22 @@ export async function getDailyProgress(userId, settings = DEFAULT_LEARNER_SETTIN
     const due = (dueRes.data || []).filter((r) => r.words?.deleted_at == null);
     const newDue = due.filter((r) => localYMD(new Date(r.words.created_at)) === today).length;
     const curveDue = Math.min(
-        settings.dailyOlderWords,
+        dynamicTargets(wordsAdded, settings).effectiveOlderTarget,
         due.filter((r) => localYMD(new Date(r.words.created_at)) !== today).length,
     );
 
+    // Bonus round: distinct bonus words answered correctly in the round
+    // (response tag distinguishes it from the regular missions).
+    const bonusIds = new Set((wordsRes.data || []).slice(settings.dailyNewWords).map(w => w.id));
+    const bonusRoundDone = new Set(tests
+        .filter(t => t.correct && bonusIds.has(t.word_id) && String(t.response || '').startsWith('bonus-round:'))
+        .map(t => t.word_id)).size;
+    const bonusRoundTries = tests.filter(t => String(t.response || '').startsWith('bonus-round:')).length;
+
     return {
         wordsAdded,
+        bonusRoundDone,
+        bonusRoundTries,
         reviewsNewDone,
         reviewsCurveDone,
         meaningQuizCount,
@@ -1090,6 +1145,22 @@ export async function getDailyProgress(userId, settings = DEFAULT_LEARNER_SETTIN
         spellingTries,
         reviewsCurveTries,
     };
+}
+
+/**
+ * Delayed first-attempt retention (parent-facing): first attempt of the day
+ * on words created >=7 days earlier, last 30 days. See questions.js.
+ */
+export async function getFirstAttemptRetention(userId) {
+    if (!userId) { const user = await getCurrentUser(); userId = user?.id; }
+    if (!userId) return { pct: null, correct: 0, total: 0, minAgeDays: 7, windowDays: 30 };
+    const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - 29);
+    const [words, tests] = await Promise.all([
+        fetchAllRows(supabase.from("words").select("id, created_at").eq("user_id", userId).is("deleted_at", null)),
+        fetchAllRows(supabase.from("test_results").select("word_id, test_type, correct, tested_at")
+            .eq("user_id", userId).gte("tested_at", cutoff.toISOString())),
+    ]);
+    return firstAttemptRetention({ words, tests });
 }
 
 /**
@@ -1165,6 +1236,7 @@ export async function getMissionHistory(userId, days = 14, settings = DEFAULT_LE
         testsByDay.get(d).push(t);
     }
 
+    const bonusByDate = (await getBonusEarningForUser(userId, settings)).byDate;
     const out = [];
     for (let i = 0; i < days; i++) {
         const dd = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
@@ -1190,13 +1262,13 @@ export async function getMissionHistory(userId, days = 14, settings = DEFAULT_LE
                     (t) =>
                         t.correct &&
                         !isNew(t.word_id) &&
-                        (t.test_type === "review" || t.test_type === "meaning" || t.test_type === "spelling"),
+                        (t.test_type === "review" || t.test_type === "meaning" || t.test_type === "spelling" || t.test_type === "listening"),
                 )
                 .map((t) => t.word_id),
         ).size;
 
         // History is intentionally re-scored with current settings, not effective-dated settings.
-        const practiceNeed = missionThreshold(wordsAdded, settings.missionPassPct);
+        const practiceNeed = missionThreshold(dynamicTargets(wordsAdded, settings).effectiveNewTarget, settings.missionPassPct);
         const coreDone =
             wordsAdded >= missionThreshold(settings.dailyNewWords, settings.missionPassPct) &&
             reviewsNew >= practiceNeed &&
@@ -1213,6 +1285,8 @@ export async function getMissionHistory(userId, days = 14, settings = DEFAULT_LE
             totalTests: dayTests.length,
             hasActivity: wordsAdded > 0 || dayTests.length > 0,
             coreDone,
+            bonusWords: dynamicTargets(wordsAdded, settings).bonusWords,
+            bonusEarning: bonusByDate[ymd] || { bonusWords: 0, bonusCorrect: 0, extraCoins: 0, extraSun: 0 },
         });
     }
     return out;

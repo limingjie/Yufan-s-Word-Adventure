@@ -100,3 +100,59 @@ Hints are spent live via `buyGardenItem()` against hidden `SHOP` entries (`hint5
 ### Listening Quiz (Phase 2)
 - Use browser `SpeechSynthesis` API — no external API needed
 - Speak the word, user types spelling
+
+### Dynamic targets beyond the daily goal
+
+Adding words is never capped. `dynamicTargets(wordsAdded, settings)` in
+`js/lib/missions.js` is the single rule: bonus = max(0, added − new target);
+effective new/practice target = max(new target, added), so review/meaning/
+spelling decks and pass counts (ceil(effective × pass%)) include every bonus
+word; effective older target = max(0, older target − bonus), keeping total
+daily load stable while extra practice remains voluntarily available
+(done mission cards offer "Practice more"; anti-grind cap unchanged).
+Tiny Lander unlock and mission history use the same dynamic pass counts;
+history rows expose `bonusWords` and per-day `bonusEarning`. Labels celebrate
+bonus ("15/15 target · +5 bonus words 🎉 · +10 bonus 🪙/☀️") rather than
+punishing extra learning. Bonus words also earn more (prospective from
+2026-12-21): +2 extra coins and +2 extra Sunlight per bonus word added, +1
+extra each for the first correct answer per modality on a bonus word — see
+[rewards.md](rewards.md#bonus-words--jslibbonusjs).
+
+### Effective questions & reviews (Phase A)
+
+`js/lib/questions.js` is the pure planning layer (no schema change;
+`test_type` mapping stays inside the existing check constraint:
+cloze→`spelling`, synonym→`meaning`, say-it→`review`, listening native).
+
+- **Bonus words always mean more practice.** Beyond the daily target, each
+  bonus word gets **two extra questions** in a ⭐ Bonus round mission card
+  (listening/cloze/synonym/say-it/meaning/spelling rotation, data permitting),
+  interleaved with a few new/older words; count scales with bonus
+  (5 bonus → 10 bonus questions + 3 interleavers, cap 30). Bonus earning
+  is unchanged and now also pays first-correct listening.
+- **New question types from existing data:** 🎧 Listening (audio file or
+  speechSynthesis TTS, slow replay, choose the word), ✏️ Cloze (example
+  sentence with the word blanked, type it), 🔀 Synonym/antonym match,
+  🗣️ Say-it/shadow self-check (no microphone permission). Mixed Challenge
+  in the quiz selector rotates these by SRS level: low = recognition
+  (meaning/listening), mid = production (spelling/cloze), high =
+  listening/cloze/synonym/say-it. Missing example/synonyms fall back
+  gracefully.
+- **Interleaving:** older-word drill is now one mixed session (due-first,
+  modality by level, shuffled, no same word back-to-back) instead of
+  blocked review→meaning→spelling phases. Every answer still advances SRS
+  once (first attempt only).
+- **Wrong → correct → spaced retry:** immediate correction, then the word
+  requeues ~3 questions later in the same session (quiz, mixed, bonus,
+  review). Score/pass count **first attempts only**; retries are practice
+  and cannot farm coins or double-advance SRS. Hints/pass slack and the
+  5/day anti-grind cap are preserved (bonus round bounded by plan cap).
+- **First-attempt retention:** parent dashboard 🧠 Retention 7d+ = first
+  attempt of the day on words created ≥7 days earlier, last 30 days
+  (`firstAttemptRetention()`), with sample size; learner home shows it
+  subtly once n≥5. This measures remembering later, not same-day cramming.
+- **SRS ladder unchanged** (flagged, not silently changed): lapse still
+  resets to level 0. Softer lapse / graduation remain a separate decision.
+- **Deferred:** microphone pronunciation scoring, AI-generated sentences/
+  cloze, productive sentence-writing grading, listening dictation of full
+  sentences.

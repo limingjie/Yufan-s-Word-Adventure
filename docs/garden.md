@@ -402,3 +402,42 @@ onto chosen blocks:
   desktops and stay ≥40px on touch devices.
 
 `js/lib/garden.js` still exports `gardenStats(words)` (per-mastery counts).
+
+**Huge holiday heroes.** Hero decor scales with tier and field size: at
+Lv5 on a ~55×55 field the main hero is ~9 cells tall (5-tier Christmas
+tree with spiral chase lights, star, glow beacon + ground ring, snowman
+and gifts at the base; lantern arch / pumpkin patch / heart / flag /
+blossom tree scale proportionally), secondary heroes ~half that.
+Placement prefers the largest empty-grass clearance near centre/quadrant
+targets so heroes are not buried in dense plants. Static meshes merge by
+material, no shadow casters, mesh cap unchanged.
+
+**Border chasing lights.** A perimeter string runs around the land edge
+(posts ~every 8 cells, sagging wire, instanced bulbs in 8 phase groups so
+a chase wave travels around the border in ~8 draw calls). Shape/palette
+per holiday: Christmas multicolour bulbs + star post tops, Halloween
+orange/purple pumpkin lanterns (flicker), Lunar red/gold lanterns with
+tassels (warm pulse), Valentine pink/red hearts (heartbeat), Canada
+red/white maple leaves (sparkle), spring pastel eggs (shimmer). Density
+scales with tier (every 3 cells Lv1-2, every 2 cells Lv3-5, hard cap 160
+bulbs — 110 on a 55x55 field), soft halo at night, subtle by day, static
+under reduced motion. Visual overlay on the border edge only; never
+blocks placement/arrange. `__gardenHoliday.border` reports bulb/post counts.
+
+**Holiday fireworks.** Occasional sky-background bursts (one 2D canvas in
+the sky decor layer, pointer-events none, particle cap 420, shells 2-3
+every 6-12s, first burst ~1.2s after entering/enabling). Shapes/colours
+per holiday: Christmas red/green/gold stars + snowflakes, Lunar red/gold
+peony + willow trails, Halloween orange/purple pumpkin + ghost sparkles
+(gentle), Valentine pink heart bursts, Canada red/white maple bursts,
+spring pastel flowers. Alpha scales with nightFactor (subtle by day,
+strong dusk/night); no sound. Climate popover Fireworks On/Off (default
+on, persisted as `fireworks` in gardenClimate; older settings load on),
+respects Holiday Auto/Off/preview, off under prefers-reduced-motion and
+when the tab is hidden.
+
+Camera near/far scale with distance and field size (near ≈ 2% of distance,
+far = distance + field diagonal + 60): a fixed near=0.1/far=200 lost depth
+precision at fit distance on large fields, making ground layers z-fight and
+parts vanish while orbiting. Perimeter/merged holiday meshes are not frustum
+culled (few draws, field-spanning bounds).

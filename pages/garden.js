@@ -54,6 +54,10 @@ export async function render(container) {
         });
     let skyState = currentSky();
     let activeHoliday = resolveHoliday(climate.holiday);
+    // Fireworks state declared here: applySky() -> syncFireworks() runs
+    // during initial render, long before the fireworks section below.
+    let fwRaf = 0, fwTimer = 0, fwShells = [], fwParts = [], fwRunning = false;
+    const fwReduced = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     let skyAnim = 0;
     let precipWeather = null;
 
@@ -138,6 +142,7 @@ export async function render(container) {
                 <span class="sky-cloud sky-cloud-c">${CLOUD_SVG}</span>
                 <span class="sky-cloud sky-cloud-d">${CLOUD_SVG}</span>
                 <span class="sky-cloud sky-cloud-e">${CLOUD_SVG}</span>
+                <canvas id="skyFireworks" class="sky-fireworks"></canvas>
             </div>
             <div id="skyPrecip" class="sky-precip" aria-hidden="true"></div>
 
@@ -365,6 +370,7 @@ export async function render(container) {
         document.removeEventListener("visibilitychange", onSkyVisibility);
         document.removeEventListener("keydown", onRotateKey);
         cleanupClimateControls();
+        stopFireworks();
         if (window.__gardenSky) delete window.__gardenSky;
         globalThis.removeEventListener("hashchange", cleanupGarden);
     };
@@ -382,6 +388,7 @@ export async function render(container) {
     const skyTimer = setInterval(() => applySky(false), 60_000);
     const onSkyVisibility = () => {
         if (!document.hidden) applySky(false);
+        syncFireworks();
     };
     document.addEventListener("visibilitychange", onSkyVisibility);
     // Test hook (headless screenshots): force an hour / climate.
@@ -389,6 +396,7 @@ export async function render(container) {
         setHour: (h) => { forcedHour = h; applySky(false); },
         setClimate: (c) => { climate = { ...climate, ...c }; applySky(false); },
         state: () => ({ climate, sky: skyState }),
+        fireworksBurst: () => launchFireworks(3),
     };
 
     // ── Plant popup ───────────────────────────────────────────────────────────
@@ -437,6 +445,7 @@ export async function render(container) {
             controller?.setHoliday(activeHoliday);
         }
         buildPrecip(target.weather, activeHoliday, target.candy, target.catsdogs);
+        syncFireworks();
         const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
         cancelAnimationFrame(skyAnim);
         if (!animate || reduced || !skyState) {
@@ -569,6 +578,154 @@ export async function render(container) {
         }
     }
 
+    // ── Holiday fireworks (sky background canvas) ─────────────────────────
+    // Occasional shells burst in the sky behind the garden, shapes/colours
+    // per holiday. One 2D canvas, pointer-events none, particle-capped,
+    // stronger at dusk/night, subtle by day, off with reduced motion or
+    // Holiday Off. No sound (avoid noise). Toggle in climate popover.
+    const FW_STYLE = {
+        christmas: { colors: ["#ff5a5a", "#3ddc84", "#ffd94a", "#ffffff"], shapes: ["star", "snow", "dot"] },
+        lunar: { colors: ["#ff4d4d", "#ffb84d", "#ffd94a", "#fff3b0"], shapes: ["peony", "willow", "dot"] },
+        halloween: { colors: ["#ff9f43", "#b388ff", "#7bed9f"], shapes: ["pumpkin", "ghost", "dot"] },
+        valentine: { colors: ["#ff6b9d", "#ff8fb8", "#ffffff"], shapes: ["heart", "dot"] },
+        canada: { colors: ["#ff4757", "#ffffff", "#ff6b81"], shapes: ["maple", "dot"] },
+        spring: { colors: ["#ffb7d5", "#a8e6cf", "#ffe29a", "#c3a6ff"], shapes: ["flower", "dot"] },
+    };
+    function fwEnabled() {
+        return climate.fireworks !== false && !!activeHoliday && !fwReduced() && !document.hidden;
+    }
+    function fwCanvas() {
+        const c = document.getElementById("skyFireworks");
+        if (!c) return null;
+        const r = c.getBoundingClientRect();
+        const dpr = Math.min(1.25, window.devicePixelRatio || 1);
+        const w = Math.max(2, Math.round(r.width * dpr)), h = Math.max(2, Math.round(r.height * dpr));
+        if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+        return c;
+    }
+    function launchFireworks(n = 2) {
+        if (!fwEnabled()) return;
+        const c = fwCanvas(); if (!c) return;
+        for (let i = 0; i < n; i++) {
+            if (fwShells.length >= 3) break;
+            const st = FW_STYLE[activeHoliday] || FW_STYLE.christmas;
+            fwShells.push({
+                x: c.width * (0.12 + Math.random() * 0.76),
+                y: c.height * 0.62,
+                vy: -(c.height * (0.006 + Math.random() * 0.002)),
+                targetY: c.height * (0.12 + Math.random() * 0.28),
+                color: st.colors[Math.floor(Math.random() * st.colors.length)],
+                delay: i * 16, // frames stagger
+            });
+        }
+        if (!fwRunning) fwLoop();
+    }
+    function fwExplode(sh) {
+        const st = FW_STYLE[activeHoliday] || FW_STYLE.christmas;
+        const shape = st.shapes[Math.floor(Math.random() * st.shapes.length)];
+        const night = skyState?.nightFactor ?? 1;
+        const scale = (0.55 + 0.45 * night) * Math.min(1.4, Math.max(0.7, (document.getElementById("skyFireworks")?.width || 800) / 900));
+        const add = (x, y, vx, vy, color, size, glyph, ttl = 90) => {
+            if (fwParts.length >= 420) return;
+            fwParts.push({ x, y, vx, vy, color, size, glyph, life: ttl, ttl, rot: Math.random() * 6.28, vr: (Math.random() - 0.5) * 0.08 });
+        };
+        if (shape === "heart") {
+            for (let i = 0; i < 42; i++) {
+                const t = (i / 42) * Math.PI * 2;
+                const hx = 16 * Math.pow(Math.sin(t), 3);
+                const hy = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
+                add(sh.x, sh.y, hx * 0.16 * scale, hy * 0.16 * scale, st.colors[i % st.colors.length], 5 * scale, "heart", 105);
+            }
+        } else if (shape === "maple" || shape === "flower" || shape === "snow") {
+            const arms = shape === "maple" ? 11 : shape === "flower" ? 8 : 6;
+            for (let a = 0; a < arms; a++) for (let k = 1; k <= 5; k++) {
+                const ang = (a / arms) * Math.PI * 2 + (shape === "maple" ? (k % 2) * 0.12 : 0);
+                const sp = k * 0.85 * scale;
+                add(sh.x, sh.y, Math.cos(ang) * sp, Math.sin(ang) * sp, st.colors[(a + k) % st.colors.length], (shape === "flower" ? 6 : 4.5) * scale, shape, 100);
+            }
+        } else {
+            const n = shape === "willow" ? 46 : 58;
+            for (let i = 0; i < n; i++) {
+                const ang = Math.random() * Math.PI * 2;
+                const sp = (1.2 + Math.random() * 3.4) * scale * (shape === "willow" ? 0.75 : 1);
+                const glyph = shape === "pumpkin" || shape === "ghost" ? (i % 5 === 0 ? shape : "dot") : shape === "peony" || shape === "star" ? (i % 4 === 0 ? "star" : "dot") : "dot";
+                add(sh.x, sh.y, Math.cos(ang) * sp, Math.sin(ang) * sp, st.colors[i % st.colors.length], (glyph === "dot" ? 3 : 7) * scale, glyph, shape === "willow" ? 150 : 95);
+            }
+        }
+    }
+    function fwDrawGlyph(ctx, p, alpha) {
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+        ctx.globalAlpha = alpha; ctx.fillStyle = p.color; ctx.strokeStyle = p.color;
+        const s = p.size;
+        if (p.glyph === "heart") {
+            ctx.beginPath(); ctx.moveTo(0, s * 0.8);
+            ctx.bezierCurveTo(-s * 1.2, -s * 0.2, -s * 0.5, -s * 1.1, 0, -s * 0.35);
+            ctx.bezierCurveTo(s * 0.5, -s * 1.1, s * 1.2, -s * 0.2, 0, s * 0.8); ctx.fill();
+        } else if (p.glyph === "star" || p.glyph === "maple") {
+            ctx.beginPath();
+            for (let i = 0; i < 10; i++) { const r = i % 2 ? s * 0.45 : s; const a = i * Math.PI / 5 - Math.PI / 2; ctx[i ? "lineTo" : "moveTo"](Math.cos(a) * r, Math.sin(a) * r); }
+            ctx.closePath(); ctx.fill();
+        } else if (p.glyph === "snow") {
+            ctx.lineWidth = 1.6; ctx.beginPath();
+            for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; ctx.moveTo(0, 0); ctx.lineTo(Math.cos(a) * s, Math.sin(a) * s); }
+            ctx.stroke();
+        } else if (p.glyph === "pumpkin") {
+            ctx.beginPath(); ctx.ellipse(0, 0, s * 0.85, s * 0.7, 0, 0, 6.29); ctx.fill();
+            ctx.fillStyle = "#3ddc84"; ctx.fillRect(-1.5, -s * 1.05, 3, s * 0.45);
+        } else if (p.glyph === "ghost") {
+            ctx.fillStyle = "rgba(255,255,255,0.95)"; ctx.beginPath();
+            ctx.arc(0, -s * 0.2, s * 0.7, Math.PI, 0); ctx.lineTo(s * 0.7, s * 0.8); ctx.lineTo(s * 0.35, s * 0.45); ctx.lineTo(0, s * 0.8); ctx.lineTo(-s * 0.35, s * 0.45); ctx.lineTo(-s * 0.7, s * 0.8); ctx.closePath(); ctx.fill();
+        } else if (p.glyph === "flower") {
+            for (let i = 0; i < 5; i++) { const a = i * 6.283 / 5; ctx.beginPath(); ctx.ellipse(Math.cos(a) * s * 0.55, Math.sin(a) * s * 0.55, s * 0.5, s * 0.32, a, 0, 6.29); ctx.fill(); }
+        } else { ctx.beginPath(); ctx.arc(0, 0, Math.max(1.2, s * 0.55), 0, 6.29); ctx.fill(); }
+        ctx.restore();
+    }
+    function fwLoop() {
+        if (!fwEnabled() && !fwParts.length && !fwShells.length) { fwRunning = false; return; }
+        fwRunning = true;
+        const c = fwCanvas(); if (!c) { fwRunning = false; return; }
+        const ctx = c.getContext("2d");
+        ctx.clearRect(0, 0, c.width, c.height);
+        const night = skyState?.nightFactor ?? 1;
+        const baseAlpha = 0.28 + 0.72 * night; // subtle by day, strong at night
+        ctx.globalCompositeOperation = "lighter";
+        fwShells = fwShells.filter((sh) => {
+            if (sh.delay-- > 0) return true;
+            sh.y += sh.vy;
+            ctx.globalAlpha = baseAlpha; ctx.fillStyle = sh.color;
+            ctx.beginPath(); ctx.arc(sh.x, sh.y, 3, 0, 6.29); ctx.fill();
+            ctx.fillRect(sh.x - 1, sh.y, 2, 16);
+            if (sh.y <= sh.targetY) { fwExplode(sh); return false; }
+            return true;
+        });
+        fwParts = fwParts.filter((p) => {
+            p.life--; p.x += p.vx; p.y += p.vy; p.vy += 0.035; p.vx *= 0.985; p.vy *= 0.99; p.rot += p.vr;
+            if (p.life <= 0) return false;
+            fwDrawGlyph(ctx, p, baseAlpha * Math.min(1, p.life / 35));
+            return true;
+        });
+        ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+        fwRaf = requestAnimationFrame(fwLoop);
+    }
+    function syncFireworks() {
+        clearTimeout(fwTimer);
+        if (!fwEnabled()) { stopFireworks(); return; }
+        const schedule = () => {
+            fwTimer = setTimeout(() => {
+                launchFireworks(2 + Math.floor(Math.random() * 2)); // 2-3 shells
+                schedule();
+            }, 6000 + Math.random() * 6000); // every 6-12s
+        };
+        // First burst soon after entering / enabling, then occasional.
+        fwTimer = setTimeout(() => { launchFireworks(2); schedule(); }, 1200);
+    }
+    function stopFireworks() {
+        clearTimeout(fwTimer); cancelAnimationFrame(fwRaf);
+        fwShells = []; fwParts = []; fwRunning = false;
+        const c = document.getElementById("skyFireworks");
+        c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+    }
+
     function setClimate(partial) {
         const next = { ...climate, ...partial };
         // Manual Night anytime is the Night Theme shop item; Auto night
@@ -630,6 +787,9 @@ export async function render(container) {
                     <option value="off" ${climate.holiday === "off" ? "selected" : ""}>Off</option>
                     ${Object.entries(HOLIDAY_INFO).map(([v, h]) => `<option value="${v}" ${climate.holiday === v ? "selected" : ""}>${h.icon} ${h.label} (preview)</option>`).join("")}
                 </select>
+                <div class="climate-row" style="margin-top:6px">
+                    <button type="button" class="climate-choice climate-fireworks-toggle${climate.fireworks !== false ? " active" : ""}" data-fireworks-toggle aria-pressed="${climate.fireworks !== false ? "true" : "false"}">🎆 Fireworks ${climate.fireworks !== false ? "· On" : "· Off"}</button>
+                </div>
                 ${(() => { const t = holidayTier(words.length, sunData.sun);
                     const icon = activeHoliday ? HOLIDAY_INFO[activeHoliday].icon : "🎉";
                     return `<div class="climate-hint">${icon} Holiday decor Lv ${t.level} — grows with your garden${
@@ -667,11 +827,12 @@ export async function render(container) {
             sync();
         };
         const onClick = (e) => {
-            const b = e.target.closest("[data-sky], [data-weather], [data-candy-toggle], [data-catsdogs-toggle]");
+            const b = e.target.closest("[data-sky], [data-weather], [data-candy-toggle], [data-catsdogs-toggle], [data-fireworks-toggle]");
             if (!b || b.disabled) return;
             if (b.dataset.sky) setClimate({ sky: b.dataset.sky });
             else if (b.hasAttribute("data-candy-toggle")) setClimate({ candy: !climate.candy });
             else if (b.hasAttribute("data-catsdogs-toggle")) setClimate({ catsdogs: !climate.catsdogs });
+            else if (b.hasAttribute("data-fireworks-toggle")) setClimate({ fireworks: climate.fireworks === false });
             else setClimate({ weather: b.dataset.weather });
             sync();
         };

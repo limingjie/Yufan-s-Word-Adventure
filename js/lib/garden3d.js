@@ -126,6 +126,8 @@ export function createGarden(canvas, opts = {}) {
     };
     let isNight = !!opts.night;
     let holidayName = opts.holiday || null; // seasonal decor overlay (free)
+    let borderPhaseMats = []; // 8 phase materials for border chase lights
+    let borderHaloMat = null;
     const holidaySunlight = opts.sunlight || 0;
     let isWarm = !!opts.warm;
     let arrange = false;
@@ -2094,10 +2096,12 @@ export function createGarden(canvas, opts = {}) {
         bbox(g, 0.08 * s, 0.05 * s, 0.32 * s, x, 0.26 * s, z, PAL.holGold);
         bball(g, 0.06 * s, 0.04 * s, 0.06 * s, x, 0.31 * s, z, PAL.holGold);
     }
-    function holChristmasTree(g, big = true) {
+    function holChristmasTree(g, big = true, detail = 1) {
         const s = big ? 1 : 0.55;
         bcyl(g, 0.09 * s, 0.3 * s, 0, 0.15 * s, 0, PAL.trunk);
-        const tiers = [[0.52, 0.75, 0.62], [0.42, 0.65, 1.05], [0.3, 0.55, 1.45]];
+        const tiers = detail > 1
+            ? [[0.62, 0.62, 0.45], [0.55, 0.58, 0.78], [0.46, 0.52, 1.08], [0.36, 0.46, 1.34], [0.25, 0.42, 1.56]]
+            : [[0.52, 0.75, 0.62], [0.42, 0.65, 1.05], [0.3, 0.55, 1.45]];
         for (const [r, h, y] of tiers) {
             const cone = bcone(g, r * s, h * s, 0, y * s, 0, PAL.holGreen, false, big);
             cone.castShadow = big;
@@ -2105,21 +2109,29 @@ export function createGarden(canvas, opts = {}) {
             bball(g, r * 0.72 * s, 0.05 * s, r * 0.72 * s, 0, (y - h / 2 + 0.1) * s, 0, PAL.holWhite);
         }
         // Spiral string lights + baubles.
-        for (let i = 0; i < (big ? 14 : 8); i++) {
-            const t = i / (big ? 14 : 8);
+        const lightCount = big ? Math.min(30, 14 * detail) : 8;
+        for (let i = 0; i < lightCount; i++) {
+            const t = i / lightCount;
             const a = t * Math.PI * 5;
             const r = (0.5 - t * 0.26) * s;
-            const bulb = bball(g, 0.04 * s, 0.05 * s, 0.04 * s, Math.cos(a) * r, (0.42 + t * 1.35) * s, Math.sin(a) * r, HOL_LIGHTS[i % HOL_LIGHTS.length]);
+            const bulb = bball(g, 0.045 * s, 0.055 * s, 0.045 * s, Math.cos(a) * r, (0.35 + t * 1.45) * s, Math.sin(a) * r, HOL_LIGHTS[i % HOL_LIGHTS.length]);
             holAnim(bulb, "chase", i * 0.55); // spiral chase up the tree
         }
-        for (let i = 0; i < (big ? 5 : 3); i++) {
+        for (let i = 0; i < (big ? Math.min(12, 5 * detail) : 3); i++) {
             const a = i * 2.4;
             const r = (0.44 - (i % 3) * 0.09) * s;
             bball(g, 0.055 * s, 0.055 * s, 0.055 * s, Math.cos(a) * r, (0.55 + (i % 4) * 0.32) * s, Math.sin(a) * r,
                 [PAL.holRed, PAL.holGold, PAL.bldPink, PAL.bldBlue][i % 4]);
         }
-        const star = bball(g, 0.11 * s, 0.13 * s, 0.05 * s, 0, 1.86 * s, 0, PAL.holLightWarm);
+        const star = bball(g, 0.14 * s, 0.17 * s, 0.06 * s, 0, 1.9 * s, 0, PAL.holLightWarm);
         holAnim(star, "star", 0);
+        if (big && detail > 1) {
+            const snow = new THREE.Group();
+            snow.position.set(-0.78, 0, 0.42);
+            snow.scale.setScalar(0.85);
+            holSnowman(snow);
+            g.add(snow);
+        }
         if (big) {
             holGift(g, 0.42, 0.3, PAL.holRed);
             holGift(g, -0.4, 0.34, PAL.bldTeal, 0.85);
@@ -2426,11 +2438,182 @@ export function createGarden(canvas, opts = {}) {
         }
         g.add(holder);
     }
+
+    // ── Holiday border chasing lights ─────────────────────────────────────
+    // Perimeter string around the land edge: instanced bulbs in 8 phase
+    // groups (one material each) so a chase wave runs around the border
+    // with ~8 draw calls for bulbs regardless of field size. Shape and
+    // palette swap per holiday; visual overlay only, never blocks cells.
+    function borderBulbGeometry(name) {
+        if (name === "valentine") {
+            const sh = new THREE.Shape();
+            sh.moveTo(0, -0.16);
+            sh.bezierCurveTo(-0.22, 0.02, -0.16, 0.2, -0.07, 0.2);
+            sh.bezierCurveTo(-0.02, 0.2, 0, 0.14, 0, 0.1);
+            sh.bezierCurveTo(0, 0.14, 0.02, 0.2, 0.07, 0.2);
+            sh.bezierCurveTo(0.16, 0.2, 0.22, 0.02, 0, -0.16);
+            return new THREE.ExtrudeGeometry(sh, { depth: 0.07, bevelEnabled: false });
+        }
+        if (name === "canada") {
+            const pts = [[0,0.24],[0.05,0.11],[0.17,0.17],[0.13,0.04],[0.24,0.02],[0.13,-0.04],[0.17,-0.15],[0.05,-0.09],[0.03,-0.22],[-0.03,-0.22],[-0.05,-0.09],[-0.17,-0.15],[-0.13,-0.04],[-0.24,0.02],[-0.13,0.04],[-0.17,0.17],[-0.05,0.11]];
+            const sh = new THREE.Shape();
+            pts.forEach(([x,y],i)=> i ? sh.lineTo(x,y) : sh.moveTo(x,y));
+            sh.closePath();
+            return new THREE.ExtrudeGeometry(sh, { depth: 0.05, bevelEnabled: false });
+        }
+        const geo = new THREE.SphereGeometry(0.13, 12, 10);
+        if (name === "lunar") geo.scale(1.15, 0.92, 1.15);       // lantern
+        else if (name === "halloween") geo.scale(1.18, 0.9, 1.1); // pumpkin
+        else if (name === "spring") geo.scale(0.92, 1.22, 0.92);  // egg
+        else geo.scale(0.9, 1.12, 0.9);                            // bulb
+        return geo;
+    }
+    const BORDER_PALETTES = {
+        christmas: [0xff5a5a, 0xffd94a, 0x6fc3ff, 0xff9ec4, 0x7fe08a],
+        halloween: [0xff9a3c, 0xb78cff, 0xffc46b, 0xff7a2f],
+        lunar: [0xe8322a, 0xffc93c, 0xd42018, 0xffd94a],
+        valentine: [0xff6b9d, 0xe8324a, 0xffb3c9, 0xff8fab],
+        canada: [0xe8322a, 0xffffff, 0xd42018, 0xffffff],
+        spring: [0xffb3c9, 0xffe29a, 0xa8d8ff, 0xc3f0ca, 0xffffff],
+    };
+    function buildBorderLights(name, tier) {
+        borderPhaseMats = [];
+        borderHaloMat = null;
+        const x0 = worldX(B.minC - PAD) - 0.5, x1 = worldX(B.maxC + PAD) + 0.5;
+        const z0 = worldZ(B.minR - PAD) - 0.5, z1 = worldZ(B.maxR + PAD) + 0.5;
+        const w = x1 - x0, d = z1 - z0;
+        const perim = 2 * (w + d);
+        // Density grows with tier; hard cap keeps 55x55 (~220 cells) at
+        // ~110 bulbs (every 2 cells) and huge fields bounded.
+        let spacing = tier >= 3 ? 2 : 3;
+        while (perim / spacing > 160) spacing += 0.5;
+        const count = Math.max(12, Math.floor(perim / spacing));
+        const postEvery = Math.max(3, Math.round(8 / spacing)); // posts ~8 cells
+        const postH = 1.05 + tier * 0.09;
+        const bulbScale = 0.85 + tier * 0.14;
+        const posAt = (dist) => {
+            let t = ((dist % perim) + perim) % perim;
+            if (t < w) return [x0 + t, z0, 0];
+            t -= w; if (t < d) return [x1, z0 + t, Math.PI / 2];
+            t -= d; if (t < w) return [x1 - t, z1, Math.PI];
+            t -= w; return [x0, z1 - t, -Math.PI / 2];
+        };
+        const bulbs = [];
+        for (let i = 0; i < count; i++) {
+            const dist = (i / count) * perim;
+            const [x, z, ry] = posAt(dist);
+            // Sag between posts.
+            const seg = (i % postEvery) / postEvery;
+            const y = TOP + postH - Math.sin(seg * Math.PI) * 0.16 - 0.1;
+            bulbs.push({ x, y, z, ry, phase: i % 8, i });
+        }
+        const group = new THREE.Group();
+        // Wire: one sagging line loop through bulb tops.
+        const wirePts = [];
+        for (let i = 0; i <= count * 2; i++) {
+            const dist = (i / (count * 2)) * perim;
+            const [x, z] = posAt(dist);
+            const seg = ((dist / spacing) % postEvery) / postEvery;
+            wirePts.push(new THREE.Vector3(x, TOP + postH - Math.sin(seg * Math.PI) * 0.16, z));
+        }
+        const wireMat = new THREE.LineBasicMaterial({ color: 0x3a3f4a, transparent: true, opacity: 0.75 });
+        const wire = new THREE.Line(new THREE.BufferGeometry().setFromPoints(wirePts), wireMat);
+        wire.userData.labelMaterial = true;
+        wire.userData.noMerge = true;
+        wire.frustumCulled = false; // spans whole perimeter; bounds at origin would cull it
+        group.add(wire);
+        // Posts (instanced) + holiday post tops (star / cap / leaf…).
+        const postIdx = bulbs.filter((b) => b.i % postEvery === 0);
+        const postGeo = new THREE.CylinderGeometry(0.035, 0.05, postH, 8);
+        const postMat = name === "lunar" ? PAL.holRedDk : name === "halloween" ? PAL.holPurple
+            : name === "christmas" ? PAL.holGreenDk : PAL.trunk;
+        const posts = new THREE.InstancedMesh(postGeo, postMat, postIdx.length);
+        const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+        const v = new THREE.Vector3(), sc = new THREE.Vector3(1, 1, 1);
+        postIdx.forEach((b, i) => {
+            m4.compose(v.set(b.x, TOP + postH / 2, b.z), q.identity(), sc);
+            posts.setMatrixAt(i, m4);
+        });
+        posts.userData.noMerge = true;
+        posts.frustumCulled = false;
+        group.add(posts);
+        const topGeo = name === "christmas" ? new THREE.OctahedronGeometry(0.13)
+            : name === "lunar" ? new THREE.CylinderGeometry(0.11, 0.11, 0.06, 10)
+            : new THREE.SphereGeometry(0.085, 10, 8);
+        const tops = new THREE.InstancedMesh(topGeo, PAL.holGold, postIdx.length);
+        postIdx.forEach((b, i) => {
+            e.set(0, b.ry, 0); q.setFromEuler(e);
+            m4.compose(v.set(b.x, TOP + postH + 0.08, b.z), q, sc);
+            tops.setMatrixAt(i, m4);
+        });
+        tops.userData.noMerge = true;
+        tops.frustumCulled = false;
+        group.add(tops);
+        // Bulbs: 8 phase InstancedMeshes, per-instance palette colours.
+        const palette = (BORDER_PALETTES[name] || BORDER_PALETTES.christmas)
+            .map((c) => new THREE.Color(c));
+        const bulbGeo = borderBulbGeometry(name);
+        for (let phase = 0; phase < 8; phase++) {
+            const mine = bulbs.filter((b) => b.phase === phase);
+            if (!mine.length) continue;
+            const mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+            mat.userData.borderPhase = phase;
+            borderPhaseMats.push(mat);
+            const im = new THREE.InstancedMesh(bulbGeo, mat, mine.length);
+            mine.forEach((b, i) => {
+                e.set(0, b.ry, 0); q.setFromEuler(e);
+                m4.compose(v.set(b.x, b.y, b.z), q, sc.set(bulbScale, bulbScale, bulbScale));
+                im.setMatrixAt(i, m4);
+                im.setColorAt(i, palette[b.i % palette.length]);
+            });
+            if (im.instanceColor) im.instanceColor.needsUpdate = true;
+            im.userData.noMerge = true;
+            im.userData.labelMaterial = true; // dispose phase material on rebuild
+            im.castShadow = false;
+            im.frustumCulled = false;
+            group.add(im);
+        }
+        // Stems/caps/tassels for pumpkin & lantern silhouettes.
+        if (name === "halloween" || name === "lunar") {
+            const capGeo = name === "lunar"
+                ? new THREE.CylinderGeometry(0.07, 0.07, 0.2, 8)
+                : new THREE.CylinderGeometry(0.03, 0.045, 0.14, 8);
+            const caps = new THREE.InstancedMesh(capGeo,
+                name === "lunar" ? PAL.holGold : PAL.holGreenDk, bulbs.length);
+            bulbs.forEach((b, i) => {
+                const dy = name === "lunar" ? -0.22 : 0.16;
+                m4.compose(v.set(b.x, b.y + dy * bulbScale, b.z), q.identity(),
+                    sc.set(bulbScale, bulbScale, bulbScale));
+                caps.setMatrixAt(i, m4);
+            });
+            caps.userData.noMerge = true;
+            caps.frustumCulled = false;
+            group.add(caps);
+        }
+        // Soft halo (one additive instanced mesh, capped, night glow).
+        borderHaloMat = new THREE.MeshBasicMaterial({
+            color: 0xffe9b0, transparent: true, opacity: 0.1,
+            depthWrite: false, blending: THREE.AdditiveBlending,
+        });
+        const halo = new THREE.InstancedMesh(new THREE.SphereGeometry(0.3, 10, 8), borderHaloMat, bulbs.length);
+        bulbs.forEach((b, i) => {
+            m4.compose(v.set(b.x, b.y, b.z), q.identity(), sc.set(bulbScale, bulbScale, bulbScale));
+            halo.setMatrixAt(i, m4);
+        });
+        halo.userData.noMerge = true;
+        halo.userData.labelMaterial = true;
+        halo.frustumCulled = false;
+        group.add(halo);
+        holidayLayer.add(group);
+        return { bulbs: bulbs.length, posts: postIdx.length, spacing };
+    }
     function buildHoliday() {
         disposeGroup(holidayLayer);
         holidayLayer = new THREE.Group();
         scene.add(holidayLayer);
         holidayAnim = [];
+        borderPhaseMats = [];
+        borderHaloMat = null;
         if (!holidayName) return;
         const name = holidayName;
         // Award scaling: decor grows with the garden (plants / Sunlight).
@@ -2476,11 +2659,30 @@ export function createGarden(canvas, opts = {}) {
             if (picked.some((q) => Math.abs(q.c - spot.c) + Math.abs(q.r - spot.r) < BUDGET.spacing)) continue;
             picked.push(spot);
         }
-        // Hero pieces: one near centre, extra heroes toward quadrant
-        // centres at higher tiers, scaled up so they read from afar.
-        const makeHero = () => {
+        // Hero pieces scale with tier AND field size: at Lv5 on a 55x55
+        // field the main hero is ~9 cells tall (tree/star/beacon readable
+        // zoomed out at night), secondary heroes ~half that. Placement
+        // prefers the largest empty-grass clearance near each target so
+        // the hero is not buried in dense plants.
+        const fieldSize = Math.max(B.maxC - B.minC, B.maxR - B.minR, 8);
+        const heroBaseScale = [0, 1.0, 1.5, 2.2, 3.2, 4.6][tier] *
+            Math.max(0.7, Math.min(1.15, fieldSize / 55));
+        const emptySet = new Set();
+        for (const list of quadrants) for (const spot of list) emptySet.add(cellKey(spot.c, spot.r));
+        const clearance = (spot) => {
+            for (let rad = 1; rad <= 6; rad++) {
+                for (let dc = -rad; dc <= rad; dc++)
+                    for (let dr = -rad; dr <= rad; dr++) {
+                        if (Math.max(Math.abs(dc), Math.abs(dr)) !== rad) continue;
+                        if (!emptySet.has(cellKey(spot.c + dc, spot.r + dr))) return rad - 1;
+                    }
+            }
+            return 6;
+        };
+        const makeHero = (hi) => {
             const hero = new THREE.Group();
-            if (name === "christmas") holChristmasTree(hero, true);
+            const detail = hi === 0 && tier >= 4 ? 2 : 1;
+            if (name === "christmas") holChristmasTree(hero, true, detail);
             else if (name === "canada") holCanadaFlag(hero);
             else if (name === "spring") holBlossomTree(hero);
             else if (name === "halloween") {
@@ -2488,14 +2690,29 @@ export function createGarden(canvas, opts = {}) {
                 const p2 = new THREE.Group(); p2.position.set(0.55, 0, 0.25); holPumpkin(p2, 0.95); hero.add(p2);
                 const gh = new THREE.Group(); gh.position.set(-0.55, 0, 0.2); holGhost(gh); hero.add(gh);
             } else if (name === "lunar") {
-                // Lantern arch.
                 for (const sx of [-1, 1]) bcyl(hero, 0.045, 1.9, sx * 0.85, 0.95, 0, PAL.holRedDk);
                 holLanternString(hero, -0.85, 1.9, 0, 0.85, 1.9, 0, 5);
             } else {
                 holHeart(hero, 0, 1.05, 0, 2.6, PAL.holRed);
                 bcyl(hero, 0.04, 0.8, 0, 0.4, 0, PAL.holGreenDk);
             }
-            hero.scale.setScalar(BUDGET.scale);
+            if (hi === 0 && tier >= 3) {
+                // Glow beacon: soft light column + ground ring, visible
+                // zoomed out at night. Transparent, no shadow, 2 meshes.
+                const beaconMat = new THREE.MeshBasicMaterial({
+                    color: 0xffd94a, transparent: true, opacity: 0.13,
+                    depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+                });
+                const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.55, 2.3, 18, 1, true), beaconMat);
+                beacon.position.y = 1.15;
+                beacon.userData.holMaterial = true;
+                hero.add(beacon);
+                holAnim(beacon, "star", 0);
+                const ring = btorus(hero, 0.72, 0.035, 0, 0.04, 0, PAL.holLightWarm);
+                ring.rotation.x = Math.PI / 2;
+                holAnim(ring, "shimmer", 0);
+            }
+            hero.scale.setScalar(heroBaseScale * (hi === 0 ? 1 : 0.55));
             return hero;
         };
         const heroTargets = [centre,
@@ -2503,15 +2720,28 @@ export function createGarden(canvas, opts = {}) {
             { c: B.minC + (B.maxC - B.minC) * 0.75, r: B.minR + (B.maxR - B.minR) * 0.75 },
             { c: B.minC + (B.maxC - B.minC) * 0.75, r: B.minR + (B.maxR - B.minR) * 0.25 },
         ];
-        for (let hi = 0; hi < BUDGET.heroes && picked.length; hi++) {
+        const heroSpotsUsed = [];
+        for (let hi = 0; hi < BUDGET.heroes; hi++) {
             const target = heroTargets[hi];
-            const heroSpot = [...picked].sort(
-                (a, b) => Math.hypot(a.c - target.c, a.r - target.r) - Math.hypot(b.c - target.c, b.r - target.r),
-            )[0];
-            const hero = makeHero();
+            // Candidates: all empty grass, scored by clearance first,
+            // then closeness to target; keep heroes apart.
+            const candidates = [];
+            for (const list of quadrants) for (const spot of list) candidates.push(spot);
+            candidates.sort((a, b) => {
+                const score = (spot) => clearance(spot) * 10
+                    - Math.hypot(spot.c - target.c, spot.r - target.r) * 0.35
+                    - heroSpotsUsed.reduce((pen, u) =>
+                        pen + Math.max(0, 14 - Math.hypot(spot.c - u.c, spot.r - u.r)), 0);
+                return score(b) - score(a);
+            });
+            const heroSpot = candidates[0];
+            if (!heroSpot) break;
+            heroSpotsUsed.push(heroSpot);
+            const hero = makeHero(hi);
             hero.position.set(worldX(heroSpot.c), TOP, worldZ(heroSpot.r));
             holidayLayer.add(hero);
-            picked.splice(picked.indexOf(heroSpot), 1);
+            const pi = picked.findIndex(q => q.c === heroSpot.c && q.r === heroSpot.r);
+            if (pi !== -1) picked.splice(pi, 1);
         }
         picked.slice(0, BUDGET.ground).forEach((spot, i) => {
             const decor = holGroundDecor(name, i % 3);
@@ -2552,6 +2782,7 @@ export function createGarden(canvas, opts = {}) {
                 attached++;
             }
         }
+        const border = buildBorderLights(name, tier);
         // Merge every static holiday mesh by material into one geometry:
         // hundreds of tiny decor meshes become ~a dozen draw calls.
         // Animated bulbs/hearts/ghosts stay individual for blink phases.
@@ -2561,7 +2792,7 @@ export function createGarden(canvas, opts = {}) {
             const byMaterial = new Map();
             const statics = [];
             holidayLayer.traverse((o) => {
-                if (!o.isMesh || animated.has(o) || o.material?.transparent) return;
+                if (!o.isMesh || o.isInstancedMesh || o.userData?.noMerge || animated.has(o) || o.material?.transparent) return;
                 statics.push(o);
                 if (!byMaterial.has(o.material)) byMaterial.set(o.material, []);
                 byMaterial.get(o.material).push(o);
@@ -2590,7 +2821,9 @@ export function createGarden(canvas, opts = {}) {
                 merged.setAttribute("position", new THREE.BufferAttribute(pos, 3));
                 merged.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
                 merged.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+                merged.computeBoundingSphere();
                 const mesh = new THREE.Mesh(merged, material);
+                mesh.frustumCulled = false; // merged across whole field; few draws
                 mesh.castShadow = false;
                 mesh.receiveShadow = false;
                 holidayLayer.add(mesh);
@@ -2600,7 +2833,7 @@ export function createGarden(canvas, opts = {}) {
         // Perf accounting (test hook + docs cap).
         let meshes = 0;
         holidayLayer.traverse((o) => { if (o.isMesh) { meshes++; o.castShadow = false; } });
-        window.__gardenHoliday = { tier, meshes, ground: Math.min(picked.length, BUDGET.ground), attached, heroes: BUDGET.heroes };
+        window.__gardenHoliday = { tier, meshes, ground: Math.min(picked.length, BUDGET.ground), attached, heroes: BUDGET.heroes, heroScale: heroBaseScale, fieldSize, border };
         renderer.shadowMap.needsUpdate = true;
     }
     function setHoliday(name) {
@@ -6062,6 +6295,19 @@ export function createGarden(canvas, opts = {}) {
         // made Fit/zoom-out stop short of seeing the whole garden.
         dist = Math.max(7, Math.min(Math.max(60, defaultViewDistance() * 1.15), dist));
         clampTarget();
+        // Dynamic near/far: fixed near=0.1/far=200 gives terrible depth
+        // precision at fit distance (~90 on a 55x55 field), so ground
+        // layers/tiles z-fight and parts vanish while orbiting on iPad.
+        // Near scales with distance (ratio ~125 instead of 2000); far
+        // always covers dist + field diagonal, so nothing clips.
+        const fieldDiag = Math.hypot(cols, rows);
+        const near = Math.max(0.3, Math.min(3, dist * 0.02));
+        const far = dist + fieldDiag + 60;
+        if (Math.abs(camera.near - near) > 0.01 || Math.abs(camera.far - far) > 1) {
+            camera.near = near;
+            camera.far = far;
+            camera.updateProjectionMatrix();
+        }
         camera.position.set(
             target.x + dist * Math.sin(polar) * Math.sin(azim),
             target.y + dist * Math.cos(polar),
@@ -6503,6 +6749,36 @@ export function createGarden(canvas, opts = {}) {
                 if (p.group) p.group.scale.set(1 + k * 0.22, 1 + k * 0.42, 1 + k * 0.22);
                 else setPlantPop(p, k);
             } else if (p.group && p.group.scale.x !== 1) p.group.scale.set(1, 1, 1);
+        }
+
+
+        // Border chasing lights: wave travels around the perimeter via
+        // 8 phase materials. Stronger at night, subtle by day, static
+        // under reduced-motion.
+        if (borderPhaseMats.length) {
+            const base = isNight ? 1.25 : 0.62;
+            for (const mat of borderPhaseMats) {
+                const ph = mat.userData.borderPhase;
+                let k = 0.9;
+                if (!reducedMotion) {
+                    if (holidayName === "christmas")
+                        k = 0.35 + Math.pow(Math.max(0, Math.sin(t * 4.5 - ph * 0.785)), 2) * 1.15;
+                    else if (holidayName === "halloween")
+                        k = 0.55 + (0.5 + 0.5 * Math.sin(t * 9 + ph * 2.1)) * (0.5 + 0.5 * Math.sin(t * 23 + ph)) * 0.8;
+                    else if (holidayName === "lunar")
+                        k = 0.8 + Math.sin(t * 1.8 - ph * 0.785) * 0.35;
+                    else if (holidayName === "valentine") {
+                        const u = (((t - ph * 0.08) % 1.6) + 1.6) % 1.6;
+                        k = 0.65 + (Math.exp(-u * 9) + 0.55 * Math.exp(-Math.abs(u - 0.28) * 11)) * 0.7;
+                    } else if (holidayName === "canada")
+                        k = 0.45 + Math.pow(Math.max(0, Math.sin(t * 3.6 - ph * 0.785)), 3) * 1.1;
+                    else
+                        k = 0.75 + Math.sin(t * 2.2 - ph * 0.785) * 0.3;
+                }
+                mat.color.setRGB(base * k, base * k, base * k);
+            }
+            if (borderHaloMat)
+                borderHaloMat.opacity = isNight ? (reducedMotion ? 0.12 : 0.1 + Math.sin(t * 2.4) * 0.035) : 0.03;
         }
 
         // Holiday blinking, designed per holiday. Shared light materials

@@ -6,6 +6,7 @@
 
 import { supabase } from '../supabase.js';
 import { computeSunlight } from './growth.js';
+import { getBonusEarningForUser, getFirstAttemptRetention } from '../db.js';
 
 function localYMD(d) {
     return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
@@ -24,19 +25,21 @@ async function fetchTestCounts(userId) {
 
 /** Aggregate stats for one learner: xp, words, mastered, accuracy. */
 export async function fetchLearnerStats(userId) {
-    const [wordsRes, testCounts, masteredRes] = await Promise.all([
+    const [wordsRes, testCounts, masteredRes, bonus, retention] = await Promise.all([
         supabase.from('words').select('id', { count: 'exact', head: true }).eq('user_id', userId).is('deleted_at', null),
         fetchTestCounts(userId),
         supabase.from('review_schedule').select('id', { count: 'exact', head: true }).eq('user_id', userId).gte('review_level', 4),
+        getBonusEarningForUser(userId),
+        getFirstAttemptRetention(userId).catch(() => ({ pct: null, correct: 0, total: 0 })),
     ]);
 
     const words      = wordsRes.count || 0;
     const { testsTaken, correct } = testCounts;
     const accuracy   = testsTaken > 0 ? Math.round((correct / testsTaken) * 100) : 0;
-    const sun        = computeSunlight({ wordsAdded: words, testsTaken, testsCorrect: correct });
+    const sun        = computeSunlight({ wordsAdded: words, testsTaken, testsCorrect: correct, bonusSun: bonus.extraSun });
     const mastered   = masteredRes.count || 0;
 
-    return { sun, words, testsTaken, correct, accuracy, mastered };
+    return { sun, words, testsTaken, correct, accuracy, mastered, bonus, retention };
 }
 
 /** Sort comparator: highest Sunlight first, then most words. */

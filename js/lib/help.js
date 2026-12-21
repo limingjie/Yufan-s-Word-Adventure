@@ -19,8 +19,8 @@ export function showEarnHelp(opts = {}) {
         <div class="celebrate-card help-card" role="dialog" aria-label="How your garden grows">
             <div class="help-title">🌈 How Your Garden Grows</div>
             ${card("🌱", "Grow", `<p>Add a word → a plant sprouts.<br>Review → you water it 💧<br>Droopy plant? It's thirsty — review it!</p>`, "help-green")}
-            ${card("☀️", "Sunlight & Rank", `${rankHtml}<p>Add <b>+1</b> · Review <b>+2</b> · Correct <b>+3</b><br>Sunlight is never spent — it raises your rank!</p>`, "help-sun")}
-            ${card(coinIcon("gold-coin-lg"), "Coins", `<p>Add <b>+1</b> · Answer <b>+1</b> · Correct <b>+1</b> more · Badge <b>+5</b><br>Spend coins in the 🛒 Garden Shop.</p>`, "help-gold")}
+            ${card("☀️", "Sunlight & Rank", `${rankHtml}<p>Add <b>+1</b> · Review <b>+2</b> · Correct <b>+3</b><br>⭐ Bonus words past your daily target: <b>+2 extra</b> each, first correct <b>+1 extra</b>!<br>Sunlight is never spent — it raises your rank!</p>`, "help-sun")}
+            ${card(coinIcon("gold-coin-lg"), "Coins", `<p>Add <b>+1</b> · Answer <b>+1</b> · Correct <b>+1</b> more · Badge <b>+5</b><br>⭐ Bonus words past your daily target earn <b>+2 extra</b> coins each!<br>Spend coins in the 🛒 Garden Shop.</p>`, "help-gold")}
             ${card("🏡", "Garden Tips", `<p>✋ <b>Arrange</b>: drag &amp; ↻ rotate buildings.<br>🧸 Tap squishies — they bounce!<br>🌤️ Try candy rain &amp; cats &amp; dogs.<br>🎄 Holiday decor grows with your garden.</p>`, "help-pink")}
             ${card("🎮", "Tiny Lander", `<p>Pass today's missions to unlock<br><b>10 minutes</b> of landing practice 🚀</p>`, "help-blue")}
             <button class="btn btn-primary celebrate-ok" type="button">Got it! 🌱</button>

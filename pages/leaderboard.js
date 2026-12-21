@@ -1,6 +1,7 @@
 import { supabase } from '../js/supabase.js';
 import { getCurrentUser } from '../js/auth.js';
 import { computeSunlight } from '../js/lib/growth.js';
+import { getBonusEarningForUser } from '../js/db.js';
 
 const TABS = [
     { key: 'sun',     label: 'Sunlight', icon: '☀️' },
@@ -107,12 +108,13 @@ export async function render(container) {
 }
 
 async function fetchStats(userId) {
-    const [wordsRes, testsTakenRes, testsCorrectRes, masteredRes, streakRes] = await Promise.all([
+    const [wordsRes, testsTakenRes, testsCorrectRes, masteredRes, streakRes, bonus] = await Promise.all([
         supabase.from('words').select('id', { count: 'exact', head: true }).eq('user_id', userId).is('deleted_at', null),
         supabase.from('test_results').select('id', { count: 'exact', head: true }).eq('user_id', userId),
         supabase.from('test_results').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('correct', true),
         supabase.from('review_schedule').select('id', { count: 'exact', head: true }).eq('user_id', userId).gte('review_level', 4),
         fetchStreak(userId),
+        getBonusEarningForUser(userId),
     ]);
 
     const statsError = [wordsRes, testsTakenRes, testsCorrectRes, masteredRes]
@@ -120,7 +122,7 @@ async function fetchStats(userId) {
     const wordsAdded  = wordsRes.count || 0;
     const testsTaken  = testsTakenRes.count || 0;
     const testsCorrect = testsCorrectRes.count || 0;
-    const sun         = computeSunlight({ wordsAdded, testsTaken, testsCorrect });
+    const sun         = computeSunlight({ wordsAdded, testsTaken, testsCorrect, bonusSun: bonus.extraSun });
     const mastered    = masteredRes.count || 0;
 
     return { sun, words: wordsAdded, mastered, streak: streakRes, statsError };

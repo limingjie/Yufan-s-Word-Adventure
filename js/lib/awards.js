@@ -36,8 +36,22 @@ export async function runAfterActivity(hints = {}) {
     const sun  = sunData.sun;
     const rank = getRankInfo(sun);
 
+    // Bonus earning delta since last celebration on this device (balances
+    // themselves are derived in db.js; this only drives the toast/numbers).
+    const bonus = sunData.bonus || { extraCoins: 0, extraSun: 0, beforeToday: { extraCoins: 0, extraSun: 0 } };
+    let bonusDelta = { extraCoins: 0, extraSun: 0 };
+    try {
+        const key = `bonusSeen:${user.id}`;
+        const seen = JSON.parse(localStorage.getItem(key) || 'null') || bonus.beforeToday;
+        bonusDelta = {
+            extraCoins: Math.max(0, bonus.extraCoins - (seen.extraCoins || 0)),
+            extraSun: Math.max(0, bonus.extraSun - (seen.extraSun || 0)),
+        };
+        localStorage.setItem(key, JSON.stringify({ extraCoins: bonus.extraCoins, extraSun: bonus.extraSun }));
+    } catch { /* private mode etc. — celebration only */ }
+
     // Detect a rank-up by reconstructing the pre-session Sunlight total.
-    const sessionSun = computeSunlight({ wordsAdded: added, testsTaken: answered, testsCorrect: correct });
+    const sessionSun = computeSunlight({ wordsAdded: added, testsTaken: answered, testsCorrect: correct, bonusSun: bonusDelta.extraSun });
     const preRank    = getRankInfo(sun - sessionSun);
 
     // Check & persist any newly-earned permanent badges.
@@ -57,7 +71,7 @@ export async function runAfterActivity(hints = {}) {
 
     // Coins earned this session = session activity + new badge bonuses
     // (mirrors computeCoins so the celebrated number matches the wallet rise).
-    const coinsDelta = added + answered + correct + newCodes.length * 5;
+    const coinsDelta = added + answered + correct + newCodes.length * 5 + bonusDelta.extraCoins;
 
     const events = [];
     if (rank.level > preRank.level) events.push({ type: 'rankUp', payload: rank });
@@ -66,6 +80,9 @@ export async function runAfterActivity(hints = {}) {
         if (info) events.push({ type: 'badge', payload: { code, ...info } });
     }
     if (coinsDelta > 0) events.push({ type: 'coins', payload: { amount: coinsDelta, balance: coins.balance } });
+    if (bonusDelta.extraCoins > 0 || bonusDelta.extraSun > 0) {
+        events.push({ type: 'bonus', payload: { coins: bonusDelta.extraCoins, sun: bonusDelta.extraSun } });
+    }
 
-    return { events, coinsDelta, sun, rank, coins, newCodes };
+    return { events, coinsDelta, sun, rank, coins, newCodes, bonus, bonusDelta };
 }

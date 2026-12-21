@@ -112,6 +112,7 @@ function learnerCardInner(l, daily, settings, notice) {
             <div class="stat-card"><div class="stat-icon">📚</div><div class="stat-value">${s.words}</div><div class="stat-label">Words</div></div>
             <div class="stat-card"><div class="stat-icon">⭐</div><div class="stat-value">${s.mastered}</div><div class="stat-label">Mastered</div></div>
             <div class="stat-card"><div class="stat-icon">🎯</div><div class="stat-value">${s.accuracy}%</div><div class="stat-label">Accuracy</div></div>
+            <div class="stat-card" title="First attempt of the day on words added 7+ days earlier, last 30 days — remembering later, not same-day practice"><div class="stat-icon">🧠</div><div class="stat-value">${s.retention?.pct == null ? '—' : s.retention.pct + '%'}</div><div class="stat-label">Retention 7d+${s.retention?.total ? ` (n=${s.retention.total})` : ''}</div></div>
         </div>
         <div class="section-label">Today's Missions ${allDone ? '🎉' : ''}</div>
         ${renderMissionList(missions, { readOnly: true })}
@@ -148,10 +149,10 @@ function learnerCardInner(l, daily, settings, notice) {
 function goalPreview(settings) {
     const newPass = missionThreshold(settings.dailyNewWords, settings.missionPassPct);
     if (settings.dailyOlderWords === 0) {
-        return `Pass: ${newPass} of ${settings.dailyNewWords} new · older practice off`;
+        return `Pass: ${newPass} of ${settings.dailyNewWords}+ new · older practice off · extra words expand practice missions`;
     }
     const olderPass = missionThreshold(settings.dailyOlderWords, settings.missionPassPct);
-    return `Pass: ${newPass} of ${settings.dailyNewWords} new · ${olderPass} of ${settings.dailyOlderWords} older`;
+    return `Pass: ${newPass} of ${settings.dailyNewWords}+ new · ${olderPass} of ${settings.dailyOlderWords} older · bonus words expand new practice and ease older goal`;
 }
 
 function attachDailyGoalForms(container) {

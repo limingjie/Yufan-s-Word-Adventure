@@ -11,6 +11,10 @@ import {
 import { runAfterActivity } from "../js/lib/awards.js";
 import { celebrateEvents, comboPopup } from "../js/lib/celebrate.js";
 import { DEFAULT_LEARNER_SETTINGS, missionThreshold } from "../js/lib/missions.js";
+import {
+    MODALITIES, testTypeFor, clozeSentence, parseWordList, modalityForLevel,
+    buildQuestionPlan, bonusRoundPlan, interleave, requeueWrong, bonusWordsToday,
+} from "../js/lib/questions.js";
 
 const FALLBACK_WORDS = ["curious", "adventure", "brilliant", "mysterious", "eloquent"];
 
@@ -94,6 +98,10 @@ export async function render(container) {
     // Launch directly into a mode when a mission set one; else show the selector.
     const presetMode = sessionStorage.getItem("quizMode");
     sessionStorage.removeItem("quizMode");
+    if (presetMode === "mixed" || presetMode === "bonus") {
+        await startMixed(container, allWords, { settings, bonusOnly: presetMode === "bonus" });
+        return;
+    }
     if (presetMode === "meaning" || presetMode === "spelling") {
         // Use the same today's-word query as the working review mission.
         const todayRows = await getWordsForReviewToday("new");
@@ -120,11 +128,21 @@ export async function render(container) {
                     ✍️ Spelling Quiz<br>
                     <small style="font-weight:normal;opacity:0.85">See the definition, type the word</small>
                 </button>
+                <button id="mixedBtn" class="btn btn-secondary" style="padding:1.25rem;font-size:1.1rem">
+                    🎧 Mixed Challenge<br>
+                    <small style="font-weight:normal;opacity:0.85">Listening, cloze, synonyms &amp; say-it — mixed up</small>
+                </button>
+                <button id="bonusBtn" class="btn btn-secondary" style="padding:1.25rem;font-size:1.1rem">
+                    ⭐ Bonus Round<br>
+                    <small style="font-weight:normal;opacity:0.85">Extra questions for today's bonus words</small>
+                </button>
             </div>
         </div>`;
 
     document.getElementById("meaningBtn").addEventListener("click", () => startMeaning(container, allWords, { settings }));
     document.getElementById("spellingBtn").addEventListener("click", () => startSpelling(container, allWords, { settings }));
+    document.getElementById("mixedBtn").addEventListener("click", () => startMixed(container, allWords, { settings }));
+    document.getElementById("bonusBtn").addEventListener("click", () => startMixed(container, allWords, { settings, bonusOnly: true }));
 }
 
 // ============================================================================
@@ -203,20 +221,22 @@ export async function startMeaning(container, allWords, opts = {}) {
         score = 0,
         combo = 0,
         maxCombo = 0;
+    deck = [...deck]; // requeue mutates; never mutate caller deck
+    const firstTotal = deck.length; // pass/score count first attempts only
     if (!deck.length) { renderEmptyDeck(container, "meaning"); return; }
     const wallet = opts.wallet || makeWallet((await getUserCoins()).balance);
 
     function renderQ() {
         const word = deck[idx];
         const options = buildOptions(word, allWords);
-        const total = deck.length;
+        const total = firstTotal;
         const pct = Math.round((idx / total) * 100);
         const hasChi = options.some((o) => o.chinese); // any option has a Chinese meaning
 
         container.innerHTML = `
             <div style="max-width:560px;margin:0 auto">
                 <div style="display:flex;justify-content:space-between;font-size:0.85rem;color:#666;margin-bottom:0.5rem">
-                    <span>${idx + 1} / ${total}</span><span>${score} correct${idx > 0 ? ` · ${Math.round((score / idx) * 100)}%` : ""} · 🪙 <span id="walletNum">${wallet.balance}</span></span>
+                    <span>${Math.min(idx + 1, total)} / ${total}${deck[idx]?._retry ? " · retry" : ""}</span><span>${score} correct${idx > 0 ? ` · ${Math.round((score / idx) * 100)}%` : ""} · 🪙 <span id="walletNum">${wallet.balance}</span></span>
                 </div>
                 <div class="progress-bar-wrap" style="margin-bottom:1.5rem">
                     <div class="progress-bar-fill" style="width:${pct}%"></div>
@@ -264,7 +284,7 @@ export async function startMeaning(container, allWords, opts = {}) {
                 if (answered) return;
                 answered = true;
                 const isCorrect = opt.id === word.id;
-                if (isCorrect) {
+                if (isCorrect && !word._retry) {
                     score++;
                     combo++;
                     if (combo > maxCombo) maxCombo = combo;
@@ -292,7 +312,11 @@ export async function startMeaning(container, allWords, opts = {}) {
                 const fb = document.createElement("p");
                 fb.setAttribute("role", "status");
                 fb.style.cssText = "text-align:center;font-weight:700;margin-top:0.75rem";
-                fb.textContent = isCorrect ? "✓ Correct!" : "✗ Not quite — the ✓ one is correct.";
+                fb.textContent = isCorrect ? (word._retry ? "✓ Got it this time!" : "✓ Correct!")
+                    : "✗ Not quite — the ✓ one is correct. You'll see it again soon.";
+                if (!isCorrect && !word._retry) {
+                    deck.splice(Math.min(deck.length, idx + 4), 0, { ...word, _retry: true });
+                }
                 grid.after(fb);
                 refreshHintButtons();
 
@@ -303,10 +327,10 @@ export async function startMeaning(container, allWords, opts = {}) {
                 setTimeout(() => {
                     idx++;
                     if (idx < deck.length) renderQ();
-                    else if (opts.onComplete) opts.onComplete({ score, total: deck.length, maxCombo });
+                    else if (opts.onComplete) opts.onComplete({ score, total: firstTotal, maxCombo });
                     else
-                        showResult(container, score, deck.length, "meaning", maxCombo, wallet.spent, settings, () =>
-                            startMeaning(container, allWords, { ...opts, deck, settings }),
+                        showResult(container, score, firstTotal, "meaning", maxCombo, wallet.spent, settings, () =>
+                            startMeaning(container, allWords, { ...opts, deck: deck.filter(w => !w._retry), settings }),
                         );
                 }, isCorrect ? 900 : 1800);
             });
@@ -403,17 +427,18 @@ export async function startSpelling(container, allWords, opts = {}) {
         renderCapReached(container, "spelling");
         return;
     }
-    const deck = opts.deck || opts.todayOnly ? eligible : eligible.slice(0, deckSizeFor(eligible, settings));
+    const deck = [...(opts.deck || opts.todayOnly ? eligible : eligible.slice(0, deckSizeFor(eligible, settings)))];
     if (!deck.length) { renderEmptyDeck(container, "spelling"); return; }
     let idx = 0,
         score = 0,
         combo = 0,
         maxCombo = 0;
+    const firstTotal = deck.length;
     const wallet = opts.wallet || makeWallet((await getUserCoins()).balance);
 
     function renderQ() {
         const word = deck[idx];
-        const total = deck.length;
+        const total = firstTotal;
         const pct = Math.round((idx / total) * 100);
         // First & last letter hint is meaningless on 1–3 letter words (it would
         // give away the whole answer), so those words get no hint button.
@@ -423,7 +448,7 @@ export async function startSpelling(container, allWords, opts = {}) {
         container.innerHTML = `
             <div style="max-width:560px;margin:0 auto">
                 <div style="display:flex;justify-content:space-between;font-size:0.85rem;color:#666;margin-bottom:0.5rem">
-                    <span>${idx + 1} / ${total}</span><span>${score} correct${idx > 0 ? ` · ${Math.round((score / idx) * 100)}%` : ""} · 🪙 <span id="walletNum">${wallet.balance}</span></span>
+                    <span>${Math.min(idx + 1, total)} / ${total}${deck[idx]?._retry ? " · retry" : ""}</span><span>${score} correct${idx > 0 ? ` · ${Math.round((score / idx) * 100)}%` : ""} · 🪙 <span id="walletNum">${wallet.balance}</span></span>
                 </div>
                 <div class="progress-bar-wrap" style="margin-bottom:1.5rem">
                     <div class="progress-bar-fill" style="width:${pct}%"></div>
@@ -539,7 +564,7 @@ export async function startSpelling(container, allWords, opts = {}) {
             }
             answered = true;
             const isCorrect = buildGuess().trim().toLowerCase() === word.word.toLowerCase();
-            if (isCorrect) {
+            if (isCorrect && !word._retry) {
                 score++;
                 combo++;
                 if (combo > maxCombo) maxCombo = combo;
@@ -549,7 +574,11 @@ export async function startSpelling(container, allWords, opts = {}) {
             }
 
             const fb = document.getElementById("feedback");
-            fb.textContent = isCorrect ? "✓ Correct!" : `✗ The answer was: ${word.word}`;
+            fb.textContent = isCorrect ? (word._retry ? "✓ Got it this time!" : "✓ Correct!")
+                : `✗ The answer was: ${word.word} — you'll see it again soon.`;
+            if (!isCorrect && !word._retry) {
+                deck.splice(Math.min(deck.length, idx + 4), 0, { ...word, _retry: true });
+            }
             fb.style.color = isCorrect ? "var(--success-color)" : "var(--danger-color)";
 
             submit.disabled = true;
@@ -563,10 +592,10 @@ export async function startSpelling(container, allWords, opts = {}) {
             setTimeout(() => {
                 idx++;
                 if (idx < deck.length) renderQ();
-                else if (opts.onComplete) opts.onComplete({ score, total: deck.length, maxCombo });
+                else if (opts.onComplete) opts.onComplete({ score, total: firstTotal, maxCombo });
                 else
-                    showResult(container, score, deck.length, "spelling", maxCombo, wallet.spent, settings, () =>
-                        startSpelling(container, allWords, { ...opts, deck, settings }),
+                    showResult(container, score, firstTotal, "spelling", maxCombo, wallet.spent, settings, () =>
+                        startSpelling(container, allWords, { ...opts, deck: deck.filter(w => !w._retry), settings }),
                     );
             }, 1100);
         }
@@ -616,6 +645,285 @@ function letterBoxesHtml(word) {
 }
 
 // ============================================================================
+// Mixed challenge + Bonus round — listening / cloze / synonym / say-it
+// ============================================================================
+// Bonus words always mean MORE practice: each bonus word gets two extra
+// questions in the Bonus round (bonusRoundPlan), interleaved with new/older
+// words. Mixed challenge rotates modality by SRS level over due/today/bonus
+// words. Wrong answers correct immediately and requeue a few questions
+// later; score/pass count first attempts only. Anti-grind: words at today's
+// cap for the mapped test_type are skipped (except bonus round, which is
+// the reward for extra words — still capped by plan size).
+
+export async function startMixed(container, allWords, opts = {}) {
+    const settings = opts.settings || DEFAULT_LEARNER_SETTINGS;
+    const today = localYMD(new Date());
+    const bonus = bonusWordsToday(allWords, settings.dailyNewWords, today);
+    const bonusIds = new Set(bonus.map(w => w.id));
+
+    let plan;
+    if (opts.plan) {
+        plan = interleave(opts.plan);
+    } else if (opts.bonusOnly) {
+        if (!bonus.length) {
+            container.innerHTML = `
+                <div class="empty-state" style="max-width:480px;margin:2rem auto">
+                    <span class="empty-icon">⭐</span>
+                    <h3>No bonus words yet today</h3>
+                    <p>Add more than ${settings.dailyNewWords} new words and the extra ones
+                       unlock a Bonus round with extra questions and extra earning!</p>
+                    <div style="display:flex;gap:0.75rem;justify-content:center;margin-top:1.5rem;flex-wrap:wrap">
+                        <a href="#/learner/add-word" class="btn btn-primary">Add a Word</a>
+                        <a href="#/learner/home" class="btn btn-secondary">Home</a>
+                    </div>
+                </div>`;
+            return;
+        }
+        const interleavers = allWords.filter(w => !bonusIds.has(w.id)).slice(0, 12);
+        plan = bonusRoundPlan(bonus, { interleavers });
+    } else {
+        // Due-first, then today's (bonus flagged), interleaved.
+        const due = allWords.filter(w => (w.next_review_date || today) <= today);
+        const pool = (due.length ? due : allWords).slice(0, Math.max(settings.dailyNewWords, bonus.length + settings.dailyNewWords));
+        plan = interleave(buildQuestionPlan(pool, { bonusIds }));
+    }
+    if (!plan.length) { renderEmptyDeck(container, "mixed"); return; }
+
+    // Anti-grind cap per mapped test_type (bonus round exempt: it IS the
+    // extra practice, bounded by plan cap).
+    if (!opts.bonusOnly && !opts.plan) {
+        const counts = {};
+        for (const t of ["meaning", "spelling", "listening", "review"]) counts[t] = await getTodayAttemptCounts(t);
+        plan = plan.filter(it => (counts[testTypeFor(it.modality)]?.get(it.word.id) || 0) < DAILY_QUIZ_CAP);
+        if (!plan.length) { renderCapReached(container, "mixed"); return; }
+    }
+
+    const wallet = opts.wallet || makeWallet((await getUserCoins()).balance);
+    const queue = [...plan];
+    const firstTotal = queue.length;
+    let idx = 0, score = 0, combo = 0, maxCombo = 0, answeredFirst = 0;
+
+    function header(item) {
+        const pct = Math.round((answeredFirst / firstTotal) * 100);
+        const meta = MODALITIES[item.modality];
+        return `
+            <div style="display:flex;justify-content:space-between;font-size:0.85rem;color:#666;margin-bottom:0.5rem">
+                <span>${Math.min(answeredFirst + 1, firstTotal)} / ${firstTotal}${item.retry ? " · retry" : ""}</span>
+                <span>${score} first-try correct · 🪙 ${wallet.balance}</span>
+            </div>
+            <div class="progress-bar-wrap" style="margin-bottom:1.5rem">
+                <div class="progress-bar-fill" style="width:${pct}%"></div>
+            </div>
+            <div style="text-align:center;font-weight:700;margin-bottom:0.75rem">
+                ${meta.icon} ${meta.label}${item.bonus ? ' <span style="color:#b7791f">⭐ bonus word</span>' : ""}
+            </div>`;
+    }
+
+    function speak(word, rate = 0.85) {
+        if (word.audio_url_us) { new Audio(word.audio_url_us).play().catch(() => tts(word.word, rate)); return; }
+        tts(word.word, rate);
+    }
+    function tts(text, rate = 0.85) {
+        try {
+            const u = new SpeechSynthesisUtterance(text);
+            u.lang = "en-US"; u.rate = rate;
+            speechSynthesis.cancel(); speechSynthesis.speak(u);
+        } catch { /* no TTS available */ }
+    }
+
+    async function finishAnswer(item, isCorrect, feedbackEl) {
+        if (!item.retry) {
+            answeredFirst++;
+            if (isCorrect) {
+                score++; combo++;
+                if (combo > maxCombo) maxCombo = combo;
+                if (combo === 5 || combo === 10 || combo === 20) comboPopup(combo);
+            } else combo = 0;
+        }
+        if (!isCorrect) requeueWrong(queue, idx, item, 3);
+        const tag = opts.bonusOnly ? "bonus-round" : "mixed";
+        await Promise.all([
+            recordTestResult(item.word.id, testTypeFor(item.modality), isCorrect,
+                `${tag}:${item.modality}${item.retry ? ":retry" : ":first"}`),
+            opts.advanceSrs && !item.retry ? completeReview(item.word.id, isCorrect) : Promise.resolve(),
+        ]);
+        setTimeout(() => {
+            idx++;
+            if (idx < queue.length) renderQ();
+            else if (opts.onComplete) opts.onComplete({ score, total: firstTotal, maxCombo });
+            else showResult(container, score, firstTotal, opts.bonusOnly ? "bonus" : "mixed",
+                maxCombo, wallet.spent, settings, null);
+        }, isCorrect ? 900 : 1900);
+    }
+
+    function choiceQuestion(item, promptHtml, options) {
+        // options: [{text, correct}]
+        container.innerHTML = `
+            <div style="max-width:560px;margin:0 auto">${header(item)}
+                <div class="review-card">${promptHtml}
+                    <div class="quiz-options" id="optionGrid" style="margin-top:1rem"></div>
+                    <div id="feedback" role="status" style="min-height:1.5rem;margin-top:0.75rem;text-align:center;font-weight:700"></div>
+                </div>
+            </div>`;
+        const grid = document.getElementById("optionGrid");
+        let answered = false;
+        shuffle(options).forEach(opt => {
+            const btn = document.createElement("button");
+            btn.className = "btn btn-secondary";
+            btn.style.cssText = "text-align:left;font-size:1rem;padding:0.85rem;min-height:52px;width:100%";
+            btn.textContent = opt.text;
+            btn.addEventListener("click", () => {
+                if (answered) return;
+                answered = true;
+                grid.querySelectorAll("button").forEach(b => {
+                    b.disabled = true;
+                    if (b.textContent === options.find(o => o.correct)?.text) {
+                        b.style.background = "#d3f4ee"; b.style.color = "#065f56";
+                        b.style.border = "2px solid #0b7a6e";
+                        b.insertAdjacentHTML("afterbegin", '<span style="font-weight:800">✓ </span>');
+                    }
+                });
+                if (!opt.correct) {
+                    btn.style.background = "#ffe0e6"; btn.style.color = "#8f1d33";
+                    btn.style.border = "2px solid #c92a42";
+                    btn.insertAdjacentHTML("afterbegin", '<span style="font-weight:800">✗ </span>');
+                }
+                document.getElementById("feedback").textContent = opt.correct
+                    ? (item.retry ? "✓ Got it this time!" : "✓ Correct!")
+                    : `✗ Answer: ${item.word.word} — you'll see it again soon.`;
+                finishAnswer(item, opt.correct);
+            });
+            grid.appendChild(btn);
+        });
+        document.getElementById("playBtn")?.addEventListener("click", () => speak(item.word));
+        document.getElementById("slowBtn")?.addEventListener("click", () => tts(item.word.word, 0.55));
+        if (item.modality === "listening") speak(item.word);
+    }
+
+    function typeQuestion(item, promptHtml) {
+        container.innerHTML = `
+            <div style="max-width:560px;margin:0 auto">${header(item)}
+                <div class="review-card">${promptHtml}
+                    <input id="typeInput" type="text" autocomplete="off" autocorrect="off"
+                        autocapitalize="off" spellcheck="false" placeholder="Type the word"
+                        style="width:100%;min-height:52px;font-size:1.15rem;text-align:center;margin-top:1rem">
+                    <div id="feedback" role="status" style="min-height:1.5rem;margin-top:0.75rem;text-align:center;font-weight:700"></div>
+                    <button id="checkBtn" class="btn btn-primary btn-block" style="margin-top:0.5rem">Check</button>
+                </div>
+            </div>`;
+        const input = document.getElementById("typeInput");
+        const check = document.getElementById("checkBtn");
+        let answered = false;
+        input.focus();
+        const submit = () => {
+            if (answered) return;
+            if (!input.value.trim()) {
+                document.getElementById("feedback").textContent = "Type the word first — empty answers don't count.";
+                return;
+            }
+            answered = true;
+            const isCorrect = input.value.trim().toLowerCase() === item.word.word.toLowerCase();
+            input.disabled = true; check.disabled = true;
+            document.getElementById("feedback").textContent = isCorrect
+                ? (item.retry ? "✓ Got it this time!" : "✓ Correct!")
+                : `✗ Answer: ${item.word.word} — you'll see it again soon.`;
+            finishAnswer(item, isCorrect);
+        };
+        check.addEventListener("click", submit);
+        input.addEventListener("keydown", e => { if (e.key === "Enter") submit(); });
+    }
+
+    function sayQuestion(item) {
+        const w = item.word;
+        container.innerHTML = `
+            <div style="max-width:560px;margin:0 auto">${header(item)}
+                <div class="review-card" style="text-align:center">
+                    <div class="review-word">${esc(w.word)}</div>
+                    ${w.ipa ? `<div class="review-ipa">${esc(w.ipa)}</div>` : ""}
+                    <p style="color:#666">Say it out loud, then shadow the voice. No microphone needed!</p>
+                    <div style="display:flex;gap:0.5rem;justify-content:center;flex-wrap:wrap;margin:1rem 0">
+                        <button id="playBtn" class="btn btn-secondary" type="button">🔊 Hear it</button>
+                        <button id="slowBtn" class="btn btn-secondary" type="button">🐢 Slow</button>
+                    </div>
+                    ${w.example_sentence ? `<p style="color:#555;font-style:italic">"${esc(w.example_sentence)}"</p>` : ""}
+                    <div id="feedback" role="status" style="min-height:1.5rem;font-weight:700"></div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;margin-top:0.75rem">
+                        <button id="sayWrong" class="btn btn-danger" type="button">✗ Still tricky</button>
+                        <button id="sayRight" class="btn btn-success" type="button">✓ I said it well</button>
+                    </div>
+                </div>
+            </div>`;
+        document.getElementById("playBtn").addEventListener("click", () => speak(w));
+        document.getElementById("slowBtn").addEventListener("click", () => tts(w.word, 0.55));
+        let answered = false;
+        const rate = ok => {
+            if (answered) return;
+            answered = true;
+            document.getElementById("feedback").textContent = ok ? "✓ Nice speaking!" : "✗ Keep practising — it will come back soon.";
+            finishAnswer(item, ok);
+        };
+        document.getElementById("sayRight").addEventListener("click", () => rate(true));
+        document.getElementById("sayWrong").addEventListener("click", () => rate(false));
+    }
+
+    function renderQ() {
+        const item = queue[idx];
+        const w = item.word;
+        const distractors = shuffle(allWords.filter(x => x.id !== w.id)).slice(0, 3);
+        switch (item.modality) {
+            case "listening":
+                choiceQuestion(item, `
+                    <p style="color:#666;text-align:center">Listen — which word do you hear?</p>
+                    <div style="display:flex;gap:0.5rem;justify-content:center;margin:0.75rem 0">
+                        <button id="playBtn" class="btn btn-primary" type="button">🔊 Play again</button>
+                        <button id="slowBtn" class="btn btn-secondary" type="button">🐢 Slow</button>
+                    </div>`,
+                    [{ text: w.word, correct: true }, ...distractors.map(d => ({ text: d.word, correct: false }))]);
+                break;
+            case "cloze": {
+                const sentence = clozeSentence(w);
+                if (!sentence) { item.modality = "spelling"; renderQ(); return; }
+                typeQuestion(item, `
+                    <p style="color:#666;text-align:center">Fill in the missing word:</p>
+                    <p style="font-size:1.15rem;text-align:center;margin:0.75rem 0">"${esc(sentence)}"</p>
+                    ${w.chinese_definition ? `<p style="text-align:center;color:#888">🇨🇳 ${esc(w.chinese_definition)}</p>` : ""}`);
+                break;
+            }
+            case "synonym": {
+                const syns = parseWordList(w.synonyms);
+                const ants = parseWordList(w.antonyms);
+                const useAntonym = !syns.length || (ants.length && idx % 2 === 1);
+                const answer = useAntonym ? ants[0] : syns[0];
+                if (!answer) { item.modality = "meaning"; renderQ(); return; }
+                const pool = shuffle(allWords.flatMap(x => parseWordList(x.synonyms))).filter(x => x !== answer).slice(0, 3);
+                while (pool.length < 3) pool.push(FALLBACK_WORDS[pool.length]);
+                choiceQuestion(item, `
+                    <div class="review-word" style="text-align:center">${esc(w.word)}</div>
+                    <p style="color:#666;text-align:center">Which word means ${useAntonym ? "the <strong>opposite</strong>" : "almost the <strong>same</strong>"}?</p>`,
+                    [{ text: answer, correct: true }, ...pool.map(t => ({ text: t, correct: false }))]);
+                break;
+            }
+            case "say":
+            case "review":
+                sayQuestion(item);
+                break;
+            case "spelling":
+                typeQuestion(item, spellingClueHtml(w));
+                break;
+            default: { // meaning
+                const options = buildOptions(w, allWords);
+                choiceQuestion(item, `
+                    <div class="review-word" style="text-align:center">${esc(w.word)}</div>
+                    <p style="color:#666;text-align:center">Which definition is correct?</p>`,
+                    options.map(o => ({ text: o.text, correct: o.id === w.id })));
+            }
+        }
+    }
+
+    renderQ();
+}
+
+// ============================================================================
 // Result screen
 // ============================================================================
 
@@ -627,7 +935,7 @@ async function showResult(container, score, total, mode, maxCombo = 0, hintsSpen
     const trophy = pct >= 80 ? "🌟" : pct >= 50 ? "👍" : "💪";
 
     const result = await runAfterActivity({
-        sessionType: mode === "spelling" ? "quiz-spelling" : "quiz-meaning",
+        sessionType: mode === "spelling" ? "quiz-spelling" : mode === "bonus" ? "quiz-bonus" : mode === "mixed" ? "quiz-mixed" : "quiz-meaning",
         answered: total,
         correct: score,
         maxCombo,

@@ -38,6 +38,8 @@ export async function render(container) {
  * which celebrates once across all of its phases).
  */
 export function runReviewSession(container, words, opts = {}) {
+    words = [...words]; // wrong answers requeue a spaced retry (practice only)
+    const firstTotal = words.length;
     let idx      = 0;
     let correct  = 0;
     let shown    = false;
@@ -48,7 +50,7 @@ export function runReviewSession(container, words, opts = {}) {
 
     function renderCard() {
         shown = false;
-        const total  = words.length;
+        const total  = firstTotal;
         const pct    = Math.round((idx / total) * 100);
         const acc    = idx > 0 ? Math.round((correct / idx) * 100) : null;
         const item   = words[idx];
@@ -57,7 +59,7 @@ export function runReviewSession(container, words, opts = {}) {
         container.innerHTML = `
             <div style="max-width:560px;margin:0 auto">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem">
-                    <span style="font-size:0.85rem;color:#666">${idx + 1} of ${total}${lastRating ? ' <button id="undoBtn" class="btn btn-secondary btn-sm" style="margin-left:0.5rem">↩ Undo last</button>' : ''}</span>
+                    <span style="font-size:0.85rem;color:#666">${Math.min(idx + 1, total)} of ${total}${item._retry ? ' · retry' : ''}${lastRating ? ' <button id="undoBtn" class="btn btn-secondary btn-sm" style="margin-left:0.5rem">↩ Undo last</button>' : ''}</span>
                     <span style="font-size:0.85rem;color:#666">${correct} correct${acc !== null ? ` · ${acc}%` : ''}</span>
                 </div>
                 <div class="progress-bar-wrap" style="margin-bottom:1.5rem">
@@ -75,7 +77,8 @@ export function runReviewSession(container, words, opts = {}) {
                         ${w.example_sentence   ? `<p style="color:#555;font-style:italic;margin-top:0.5rem">"${esc(w.example_sentence)}"</p>` : ''}
                     </div>
 
-                    <div id="showBtnWrap" style="margin-top:1.5rem">
+                    <p style="color:#666;text-align:center;margin-top:0.75rem">🗣️ Say it out loud and recall the meaning first!</p>
+                    <div id="showBtnWrap" style="margin-top:1rem">
                         <button id="showBtn" class="btn btn-primary btn-block">Show Answer</button>
                     </div>
 
@@ -113,13 +116,18 @@ export function runReviewSession(container, words, opts = {}) {
         if (wrongBtn) wrongBtn.disabled = true;
         const snapshot = { correct, combo, maxCombo };
         try {
-            const [, testRow] = await Promise.all([
+            // Retry cards are practice only: SRS/test already recorded on the
+            // first attempt, so a retry cannot farm or double-advance.
+            const [, testRow] = item._retry ? [null, null] : await Promise.all([
                 completeReview(item.word_id, isCorrect),
                 recordTestResult(item.word_id, 'review', isCorrect),
             ]);
             lastRating = { item, isCorrect, prevLevel: item.review_level ?? 0,
                 testResultId: testRow?.id ?? null, ...snapshot };
-            if (isCorrect) {
+            if (!isCorrect && !item._retry) {
+                words.splice(Math.min(words.length, idx + 4), 0, { ...item, _retry: true });
+            }
+            if (isCorrect && !item._retry) {
                 correct++; combo++;
                 if (combo > maxCombo) maxCombo = combo;
                 if (combo === 5 || combo === 10 || combo === 20) comboPopup(combo);
@@ -146,6 +154,8 @@ export function runReviewSession(container, words, opts = {}) {
         try {
             await undoReview(lastRating.item.word_id, lastRating.prevLevel, lastRating.testResultId);
             ({ correct, combo, maxCombo } = lastRating);
+            const ri = words.findIndex((w, i) => i >= idx && w._retry && w.word_id === lastRating.item.word_id);
+            if (ri !== -1) words.splice(ri, 1);
             idx = Math.max(0, idx - 1);
             lastRating = null;
             renderCard();
@@ -155,7 +165,7 @@ export function runReviewSession(container, words, opts = {}) {
     }
 
     async function showSummary() {
-        const total   = words.length;
+        const total   = firstTotal;
         // The mixed drill owns the result screen + reward connector for all phases.
         if (opts.onComplete) { opts.onComplete({ score: correct, total, maxCombo }); return; }
 

@@ -2196,6 +2196,13 @@ body.garden-page .app-container {
     animation: skyCloudDrift 90s linear infinite alternate;
     will-change: transform;
 }
+.sky-fireworks {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
 .sky-cloud-shape { fill: rgba(255, 255, 255, 0.94); }
 .sky-cloud-hi { fill: rgba(255, 255, 255, 0.95); }
 @keyframes skyCloudDrift {
@@ -2315,6 +2322,7 @@ body.garden-page .app-container {
 @media (prefers-reduced-motion: reduce) {
     .sky-cloud, .sky-drop, .sky-flake, .sky-candy, .sky-pet, .sky-petal { animation: none; }
     .sky-precip { display: none !important; }
+    .sky-fireworks { display: none !important; }
     .sky-body { transition: none; }
 }
 
@@ -2555,6 +2563,11 @@ body.garden-page .app-container {
     background: #ffe3ee;
     border-color: #f28bb4;
     color: #a4135c;
+}
+.climate-row .climate-fireworks-toggle.active {
+    background: #2b2d5c;
+    border-color: #ffd94a;
+    color: #fff3b0;
 }
 .climate-row .climate-pets-toggle.active {
     background: #fff0d9;

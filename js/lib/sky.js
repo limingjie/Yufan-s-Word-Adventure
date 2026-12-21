@@ -180,17 +180,19 @@ export function loadClimate(owned = new Set()) {
                 catsdogs: c.catsdogs === true,
                 holiday:
                     c.holiday === "off" || HOLIDAY_INFO[c.holiday] ? c.holiday : "auto",
+                // Holiday fireworks default on; older settings have no field.
+                fireworks: c.fireworks !== false,
             };
         }
         // Migration: a manually-chosen Night (owned) stays manual Night;
         // the old forced Sunny Day default becomes Auto (real local time).
         if (localStorage.getItem(LEGACY_THEME_KEY) === "night" && owned.has("night")) {
-            return { sky: "night", weather: "clear", candy: false, catsdogs: false, holiday: "auto" };
+            return { sky: "night", weather: "clear", candy: false, catsdogs: false, holiday: "auto", fireworks: true };
         }
     } catch {
         /* localStorage unavailable */
     }
-    return { sky: "auto", weather: "clear", candy: false, catsdogs: false, holiday: "auto" };
+    return { sky: "auto", weather: "clear", candy: false, catsdogs: false, holiday: "auto", fireworks: true };
 }
 
 export function saveClimate(climate) {

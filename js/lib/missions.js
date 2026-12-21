@@ -48,6 +48,16 @@ export function normalizeLearnerSettings(row) {
 }
 
 /** Words needed to complete a mission whose full target is `target`. */
+export function dynamicTargets(wordsAdded, settings = DEFAULT_LEARNER_SETTINGS) {
+    const added = Math.max(0, wordsAdded || 0);
+    const bonusWords = Math.max(0, added - settings.dailyNewWords);
+    return {
+        bonusWords,
+        effectiveNewTarget: Math.max(settings.dailyNewWords, added),
+        effectiveOlderTarget: Math.max(0, settings.dailyOlderWords - bonusWords),
+    };
+}
+
 export function missionThreshold(target, passPct = DEFAULT_LEARNER_SETTINGS.missionPassPct) {
     return target > 0 ? Math.ceil(target * passPct / 100) : 0;
 }
@@ -57,46 +67,58 @@ export function missionThreshold(target, passPct = DEFAULT_LEARNER_SETTINGS.miss
  * Each descriptor carries its own `done` and `locked` state.
  */
 export function buildMissions(daily, settings = DEFAULT_LEARNER_SETTINGS) {
+    const dyn = dynamicTargets(daily.wordsAdded, settings);
     const mission1Done   = daily.wordsAdded >= missionThreshold(settings.dailyNewWords, settings.missionPassPct);
-    const practiceTarget = daily.wordsAdded;              // scales with today's words
-    const curveTarget    = Math.min(settings.dailyOlderWords, daily.reviewsCurveDone + daily.curveDue);
+    const practiceTarget = dyn.effectiveNewTarget;
+    const curveTarget    = Math.min(dyn.effectiveOlderTarget, daily.reviewsCurveDone + daily.curveDue);
     const threshold      = (target) => missionThreshold(target, settings.missionPassPct);
 
     return [
         {
-            key: 'add', icon: '📚', title: `Add ${settings.dailyNewWords} new words`,
-            current: daily.wordsAdded, target: settings.dailyNewWords,
-            done: mission1Done, locked: false, cta: 'Add words',
+            key: 'add', icon: '📚', title: `Add ${settings.dailyNewWords}+ new words`,
+            current: daily.wordsAdded, target: dyn.effectiveNewTarget, bonusWords: dyn.bonusWords,
+            note: dyn.bonusWords ? `${settings.dailyNewWords}/${settings.dailyNewWords} target · +${dyn.bonusWords} bonus words 🎉 · +${dyn.bonusWords * 2} bonus 🪙/☀️` : 'More is always welcome — bonus words earn extra!',
+            done: mission1Done, locked: false, cta: dyn.bonusWords ? 'Add even more' : 'Add words',
         },
         {
             key: 'reviewNew', icon: '💧', title: "Review today's new words",
             unlockTarget: settings.dailyNewWords,
             current: daily.reviewsNewDone, target: practiceTarget, accuracy: daily.reviewsNewAcc, attempts: daily.reviewsNewTries,
-            done: mission1Done && daily.reviewsNewDone >= threshold(practiceTarget),
+            note: dyn.bonusWords ? `Includes +${dyn.bonusWords} bonus · first correct +1 🪙/☀️ each` : '', done: mission1Done && daily.reviewsNewDone >= threshold(practiceTarget),
             locked: !mission1Done, cta: 'Start review',
         },
         {
             key: 'meaning', icon: '📖', title: 'Meaning quiz', subtitleSuffix: "(today's words)",
             unlockTarget: settings.dailyNewWords,
             current: daily.meaningQuizCount, target: practiceTarget, accuracy: daily.meaningAcc, attempts: daily.meaningTries,
-            done: mission1Done && daily.meaningQuizCount >= threshold(practiceTarget),
+            note: dyn.bonusWords ? `Includes +${dyn.bonusWords} bonus` : '', done: mission1Done && daily.meaningQuizCount >= threshold(practiceTarget),
             locked: !mission1Done, cta: 'Start quiz',
         },
         {
             key: 'spelling', icon: '✍️', title: 'Spelling quiz', subtitleSuffix: "(today's words)",
             unlockTarget: settings.dailyNewWords,
             current: daily.spellingQuizCount, target: practiceTarget, accuracy: daily.spellingAcc, attempts: daily.spellingTries,
-            done: mission1Done && daily.spellingQuizCount >= threshold(practiceTarget),
+            note: dyn.bonusWords ? `Includes +${dyn.bonusWords} bonus` : '', done: mission1Done && daily.spellingQuizCount >= threshold(practiceTarget),
             locked: !mission1Done, cta: 'Start quiz',
         },
+        ...(dyn.bonusWords ? [{
+            key: 'bonusRound', icon: '⭐', title: 'Bonus round',
+            subtitleSuffix: `(${dyn.bonusWords} bonus words · extra questions)`,
+            current: daily.bonusRoundDone || 0, target: dyn.bonusWords,
+            attempts: daily.bonusRoundTries || 0,
+            note: 'Listening, cloze, synonyms & say-it — bonus words always mean more practice',
+            done: mission1Done && (daily.bonusRoundDone || 0) >= threshold(dyn.bonusWords),
+            locked: !mission1Done, cta: 'Start bonus round',
+        }] : []),
         {
             key: 'reviewCurve', icon: '🔁', title: 'Practice older words',
             subtitleSuffix: settings.dailyOlderWords === 0 ? '' : '(review + quiz)',
             current: daily.reviewsCurveDone, attempts: daily.reviewsCurveTries,
             target: curveTarget, accuracy: daily.reviewsCurveAcc,
-            done: settings.dailyOlderWords === 0 || daily.curveDue === 0 || daily.reviewsCurveDone >= threshold(curveTarget),
+            note: dyn.bonusWords && settings.dailyOlderWords > 0 ? `Eased by ${Math.min(dyn.bonusWords, settings.dailyOlderWords)} for bonus words` : '',
+            done: settings.dailyOlderWords === 0 || dyn.effectiveOlderTarget === 0 || daily.curveDue === 0 || daily.reviewsCurveDone >= threshold(curveTarget),
             locked: false, disabled: settings.dailyOlderWords === 0, cta: 'Start drill',
-            emptyLabel: settings.dailyOlderWords === 0 ? 'Turned off by parent' : 'Nothing due yet',
+            emptyLabel: settings.dailyOlderWords === 0 ? 'Turned off by parent' : dyn.effectiveOlderTarget === 0 ? 'Covered by bonus words 🎉' : 'Nothing due yet',
         },
     ];
 }
@@ -140,14 +162,15 @@ function missionCard(m, i, activeIndex, readOnly) {
 
     // Today's accuracy for tested missions (null when nothing attempted yet),
     // with the attempt volume so effort is visible: "🎯 88% · 25 tries".
+    if (m.note && !m.locked) subtitle += ` <span class="mission-note">${m.note}</span>`;
     if (!m.locked && m.accuracy != null) {
         const tries = m.attempts ? ` · ${m.attempts} ${m.attempts === 1 ? 'try' : 'tries'}` : '';
         subtitle += ` <span class="mission-acc">🎯 ${m.accuracy}%${tries}</span>`;
     }
 
     const reward = m.done ? '✅' : m.locked ? '🔒' : (state === 'active' ? '▶' : '○');
-    const ctaHtml = (!readOnly && state === 'active' && m.target > 0)
-        ? `<div class="mission-cta">${m.cta} →</div>` : '';
+    const ctaHtml = (!readOnly && !m.locked && !m.disabled && (state === 'active' || m.done))
+        ? `<div class="mission-cta">${m.done && m.key !== 'add' ? 'Practice more' : m.cta} →</div>` : '';
 
     // Locked or read-only cards are non-interactive divs; only active/available
     // learner cards are real buttons.

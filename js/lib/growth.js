@@ -26,9 +26,10 @@ export const RANKS = [
     { level: 10, name: 'Master Botanist',  emoji: '👑', minSun:  80_000 },
 ];
 
-// +1 per word added, +2 per test taken, +3 per correct answer
-export function computeSunlight({ wordsAdded = 0, testsTaken = 0, testsCorrect = 0 } = {}) {
-    return wordsAdded * 1 + testsTaken * 2 + testsCorrect * 3;
+// +1 per word added, +2 per test taken, +3 per correct answer,
+// + bonusSun extra from bonus words beyond the daily target (bonus.js)
+export function computeSunlight({ wordsAdded = 0, testsTaken = 0, testsCorrect = 0, bonusSun = 0 } = {}) {
+    return wordsAdded * 1 + testsTaken * 2 + testsCorrect * 3 + bonusSun;
 }
 
 export function getRankInfo(sun) {

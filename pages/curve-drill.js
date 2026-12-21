@@ -1,19 +1,21 @@
 // ============================================================================
 // Older-word mixed drill — daily mission 5 ("Practice older words")
 // ============================================================================
-// The SRS-due backlog of OLDER words (created before today) is practiced across
-// three modalities in one session: flashcard review, then meaning quiz, then
-// spelling quiz. The parent's older-word goal caps the deck; it is balanced
-// across the three phases by round-robin.
+// The SRS-due backlog of OLDER words (created before today) is practiced as
+// one interleaved mixed session: modality rotates by SRS level (meaning /
+// spelling / listening / cloze / synonym / say-it), shuffled together with
+// no same word back-to-back. Wrong answers requeue a few questions later;
+// score counts first attempts only.
 //
 // Unlike the today's-word quizzes (missions 3–4, pure practice), EVERY answer
 // here advances the word along the SRS ladder (`advanceSrs`) — a correct recall
 // in any modality counts, so the drill is what drains the older-word due queue.
-// One reward celebration covers all three phases (see runAfterActivity below).
+// One reward celebration covers the session (see runAfterActivity below).
 
-import { getWordsForReviewToday, getPrioritizedWords, getUserCoins, getLearnerSettings } from '../js/db.js';
-import { runReviewSession } from './review.js';
-import { startMeaning, startSpelling, makeWallet } from './quiz.js';
+import { getWordsForReviewToday, getPrioritizedWords, getUserCoins, getLearnerSettings, getDailyProgress } from '../js/db.js';
+import { dynamicTargets } from '../js/lib/missions.js';
+import { startMixed, makeWallet } from './quiz.js';
+import { buildQuestionPlan } from '../js/lib/questions.js';
 import { runAfterActivity } from '../js/lib/awards.js';
 import { celebrateEvents } from '../js/lib/celebrate.js';
 
@@ -24,7 +26,10 @@ export async function render(container) {
         return;
     }
     // Older due words only (review_schedule rows), by memory curve and learner goal.
-    const curveRows = await getWordsForReviewToday('curve', settings.dailyOlderWords);
+    const daily = await getDailyProgress(null, settings);
+    const effectiveOlder = dynamicTargets(daily.wordsAdded, settings).effectiveOlderTarget;
+    if (effectiveOlder === 0) { renderEmptyState(container, false, true); return; }
+    const curveRows = await getWordsForReviewToday('curve', effectiveOlder);
 
     if (curveRows.length === 0) {
         renderEmptyState(container, false);
@@ -34,15 +39,14 @@ export async function render(container) {
     // allWords feeds the meaning-quiz distractors (needs the whole word list).
     const allWords = await getPrioritizedWords();
 
-    // Round-robin the due words across the three phases so each modality gets a
-    // balanced share even when fewer than 30 are due (12 due → 4/4/4, not 10/2/0).
-    const groups = [[], [], []];   // [review, meaning, spelling]
-    curveRows.forEach((row, i) => groups[i % 3].push(row));
-    const [reviewRows, meaningRows, spellingRows] = groups;
-    const meaningDeck  = meaningRows.map(r => r.words);
-    const spellingDeck = spellingRows.map(r => r.words);
+    // Interleaved mixed drill: due words first (level ascending from the
+    // query), modality rotates by SRS level (listening/cloze/synonym/say-it/
+    // meaning/spelling), shuffled together — no blocked phases, no same
+    // word back-to-back. Wrong answers requeue a few questions later.
+    const dueWords = curveRows.map(r => ({ ...r.words, review_level: r.review_level }));
+    const plan = buildQuestionPlan(dueWords, { tag: 'older' });
 
-    // One coin wallet shared across all phases so hint spending carries through.
+    // One coin wallet shared across the drill so hint spending carries through.
     const wallet = makeWallet((await getUserCoins()).balance);
     const totals = { score: 0, total: 0, maxCombo: 0 };
     const accumulate = (p) => {
@@ -51,27 +55,10 @@ export async function render(container) {
         totals.maxCombo = Math.max(totals.maxCombo, p.maxCombo);
     };
 
-    // Chain the phases, skipping any that ended up empty.
-    function runReview() {
-        if (!reviewRows.length) return runMeaning();
-        runReviewSession(container, reviewRows, {
-            onComplete: (p) => { accumulate(p); runMeaning(); },
-        });
-    }
-    function runMeaning() {
-        if (!meaningDeck.length) return runSpelling();
-        startMeaning(container, allWords, {
-            deck: meaningDeck, wallet, advanceSrs: true, settings,
-            onComplete: (p) => { accumulate(p); runSpelling(); },
-        });
-    }
-    function runSpelling() {
-        if (!spellingDeck.length) return finish();
-        startSpelling(container, allWords, {
-            deck: spellingDeck, wallet, advanceSrs: true, settings,
-            onComplete: (p) => { accumulate(p); finish(); },
-        });
-    }
+    startMixed(container, allWords, {
+        plan, wallet, advanceSrs: true, settings,
+        onComplete: (p) => { accumulate(p); finish(); },
+    });
 
     async function finish() {
         const { score, total, maxCombo } = totals;
@@ -117,13 +104,14 @@ export async function render(container) {
     runReview();
 }
 
-function renderEmptyState(container, turnedOff) {
+function renderEmptyState(container, turnedOff, coveredByBonus = false) {
     container.innerHTML = `
         <div class="empty-state" style="max-width:480px;margin:2rem auto">
             <span class="empty-icon">🎉</span>
             <h3>${turnedOff ? 'Older-word practice is turned off' : 'All caught up!'}</h3>
             <p>${turnedOff
                 ? 'Your parent has turned off the older-word daily goal.'
+                : coveredByBonus ? "Today's bonus new words cover the older-word goal. Extra practice is still welcome tomorrow!"
                 : "No older words are due for review right now. Come back tomorrow, or keep adding and practising today's new words."}</p>
             <div style="display:flex;gap:0.75rem;justify-content:center;margin-top:1.5rem;flex-wrap:wrap">
                 <a href="#/learner/home" class="btn btn-primary">Home</a>

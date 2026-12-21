@@ -10,14 +10,16 @@
 //   +1 🪙 per answer attempted (review or quiz)
 //   +1 🪙 bonus per correct answer
 //   +5 🪙 per badge earned
+//   + bonusCoins extra from bonus words beyond the daily target (bonus.js)
 export function computeCoins({
     wordsAdded = 0,
     testsTaken = 0,
     testsCorrect = 0,
     badgeCount = 0,
     parkedCars = 0,
+    bonusCoins = 0,
 } = {}) {
-    return wordsAdded * 1 + testsTaken * 1 + testsCorrect * 1 + badgeCount * 5 + parkedCars * 1;
+    return wordsAdded * 1 + testsTaken * 1 + testsCorrect * 1 + badgeCount * 5 + parkedCars * 1 + bonusCoins;
 }
 
 // ============================================================================

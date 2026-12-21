@@ -26,6 +26,7 @@ spent). Same earn formula as the old XP; thresholds unchanged (ESL milestones).
 Add a word:       +1 Sunlight
 Complete review:  +2 Sunlight
 Correct answer:   +3 Sunlight
+Bonus word added: +2 extra Sunlight (see Bonus words below)
 ```
 
 Ranks are botanical and describe the *gardener* (kept distinct from per-word
@@ -47,6 +48,30 @@ earned is derived (`computeCoins`), purchases live in `garden_items`.
 ```
 +1 🪙 per word added · +1 🪙 per answer · +1 🪙 per correct · +5 🪙 per badge
 ```
+
+### Bonus words ⭐ (`js/lib/bonus.js`)
+
+Words added beyond the learner's daily new-word target earn more, derived
+deterministically from history (per-local-day `created_at` order), never
+stored. **Prospective from 2026-12-21 (local)** — earlier days earn no bonus,
+so existing balances/ranks do not change retroactively.
+
+```
+Bonus word added:                    +2 extra 🪙 and +2 extra ☀️
+First correct per modality on a
+  bonus word (review/meaning/
+  spelling, once ever each):         +1 extra 🪙 and +1 extra ☀️
+```
+
+Deleted words earn no bonus and repeat correct answers in the same modality
+earn no extra, so delete/re-add and answer farming cannot grind it (the
+existing anti-grind attempt cap also still applies). Mission labels, Home,
+help, leaderboard, parent stats, history (`bonusEarning` per day) and the
+shop coin balance all read the same derived totals; `runAfterActivity`
+celebrates the delta with a "⭐ Bonus words: +X bonus 🪙 · +Y ☀️" toast.
+Note: settings RLS means a learner viewing another learner on the
+leaderboard falls back to the default target for that learner's bonus;
+own and parent views are exact.
 
 `SHOP` catalog maps `item_code → { name, icon, cost, layer, type }`.
 `type: 'decoration'` (a 3D prop) or `'booster'` (**cosmetic-only — never touches

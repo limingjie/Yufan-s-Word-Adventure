@@ -110,6 +110,8 @@ export function rankUp(rank) {
 export async function celebrateEvents(events = []) {
     const coinEvt = events.find(e => e.type === 'coins');
     if (coinEvt) coinBurst(coinEvt.payload.amount);
+    const bonusEvt = events.find(e => e.type === 'bonus');
+    if (bonusEvt) toast(`⭐ Bonus words: +${bonusEvt.payload.coins} bonus 🪙 · +${bonusEvt.payload.sun} ☀️`, 3200);
 
     // rank-up first, then each badge — sequentially, so they don't overlap.
     const rank = events.find(e => e.type === 'rankUp');
