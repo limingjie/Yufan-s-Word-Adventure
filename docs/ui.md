@@ -1,15 +1,16 @@
 # UI: Word Card, Rules & Responsiveness
 
-> Detail doc for [CLAUDE.md](../CLAUDE.md). The word-list card UI plus the global
+> Detail doc for [AGENTS.md](../AGENTS.md). The word-list card UI plus the global
 > UI rules and responsive requirements.
 
 ## Word Card UI (`word-list.js`)
 
 ### Sort & Filter controls
 
-- **Word count:** the `#wordCount` element beside the "My Words" heading shows the total (`N words`), switching to `N of TOTAL words` while a search/date filter is active. Updated in `redraw()`, so it tracks adds/deletes/filters live.
-- **Sort button:** single `[By Date ▾]` dropdown cycling through Date / A–Z / Level (replaced 3 separate buttons)
-- **Date filter:** `📅 Date` button opens an inline calendar picker; selecting a date filters words by `created_at`; active filter shown as a chip with ✕ to clear
+- **Word count:** nowrap count pill beside the "My Words" heading (`N words`).
+- **Scope vs view:** scope toggle 📅 Today / All dates is separate from view toggle 🃏 Cards / ☰ List; changing scope never forces a view.
+- **Sort:** one compact select (Newest first / A–Z / By level).
+- **Date filter:** `📅 Pick a date` opens an inline calendar picker; selecting a date filters words by `created_at`; active filter shown as a chip with ✕ to clear
 - Calendar picker computes word activity from already-loaded `allWords` — no extra DB call
 
 ### Home contribution calendar
@@ -25,17 +26,14 @@
 
 ### Word card layout
 
-Each `.word-card` has a collapsible body (click to expand). Header is a single flex row:
-
-```
-[word title]  [· pos · 🔊 US /ipa/ · 🔊 UK /ipa/]  [SRS badge]  [✏️]  [✕]
-```
-
-The pronunciation span uses `pronHtmlFor(src, ipa, role)` which renders:
-
-- **With audio:** `btn btn-secondary btn-sm` chip + monospace font (matches drawer lookup chips)
-- **IPA only, no audio:** dimmed non-interactive span
-- **Single IPA stored:** reused as label for both US and UK chips
+Cards are rich study cards, visible without a tap: word + part of speech +
+level badge, US/UK IPA pronunciation chips (`pronButtonsHtml()` /
+`bindPronButtons()` in `js/lib/lookup.js`, preferred accent first per
+Settings), 🇨🇳 Chinese, English meaning, example, category/date/today-status
+chips, Edit/Delete; forms/extra definitions/synonyms/quotes sit behind
+"More ▾". List view is the dense paginated table (word/IPA, pronounce, 中文,
+level, category, added, today status, actions). Pronunciation attribution
+is one footer line for the page, not per row.
 
 ### Word card body order
 
@@ -53,7 +51,7 @@ The add-word drawer matches this order (Example directly above Quotes in the "Mo
 
 ## UI Rules
 
-- **Learner-facing views:** large text, large touch targets (min 44px), friendly empty states, no dense tables
+- **Learner-facing views:** large text, large touch targets (min 44px), friendly empty states; dense tables only as the opt-in My Words List view
 - **Parent dashboard:** can be more information-dense; use Chart.js from CDN for charts
 - **Empty states:** always show a prompt to act, never a blank screen (e.g. "No words yet — add your first word!")
 - **Errors:** plain language, never technical (e.g. "That word wasn't found. You can type the definition yourself.")
@@ -98,9 +96,9 @@ The app must be fully usable on a smartphone. Apply these rules everywhere:
   iPad, 6–8 on desktop, square thumbnail, compact name/price/footprint/Owned
   badges, Buy/stepper targets at least 40px; search + category chips stay
   sticky, unaffordable items show "Need N more 🪙".
-- Settings is discoverable from the navbar for both roles: a ⚙️ Settings menu
-  link plus tapping the avatar/name (learner `#/learner/settings`, parent
-  `#/parent/settings`).
+- Settings lives in the avatar menu for both roles (Profile / Settings /
+  Privacy / Pronunciation / Sound / Help / quiet two-step Logout); there is
+  no Settings tab and no loud Logout button. See Navbar note at the end.
 
 Onboarding/topic UI (2026-12-20): welcome cards are a centered modal
 (44px+ targets, dots, Skip, Back/Next); topic packs are a 2-column
@@ -116,7 +114,7 @@ The Add mission, My Words, and the Add Word drawer all prompt
 manual save below today's goal the drawer suggests a Library top-up.
 Nav fit: iPhone collapses to the hamburger menu (<=768px); <=1024px
 tightens link padding and <=900px hides the username so five tabs +
-Settings stay on one row on iPad portrait.
+avatar stay on one row on iPad portrait.
 Library extend (2026-12-20): My Words header has
 "📚 Add from Library" beside + Add Word. Library tab gains an
 "Extend the library" panel (Create/import + Template), ⭐ My Packs
@@ -143,7 +141,11 @@ one footer line, not per row.
   show avatar/name, gardener rank + Sunlight progress, coins, total/mastered
   words, streak, today's added words and mission completion, Retention 7d+,
   garden plants/items, badges/latest badge names, last-active day, accuracy,
-  and a 7-day words+tests activity bar chart.
+  and paired new-vs-review 7-day bars on separate scales (🌱 new / 🔁 reviews,
+  never a combined total). Coins show remaining balance and earned total;
+  sort covers coins left and coins earned. 🏡 Visit garden appears only when
+  the learner opted in (`garden_public`), otherwise 🔒 Private garden and
+  garden-derived numbers are masked.
 - Period tabs are All time / This week / Today; the sort menu can rank by
   Sunlight, week/today activity, words, mastered, streak, coins, missions,
   or retention. Tabs and sort controls are at least 44px tall.
@@ -162,3 +164,23 @@ missions are done. All missions stay visible as a compact checklist
 unlocked rows tappable). 📅 Today's Words (N) is retained as a
 secondary link. Separate Tiny Lander / first-squishy cards are gone;
 their state is the primary CTA or a footer note inside the card.
+
+- Navbar (2026-12-20): brand + tabs (Home / My Words / Library / Garden /
+  Leaderboard) + avatar only. Settings, Privacy, Pronunciation accent,
+  Sound, Help and quiet two-step Logout live in the avatar dropdown;
+  no Settings tab, no loud Logout button. Settings page sections:
+  Profile / Pronunciation / Sound / Appearance (garden climate) /
+  Daily goals (learner read-only) / Privacy / Account password / Help /
+  Credits. Pronunciation accent preference is device-local
+  (`js/lib/prefs.js`, US default, preferred chip first); Sound and
+  climate reuse garden storage (`audio.js` / `sky.js`) so controls sync.
+
+- Avatar picker (emoji + background color, `js/lib/avatar-picker.js`) lives
+  inline in Settings → Profile; Home avatar and the navbar avatar menu
+  (👤 Profile) deep-link there. Navbar avatar click opens the menu only.
+
+- Settings toggles (2026-12-20): Privacy, Sound and Appearance all use
+  one switch component (`input.setting-switch`, native checkbox with
+  `role="switch"`, 52×32, green when on). Rows top-align so a long
+  description never pushes its switch to mid-paragraph; volume sliders
+  sit outside the switch label so dragging cannot toggle sound.

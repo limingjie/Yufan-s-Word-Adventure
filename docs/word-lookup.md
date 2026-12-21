@@ -1,6 +1,6 @@
 # Word Lookup — fast parallel race, shared module
 
-> Detail doc for [CLAUDE.md](../CLAUDE.md). The add-word dictionary lookup flow.
+> Detail doc for [AGENTS.md](../AGENTS.md). The add-word dictionary lookup flow.
 
 `js/lib/lookup.js` is the single lookup implementation used by both add-word
 drawers (`pages/word-list.js`, `pages/parent-words.js`). All APIs are called
@@ -17,8 +17,8 @@ slowest source:
 1. **freedictionaryapi.com** (Wiktionary): US/UK IPA, definitions (≤2 per POS,
    ≤8 total, `(pos)`-prefixed), example, synonyms/antonyms, quotes, word
    forms, built-in Chinese translation.
-2. **dictionaryapi.dev**: IPA, real pronunciation audio URLs from `phonetics`
-   (US/UK classified), definitions/example/synonyms/antonyms.
+2. **dictionaryapi.dev**: IPA, definitions/example/synonyms/antonyms. Its
+   `phonetics` audio URLs are dropped — its media host 404s them.
 3. **MyMemory** `en|zh-CN`: Chinese translation.
 4. **zh.wiktionary.org** extract: Chinese fallback line.
 
@@ -81,9 +81,9 @@ Mocked-delay harness (dictionaryapi 200 ms, MyMemory 400 ms, Wiktionary
 - **Pronunciation everywhere:** reusable `pronButtonsHtml()`/`bindPronButtons()`
   US+UK chips (single 🔊 in Library pick rows) in Review, Quiz
   meaning/spelling/cloze feedback, listening, say-it, My Words cards +
-  All Words/Today table, Library pick, garden plant popup, Parent Words.
+  List/Today table, Library pick, garden plant popup, Parent Words.
   Leaderboard has no words, so no buttons there.
-- **Today / All Words:** My Words scope toggle (📅 Today / All) + Cards /
-  📋 All Words table view with search, level/category filters, existing
-  sort, 50/page pagination; Today rows show review/meaning/spelling
-  status. Home missions link opens Today's Words directly.
+- **Today / All dates:** My Words scope toggle (📅 Today / All dates) +
+  🃏 Cards / ☰ List view with search, level/category filters, sort,
+  50/page pagination; Today rows show review/meaning/spelling status.
+  Home priority card's 📅 Today's Words link opens the Today scope.

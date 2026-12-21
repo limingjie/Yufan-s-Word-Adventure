@@ -1,6 +1,6 @@
 # Word Garden (`#/learner/garden`)
 
-> Detail doc for [CLAUDE.md](../CLAUDE.md). The full-screen 3D voxel garden scene.
+> Detail doc for [AGENTS.md](../AGENTS.md). The full-screen 3D voxel garden scene.
 
 Full-screen (minus navbar) **3D scene** rendered with Three.js
 (`js/lib/garden3d.js`). Soft rounded toy-like models on a grid of dirt+grass
@@ -213,8 +213,14 @@ onto chosen blocks:
   reached from the nav tabs / Home; the garden bar is review-focused.)
 - **Garden Shop** (bottom sheet) spends coins via `buyGardenItem()`/`buyGardenItems()`, laid out as a
   **card grid grouped by category** (`cat`: paths · transit · attractions · waterfront ·
-  structures · squishies · animals · decor · themes). Repeatable items have a quantity field so several can be bought in one
-  validated purchase. Items **stack** (decorations show ×count;
+  structures · squishies · animals · decor · themes). Only `bulkBuy` goods (22 of 101 catalog entries: connecting/surface tiles —
+  road/highway/sidewalk/trail/rail/monorail+bridge/runway/crossing/crosswalk/
+  parking/roundabout/fence/bridges/ocean/beach — plus row-planted street
+  furniture lamps/benches/round+palm trees and street labels) have a −/＋
+  quantity stepper so several can be bought in one validated purchase;
+  everything else (buildings, stations, vehicles, animals, attractions,
+  squishies, decor landmarks/critters, themes, hints) buys exactly one per
+  Buy tap, quantity forced to 1 in `buy()` (see `isBulkBuy` in coins.js). Items **stack** (decorations show ×count;
   themes/boosters/gnome are one-off). Each purchase adds one instance live and
   persists (`getGardenItems`): structures via `addStructure`, placeables to the
   tray, animals/critters/gnome via `addDecoration`. Boosters are cosmetic only.
@@ -240,10 +246,11 @@ onto chosen blocks:
   Cake Slice (2×2, 60/70🪙), Toast Loaf (4×2, 120🪙), Butter Bar with a bite
   on a dish (5×1, 150🪙), Giant Panda and Giant Cat (3×3, 200🪙), and the
   **Glitter Bun** (1×1, 35🪙): a pleated glitter bao in a woven bamboo
-  steamer. Its shop card has a colour/style picker — 8 colours (iridescent,
+  steamer. Bought in the default variant (squishies always buy one, no
+  quantity stepper); colour/style customisation — 8 colours (iridescent,
   gold, clear glitter, pink, red, blue, purple, dark blue) × lid style
-  (ajar / beside / on top) × face (happy / wink / sleepy); the thumbnail
-  follows the pick. Each bought bun stores its own variant in the existing
+  (ajar / beside / on top) × face (happy / wink / sleepy) — happens after
+  placing, in Arrange. Each bun stores its own variant in the existing
   `garden_items.paint` column as `bun:<color>:<lid>:<face>` (no schema
   change), tray chips group by variant, and a placed bun can be restyled
   per-item from the Arrange panel. Glitter specks twinkle and the lid bobs
@@ -354,7 +361,7 @@ onto chosen blocks:
 - **Shop sheet:** cream-glass bottom sheet with sticky header (coin pill,
   search, category chips incl. All). Cards show footprint + Owned ×N badges,
   "Need N more 🪙" instead of a silently disabled Buy, and a −/＋ stepper
-  (no number input / iOS keyboard) only on cheap repeatables (≤25 🪙).
+  (no number input / iOS keyboard) only on `bulkBuy` tiles/furniture.
   Card thumbnails are the item's **real 3D model rendered lazily with the
   garden's existing WebGL renderer** (`controller.shopThumbnail`, cached per
   code — deliberately no second WebGL context, iPad Safari context cap);
@@ -453,3 +460,38 @@ far = distance + field diagonal + 60): a fixed near=0.1/far=200 lost depth
 precision at fit distance on large fields, making ground layers z-fight and
 parts vanish while orbiting. Perimeter/merged holiday meshes are not frustum
 culled (few draws, field-spanning bounds).
+
+### Zoomed-out performance (perf2)
+When the whole garden is exposed (camera distance > 45) a far-LOD tier
+applies: plant sparkles/due-drops are skipped (sway is shader-side),
+squishy and holiday animation update at half rate, shadow-map refresh
+drops to every 15 frames, and idle rendering caps at ~20fps. An adaptive
+quality governor tracks frame-time EMA while interacting and steps
+pixel ratio (x0.85/x0.7/x0.55), then shadow resolution, then fireworks
+particle/shell counts down under load, recovering automatically when
+frame times improve or the view zooms in. Close-up visuals are unchanged
+at step 0. Diagnostics: `window.__gardenPerf`.
+
+Shop sheet closes on any pointerdown outside it (garden canvas, toolbar, nav pad); clicks inside the sheet or on the Shop button do not close it. Shop thumbnails use bounding-sphere camera fit + `object-fit: contain` so models are never cropped.
+
+
+## Visit Garden (read-only)
+
+Another learner's garden can be visited read-only from the leaderboard
+(`#/learner/garden/visit/:id`; parent: `#/parent/garden/visit/:id`).
+Visibility is **learner-controlled and private by default**:
+`profiles.garden_public` (Settings → Privacy → “Let other learners visit
+my garden”, off by default) is separate from leaderboard `is_public`;
+the Visit button appears only when it is on (otherwise “🔒 Private
+garden”), and the parent/owner can always view. RLS mirrors this:
+`garden_items`/`garden_plants` SELECT is own/parent/`garden_public`
+owner only, and `words`/`review_schedule` gain a `garden_public` SELECT
+policy for the plant popup. Read-only means orbit/zoom, tap squishies,
+and tap plants for word + pronunciation — no shop, arrange, review,
+climate/settings writes, or layout persistence. Climate choice is
+per-browser localStorage, so a visit shows the neutral Auto sky/holiday
+rather than the owner's saved climate or the visitor's. Leaderboard
+garden-derived numbers (plants/items, coins left) are masked 🔒 while a
+garden is private. Deploy order: run `sql/tmp_garden_public.sql` once
+(same DDL merged into `sql/SUPABASE_SETUP.sql`), then delete the tmp
+file; before it runs, every garden reads as private.

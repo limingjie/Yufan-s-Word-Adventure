@@ -1,6 +1,6 @@
 # Learning: SRS, Daily Missions & Quizzes
 
-> Detail doc for [CLAUDE.md](../CLAUDE.md). The learning loop: spaced repetition,
+> Detail doc for [AGENTS.md](../AGENTS.md). The learning loop: spaced repetition,
 > daily missions, and the quiz types. See also [rewards.md](rewards.md) for what
 > activities award.
 

@@ -1,6 +1,6 @@
 # The Reward System & Achievements
 
-> Detail doc for [CLAUDE.md](../CLAUDE.md). The connected reward backbone — two
+> Detail doc for [AGENTS.md](../AGENTS.md). The connected reward backbone — two
 > derived currencies plus badges, all wired through one connector.
 
 ## The Reward System (connected backbone)
@@ -73,7 +73,7 @@ Note: settings RLS means a learner viewing another learner on the
 leaderboard falls back to the default target for that learner's bonus;
 own and parent views are exact.
 
-`SHOP` catalog maps `item_code → { name, icon, cost, layer, type }`.
+`SHOP` catalog (101 entries) maps `item_code → { name, icon, cost, layer, type, cat, bulkBuy? }`. Only the 22 `bulkBuy` goods (connecting/surface tiles, row-planted lamps/benches/trees, street labels) get a quantity stepper; everything else buys exactly one per tap (quantity forced to 1 in `buy()`).
 `type: 'decoration'` (a 3D prop) or `'booster'` (**cosmetic-only — never touches
 SRS/mastery**). Spent in the Garden Shop (see [garden.md](garden.md)).
 
@@ -113,6 +113,6 @@ every word add, review, and quiz (via `runAfterActivity`).
 ## Tiny Lander Daily Reward (`pages/tiny-lander.js`, `js/lib/tiny-lander.js`)
 
 Tiny Lander is an unlockable mini-game reward rather than a currency source:
-- **Unlock rule:** Playable on a given day iff `allMissionsDone(buildMissions(daily, settings))` is true at the learner's configured `learner_settings` pass rate. Enforced both on the Learner Home entry card and directly inside `pages/tiny-lander.js`.
+- **Unlock rule:** Playable on a given day iff `allMissionsDone(buildMissions(daily, settings))` is true at the learner's configured `learner_settings` pass rate. Enforced both on the Home priority card and directly inside `pages/tiny-lander.js`.
 - **Daily budget:** `10 minutes` (`600` seconds) per day tracked server-side by `tiny_lander_heartbeat(p_local_date)` in `tiny_lander_progress`. Heartbeats fire every 5s only while the page is open and visible; backgrounding pauses the timer and saves mid-flight `resume_state`. Unused minutes do not roll over.
 - **Reward boundary:** Tiny Lander grants **no** Sunlight, **no** Coins, and **no** badges, and never calls `runAfterActivity()`.

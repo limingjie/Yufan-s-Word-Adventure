@@ -1,6 +1,6 @@
 # Parent Views
 
-> Detail doc for [CLAUDE.md](../CLAUDE.md). How the parent-facing pages share
+> Detail doc for [AGENTS.md](../AGENTS.md). How the parent-facing pages share
 > stats and ordering.
 
 All parent pages (`parent-dashboard`, `parent-words`, `parent-activity`) and the compare screen order learners consistently via `js/lib/parent-stats.js`:

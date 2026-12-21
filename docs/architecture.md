@@ -1,6 +1,6 @@
 # Architecture
 
-> Detail doc for [CLAUDE.md](../CLAUDE.md). Covers file layout, routing, the page
+> Detail doc for [AGENTS.md](../AGENTS.md). Covers file layout, routing, the page
 > module pattern, environment/config, and the historical build order.
 
 ## File Structure
@@ -8,8 +8,8 @@
 ```
 /
 ├── index.html           — single entry point
-├── style.css            — global styles, CSS variables
-├── CLAUDE.md
+├── css/style.css        — global styles, CSS variables
+├── AGENTS.md
 │
 ├── js/
 │   ├── app.js           — hash router, auth guard, bootstraps pages
@@ -31,6 +31,18 @@
 │       ├── garden3d.js      — Three.js full-screen 3D voxel garden scene
 │       ├── missions.js      — daily mission descriptors + render (learner home & parent dashboard)
 │       ├── parent-stats.js  — parent-side learner stats: fetch, Sunlight/words sort, streak
+│       ├── lookup.js        — parallel dictionary race + pronunciation chain (Wiktionary→Google→TTS)
+│       ├── topics.js        — built-in word library packs (57 packs, Canadian stages)
+│       ├── library-ui.js    — library grid/pick-words/My Packs + Community Lists UI
+│       ├── community-packs.js — custom_word_packs DB access + silent local→DB migration
+│       ├── custom-packs.js  — pack parse/import/export/AI-prompt helper
+│       ├── onboarding.js    — welcome tour + first-squishy card
+│       ├── bonus.js         — derived bonus-word earning (prospective 2026-12-21)
+│       ├── questions.js     — effective-question modalities (listening/cloze/synonym/say-it)
+│       ├── sky.js           — garden sky/climate/holiday layers (localStorage)
+│       ├── squishies.js     — squishy catalog helpers + synthesized sounds
+│       ├── avatar-picker.js — emoji + background-color picker (Settings → Profile)
+│       ├── prefs.js         — device-local prefs (pronunciation accent US/UK)
 │       └── tiny-lander.js   — pure Tiny Lander engine (30 designed + procedural levels, physics, stars/checkpoints)
 │
 ├── pages/
@@ -39,12 +51,14 @@
 │   ├── word-list.js         — word list + add/edit drawer + trash section
 │   ├── review.js            — SRS session; logs each review as test_type 'review'
 │   ├── quiz.js
-│   ├── garden.js
+│   ├── curve-drill.js       — older-word mixed drill (mission 5)
+│   ├── library.js           — 📚 Word Library tab (packs, pick-words, Community Lists)
+│   ├── garden.js            — own garden + read-only Visit Garden (visit/:id)
 │   ├── tiny-lander.js       — Tiny Lander daily reward game (iPad-first canvas, multi-touch, DB timer)
 │   ├── achievements.js
 │   ├── leaderboard.js       — rich learner progress cards + period/sort rankings
 │   ├── compare.js           — head-to-head comparison (learner-vs-learner)
-│   ├── settings.js          — learner privacy settings
+│   ├── settings.js          — Profile/avatar, pronunciation, sound, appearance, goals, privacy, password, help, credits
 │   ├── parent-dashboard.js  — per-learner stats, daily missions + history, compare
 │   ├── parent-words.js      — word list per learner (parent can add/edit)
 │   └── parent-activity.js   — per-learner test-result activity log + calendar
@@ -73,6 +87,11 @@ Hash-based. `app.js` listens to `hashchange` and `DOMContentLoaded`.
 | `#/learner/words` | Word List + Add/Edit Drawer | Learner |
 | `#/learner/review` | Review Session | Learner — **no nav tab** (reached from Home missions & Garden) |
 | `#/learner/quiz` | Quiz Session | Learner |
+| `#/learner/curve-drill` | Older-word mixed drill | Learner — no nav tab |
+| `#/learner/library` | 📚 Word Library | Learner |
+| `#/learner/garden/visit/:id` | Visit Garden (read-only, opt-in) | Learner |
+| `#/parent/garden/visit/:id` | Visit Garden (read-only) | Parent |
+| `#/parent/leaderboard` | Rich progress leaderboard (sees everyone) | Parent |
 | `#/learner/garden` | Word Garden | Learner |
 | `#/learner/tiny-lander` | Tiny Lander Reward Game | Learner — **no nav tab** (reached from Home card under Today's Missions) |
 | `#/learner/achievements` | Medals & Badges | Learner — **no nav tab** (reached from the Home header medal chip) |
@@ -103,7 +122,7 @@ lands on the role's Settings page (also on the `PASSWORD_RECOVERY` auth
 event), where a welcome banner focuses the password section. Magic-link
 sign-in keeps the normal default-route flow.
 
-**Learner nav tabs** (`app.js renderNavbar`): Home · My Words · Garden · Leaderboard. **Review and Awards deliberately have no tab** — reviews are launched from the Home missions and the Garden's "💧 … Review all →" CTA (plus the Garden's inline quick-review); Awards (`#/learner/achievements`) is opened from the **medal chip** in the Home header (`🏅 N`, linking to the Awards page, count from `getBadgeCount()`). Both routes remain in `LEARNER_ROUTES`/`ROUTES` so they stay directly reachable.
+**Learner nav tabs** (`app.js renderNavbar`): Home · My Words · 📚 Library · Garden · Leaderboard, plus avatar menu (Profile/Settings/Privacy/Pronunciation/Sound/Help/two-step Logout). Parent tabs: Dashboard · Word Lists · Activity · Leaderboard + avatar menu. **Review and Awards deliberately have no tab** — reviews are launched from the Home missions and the Garden's "💧 … Review all →" CTA (plus the Garden's inline quick-review); Awards (`#/learner/achievements`) is opened from the **medal chip** in the Home header (`🏅 N`, linking to the Awards page, count from `getBadgeCount()`). Both routes remain in `LEARNER_ROUTES`/`ROUTES` so they stay directly reachable.
 
 ---
 
@@ -133,7 +152,7 @@ export const SUPABASE_ANON_KEY = 'your-anon-key'
 ```
 
 The anon key is safe to expose in browser. RLS enforces security.
-No other secrets needed — both dictionary APIs require no keys.
+No other secrets needed — dictionary/translation/pronunciation APIs require no keys.
 
 ---
 
@@ -149,9 +168,9 @@ Build in this sequence. The app should be usable at every step.
 6. `quiz.js` — meaning quiz first, spelling quiz second
 7. `learner-home.js` — Sunlight, Coins, streak, due review count, embedded month calendar
 8. `achievements.js` — check and display badges
-9. `garden.js` — SVG Word Garden
+9. `garden.js` — 3D voxel Word Garden (Three.js)
 10. `parent-dashboard.js` — Chart.js charts, CSV export
 11. Listening quiz — `SpeechSynthesis`, no API needed
 12. `leaderboard.js` + `compare.js` + `settings.js` — competition features (Phase 7.5)
-    - Requires `leaderboard_snapshots` and `learner_stats_cache` tables in Supabase
-    - Update `profiles` RLS to expose public learner stats
+    - Rich leaderboard derives progress live (paginated); `leaderboard_snapshots`/`learner_stats_cache` remain in schema but are not the source of truth
+    - `profiles.is_public` gates leaderboard visibility; `garden_public` (default false) gates Visit Garden

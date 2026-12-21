@@ -1,6 +1,6 @@
 # Database Schema
 
-> Detail doc for [CLAUDE.md](../CLAUDE.md). Supabase/Postgres schema for every
+> Detail doc for [AGENTS.md](../AGENTS.md). Supabase/Postgres schema for every
 > table. The user-authored (and possibly stale) longer version is archived at
 > [archive/DATABASE_SCHEMA.md](archive/DATABASE_SCHEMA.md).
 >
@@ -17,8 +17,9 @@ id            uuid  PRIMARY KEY REFERENCES auth.users
 role          text  CHECK (role IN ('learner', 'parent'))
 display_name  text  DEFAULT 'User'
 avatar_color  text  DEFAULT '#007BFF'   -- used in leaderboards
-avatar_emoji  text  DEFAULT NULL        -- optional emoji avatar; falls back to display-name initial. Shown everywhere an avatar renders (home, navbar, garden, parent, compare, leaderboard). Edited via the Home "Choose your avatar" picker; saving dispatches a `profile-updated` event so the navbar avatar refreshes immediately.
+avatar_emoji  text  DEFAULT NULL        -- optional emoji avatar; falls back to display-name initial. Shown everywhere an avatar renders (home, navbar, garden, parent, compare, leaderboard). Edited inline in Settings → Profile (`js/lib/avatar-picker.js`); Home avatar and navbar menu deep-link there; saving dispatches a `profile-updated` event so the navbar avatar refreshes immediately.
 is_public     boolean DEFAULT true      -- controls leaderboard visibility
+garden_public boolean NOT NULL DEFAULT false -- Visit Garden opt-in; private by default, separate from is_public
 created_at    timestamptz DEFAULT now()
 updated_at    timestamptz DEFAULT now()
 ```
@@ -57,8 +58,8 @@ id                  uuid  PRIMARY KEY DEFAULT gen_random_uuid()
 user_id             uuid  REFERENCES profiles(id) ON DELETE CASCADE
 word                text  NOT NULL
 ipa                 text     -- stored as usIpa$ukIpa (US first); single IPA if only one found
-audio_url_us        text     -- https://api.dictionaryapi.dev/media/pronunciations/en/{word}-us.mp3
-audio_url_uk        text     -- https://api.dictionaryapi.dev/media/pronunciations/en/{word}-uk.mp3
+audio_url_us        text     -- Wikimedia Commons transcoded mp3 (Wiktionary real voice); dictionaryapi media URLs 404 and are never stored
+audio_url_uk        text     -- same, UK accent; missing accent falls back Google gstatic → TTS at play time
 part_of_speech      text
 english_definition  text     -- multi-line: one definition per line, POS-prefixed e.g. "(noun) a body of water"
 chinese_definition  text
@@ -198,7 +199,7 @@ RLS permits learners to `SELECT` only their own row and parents (`is_parent()`) 
 - `tiny_lander_heartbeat(p_local_date date)` → `int` (seconds left today, `0..600`): validates `p_local_date` is within 1 day of server `CURRENT_DATE`, resets `play_seconds_used = 0` when `play_date <> p_local_date`, adds elapsed server time capped at `15` seconds per call, and returns `600 - play_seconds_used`.
 - `tiny_lander_save(p_state jsonb)` → `jsonb`: clamps ranges (`level` `1..999`, `lives` `0..9`, scores `>= 0`), enforces monotonic `highest_level`, `best_score`, and per-level `stars_by_level` (`0..3`), sanitizes `resume_state`, and cannot modify `play_date`, `play_seconds_used`, or `last_heartbeat_at`.
 
-**RLS:** Enable RLS on all tables. Core policy: users can only read/write rows where `user_id = auth.uid()`. Parent role gets additional read-only access to learner data. Public leaderboard policies allow reading public learners' `profiles`, `words`, `review_schedule`, `test_results`, `achievements`, `garden_items`, and `garden_plants` where `is_public = true`. The rich leaderboard paginates history queries (`fetchAllRows`) so >1000 words/tests are not truncated. `learner_settings` remains own/parent-only, so another learner's daily goal is not exposed.
+**RLS:** Enable RLS on all tables. Core policy: users can only read/write rows where `user_id = auth.uid()`. Parent role gets additional read-only access to learner data. Public leaderboard policies allow reading public learners' `profiles`, `words`, `review_schedule`, `test_results`, and `achievements` where `is_public = true`. Garden contents (`garden_items`, `garden_plants`) follow `garden_public` only — a public leaderboard profile does not expose a private garden; `garden_public = true` additionally grants SELECT on the owner's `profiles` row, `words`, and `review_schedule` so a visitor's plant popup can show the word/level (opt-in, read-only, no writes). Owner and parent read regardless. Before `sql/tmp_garden_public.sql` runs, the app treats a missing `garden_public` column as private. The rich leaderboard paginates history queries (`fetchAllRows`) so >1000 words/tests are not truncated. `learner_settings` remains own/parent-only, so another learner's daily goal is not exposed.
 
 
 ### `custom_word_packs` (Community Lists, 2026-12-20)
