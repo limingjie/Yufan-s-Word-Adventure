@@ -124,6 +124,19 @@ group first, custom cards with Edit/Export/Delete, and a pack editor
 sheet (name/icon/subtitle/level, paste list or JSON, file import,
 AI-prompt copy helper), all 44px+ and iPhone-stacked.
 
+My Words redesign (2026-12-20): one toolbar — title + count pill,
+single "📚 Add from Library" button (recommended pack + tiny progress
+bar as subtitle, no duplicate prompt card), + Add Word; search;
+scope toggle (📅 Today / All dates) separate from view toggle
+(🃏 Cards / ☰ List); compact Sort select (Newest/A–Z/Level),
+"📅 Pick a date" calendar filter, Level/Category selects inline.
+Cards are rich study cards (word, part of speech, US/UK IPA
+pronunciation, Chinese, English meaning, example, level/category/
+date/today-status chips, Edit/Delete; forms/extra definitions/
+synonyms/quotes behind "More ▾"), 2-column on iPad. List is a dense
+paginated table with the same actions. Pronunciation attribution is
+one footer line, not per row.
+
 ### Rich Leaderboard
 
 - Learner progress cards (2 columns on wider screens, 1 column on iPhone)

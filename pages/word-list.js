@@ -30,35 +30,42 @@ const PARTS_OF_SPEECH = [
 
 export async function render(container) {
     container.innerHTML = `
-        <div style="max-width:700px;margin:0 auto">
-            <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.75rem;flex-wrap:wrap">
-                <h2 style="margin:0">My Words</h2>
-                <span id="wordCount" style="flex:1;font-size:0.85rem;color:#888;font-weight:600"></span>
-                <div style="position:relative">
-                    <button id="sortBtn" class="btn btn-secondary btn-sm">📅 By Date ▾</button>
-                    <div id="sortMenu" style="display:none;position:absolute;right:0;top:calc(100% + 4px);background:#fff;border:1px solid #dee2e6;border-radius:6px;box-shadow:0 4px 12px rgba(0,0,0,.12);z-index:20;min-width:140px;overflow:hidden">
-                        <button class="sort-opt" data-sort="date"  style="display:block;width:100%;text-align:left;padding:0.5rem 0.75rem;border:none;background:none;cursor:pointer;font-size:0.85rem">📅 By Date</button>
-                        <button class="sort-opt" data-sort="alpha" style="display:block;width:100%;text-align:left;padding:0.5rem 0.75rem;border:none;background:none;cursor:pointer;font-size:0.85rem">A–Z</button>
-                        <button class="sort-opt" data-sort="level" style="display:block;width:100%;text-align:left;padding:0.5rem 0.75rem;border:none;background:none;cursor:pointer;font-size:0.85rem">⭐ By Level</button>
-                    </div>
+        <div class="mw-page">
+            <div class="mw-toolbar">
+                <div class="mw-row mw-row-title">
+                    <h2 class="mw-title">My Words</h2>
+                    <span id="wordCount" class="mw-count"></span>
+                    <span class="mw-spacer"></span>
+                    <span id="libraryPromptTop" class="mw-library-slot"></span>
+                    <button id="openDrawerBtn" class="btn btn-primary mw-add-btn">+ Add Word</button>
                 </div>
-                <button id="calPickerBtn" class="btn btn-secondary btn-sm" title="Filter by date">📅 Date</button>
-                <a href="#/learner/library" class="btn library-header-btn">📚 Add from Library</a>
-                <button id="openDrawerBtn" class="btn btn-primary btn-sm">+ Add Word</button>
-            </div>
-            <div id="libraryPromptTop" style="margin-bottom:0.75rem"></div>
-            <input type="search" id="searchInput" placeholder="Search words…" style="width:100%;margin-bottom:0.5rem">
-            <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.5rem">
-                <span class="view-toggle" role="tablist" aria-label="Word scope">
-                    <button id="scopeToday" type="button">📅 Today</button>
-                    <button id="scopeAll" type="button">All</button>
-                </span>
-                <span class="view-toggle" role="tablist" aria-label="View mode">
-                    <button id="viewCards" type="button">Cards</button>
-                    <button id="viewTable" type="button">📋 All Words</button>
-                </span>
-                <select id="levelFilter" aria-label="Filter by level" style="min-height:36px"><option value="">All levels</option>${[0,1,2,3,4,5].map((l)=>`<option value="${l}">Level ${l}</option>`).join("")}</select>
-                <select id="catFilter" aria-label="Filter by category" style="min-height:36px"><option value="">All categories</option></select>
+                <div class="mw-row">
+                    <input type="search" id="searchInput" class="mw-search" placeholder="Search word, meaning, or 中文…">
+                    <span class="view-toggle" role="tablist" aria-label="Word scope">
+                        <button id="scopeToday" type="button">📅 Today</button>
+                        <button id="scopeAll" type="button">All dates</button>
+                    </span>
+                    <span class="view-toggle" role="tablist" aria-label="View mode">
+                        <button id="viewCards" type="button">🃏 Cards</button>
+                        <button id="viewTable" type="button">☰ List</button>
+                    </span>
+                </div>
+                <div class="mw-row mw-row-filters">
+                    <label class="mw-filter">Sort
+                        <select id="sortSelect" aria-label="Sort words">
+                            <option value="date">Newest first</option>
+                            <option value="alpha">A–Z</option>
+                            <option value="level">By level</option>
+                        </select>
+                    </label>
+                    <button id="calPickerBtn" class="btn btn-secondary btn-sm mw-date-btn" title="Show words added on one date">📅 Pick a date</button>
+                    <label class="mw-filter">Level
+                        <select id="levelFilter" aria-label="Filter by level"><option value="">All levels</option>${[0,1,2,3,4,5].map((l)=>`<option value="${l}">Level ${l}</option>`).join("")}</select>
+                    </label>
+                    <label class="mw-filter">Category
+                        <select id="catFilter" aria-label="Filter by category"><option value="">All categories</option></select>
+                    </label>
+                </div>
             </div>
             <div id="dateFilterChip" style="display:none;align-items:center;gap:0.5rem;margin-bottom:0.5rem;padding:0.35rem 0.75rem;background:#e8f0fe;border-radius:20px;font-size:0.82rem;color:#1a56db">
                 <span id="dateFilterLabel">📅</span>
@@ -76,6 +83,7 @@ export async function render(container) {
                 <div id="calPickGrid" style="display:grid;grid-template-columns:repeat(7,1fr);gap:2px"></div>
             </div>
             <div id="wordList"><div class="empty-state"><div class="empty-icon">⏳</div><p>Loading…</p></div></div>
+            <p class="mw-attribution">🔊 Pronunciation recordings: <a href="https://en.wiktionary.org/" target="_blank" rel="noopener noreferrer">Wiktionary / Wikimedia Commons</a> (CC BY / CC BY-SA — author &amp; license in each button's tooltip); Google audio / device voice as fallback.</p>
 
             <div id="trashSection" style="display:none;margin-top:1.5rem;border-top:1px solid #eee;padding-top:0.75rem">
                 <button id="trashToggle" style="background:none;border:none;color:#888;font-size:0.85rem;cursor:pointer;padding:0;display:flex;align-items:center;gap:0.35rem">
@@ -170,7 +178,7 @@ export async function render(container) {
     function refreshLibraryPrompts() {
         const existing = new Set(allWords.map((w) => String(w.word).toLowerCase()));
         const opts = { user: learnerUser, settings: learnerSettings, daily: learnerDaily, existing };
-        renderLibraryPrompt(document.getElementById("libraryPromptTop"), opts).catch(() => {});
+        renderLibraryPrompt(document.getElementById("libraryPromptTop"), { ...opts, button: true }).catch(() => {});
         renderLibraryPrompt(document.getElementById("drawerLibraryPrompt"), { ...opts, compact: true }).catch(() => {});
     }
     refreshLibraryPrompts();
@@ -200,7 +208,6 @@ export async function render(container) {
     const todayStr = localYMD(_now);
     const yesterdayStr = localYMD(new Date(_now.getFullYear(), _now.getMonth(), _now.getDate() - 1));
     const expandedDates = new Set([todayStr, yesterdayStr]);
-    const expandedCards = new Set();
     if (dateFilter) expandedDates.add(dateFilter);
     let dateGroups = new Map();
 
@@ -248,6 +255,8 @@ export async function render(container) {
         return words;
     }
 
+    const cardOpts = (w) => ({ status: todayStatus.get(w.id), isToday: scope === "today" });
+
     function redraw() {
         const words = filteredWords();
         const list = document.getElementById("wordList");
@@ -286,16 +295,17 @@ export async function render(container) {
                 return `<span title="${type}: ${m.correct}/${m.tries} correct today">${icon} ${m.correct ? "✓" : "✗"}${m.tries > 1 ? `×${m.tries}` : ""}</span>`;
             };
             list.innerHTML = `
-            <div class="all-words-wrap"><table class="all-words-table">
-                <thead><tr><th>Word</th><th>Pronounce</th><th>中文</th><th>Level</th><th>Category</th><th>Added</th>${scope === "today" ? "<th>Today: review · meaning · spelling</th>" : ""}</tr></thead>
+            <div class="all-words-wrap mw-list-wrap"><table class="all-words-table mw-list-table">
+                <thead><tr><th>Word</th><th>Pronounce</th><th>中文</th><th>Level</th><th>Category</th><th>Added</th>${scope === "today" ? "<th>Today: 💧 review · 📖 meaning · ✏️ spelling</th>" : ""}<th></th></tr></thead>
                 <tbody>${pageWords.map((w) => `<tr>
                     <td><strong>${esc(w.word)}</strong>${w.ipa ? `<div style="color:#888;font-size:.78rem">${esc(String(w.ipa).split("$")[0])}</div>` : ""}</td>
-                    <td>${pronButtonsHtml(w)}</td>
+                    <td class="mw-list-pron">${pronButtonsHtml(w, { hideCredit: true })}</td>
                     <td>${esc(w.chinese_definition || "")}</td>
                     <td><span class="srs-badge ${srsBadgeClass(w.review_level ?? 0)}">${srsLabel(w.review_level ?? 0)}</span></td>
                     <td>${esc(w.category || "general")}</td>
                     <td>${w.created_at ? esc(localYMD(new Date(w.created_at))) : ""}</td>
                     ${scope === "today" ? `<td style="white-space:nowrap">${st(w, "review", "💧")} ${st(w, "meaning", "📖")} ${st(w, "spelling", "✏️")}</td>` : ""}
+                    <td class="mw-list-actions"><button class="edit-btn" data-id="${esc(w.id)}" title="Edit ${esc(w.word)}">✏️</button><button class="delete-btn" data-id="${esc(w.id)}" data-word="${esc(w.word)}" title="Delete ${esc(w.word)}">🗑</button></td>
                 </tr>`).join("")}</tbody></table></div>
             <div style="display:flex;gap:.5rem;align-items:center;justify-content:center;margin:.6rem 0">
                 <button id="pagePrev" class="btn btn-secondary btn-sm" ${tablePage === 0 ? "disabled" : ""}>← Prev</button>
@@ -309,10 +319,10 @@ export async function render(container) {
         }
         if (currentSort === "alpha") {
             const sorted = [...words].sort((a, b) => a.word.localeCompare(b.word));
-            list.innerHTML = sorted.map(wordCard).join("");
+            list.innerHTML = `<div class="mw-card-grid">${sorted.map((w) => wordCard(w, cardOpts(w))).join("")}</div>`;
         } else if (currentSort === "level") {
             const sorted = [...words].sort((a, b) => (b.review_level || 0) - (a.review_level || 0));
-            list.innerHTML = sorted.map(wordCard).join("");
+            list.innerHTML = `<div class="mw-card-grid">${sorted.map((w) => wordCard(w, cardOpts(w))).join("")}</div>`;
         } else {
             // Date sort: group by created_at date, newest first; lazy-expand
             dateGroups = new Map();
@@ -336,14 +346,11 @@ export async function render(container) {
                         <span class="date-chevron" style="font-size:0.7rem">${isExpanded ? "▾" : "▸"}</span>
                     </div>
                     <div class="date-group-body" data-date="${date}" style="${isExpanded ? "" : "display:none"}">
-                        ${isExpanded ? dateGroups.get(date).map(wordCard).join("") : ""}
+                        ${isExpanded ? `<div class="mw-card-grid">${dateGroups.get(date).map((w) => wordCard(w, cardOpts(w))).join("")}</div>` : ""}
                     </div>`;
                 })
                 .join("");
         }
-        list.querySelectorAll(".word-card").forEach((c) => {
-            if (expandedCards.has(c.dataset.id)) c.classList.add("expanded");
-        });
     }
 
     function syncViewToggles() {
@@ -351,12 +358,19 @@ export async function render(container) {
         set("scopeToday", scope === "today"); set("scopeAll", scope === "all");
         set("viewCards", viewMode === "cards"); set("viewTable", viewMode === "table");
         const cat = document.getElementById("catFilter");
-        if (cat && cat.options.length === 1) {
-            [...new Set(allWords.map((w) => w.category || "general"))].sort()
-                .forEach((c) => cat.insertAdjacentHTML("beforeend", `<option value="${esc(c)}">${esc(c)}</option>`));
+        if (cat) {
+            const cats = [...new Set(allWords.map((w) => w.category || "general"))].sort();
+            const sig = cats.join("\u0001");
+            if (cat.dataset.sig !== sig) {
+                const keep = cat.value;
+                cat.dataset.sig = sig;
+                cat.innerHTML = `<option value="">All categories</option>` +
+                    cats.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
+                cat.value = cats.includes(keep) ? keep : "";
+            }
         }
     }
-    const setScope = (v) => { scope = v; tablePage = 0; if (v === "today") viewMode = "table"; redraw(); };
+    const setScope = (v) => { scope = v; tablePage = 0; redraw(); };
     document.getElementById("scopeToday").addEventListener("click", () => setScope("today"));
     document.getElementById("scopeAll").addEventListener("click", () => setScope("all"));
     document.getElementById("viewCards").addEventListener("click", () => { viewMode = "cards"; redraw(); });
@@ -364,27 +378,10 @@ export async function render(container) {
     document.getElementById("levelFilter").addEventListener("change", () => { tablePage = 0; redraw(); });
     document.getElementById("catFilter").addEventListener("change", () => { tablePage = 0; redraw(); });
 
-    // ── Sort dropdown ─────────────────────────────────────────────────────────
-    const SORT_LABELS = { date: "📅 By Date", alpha: "A–Z", level: "⭐ By Level" };
-
-    function updateSortBtn() {
-        document.getElementById("sortBtn").textContent = `${SORT_LABELS[currentSort]} ▾`;
-    }
-
-    document.getElementById("sortBtn").addEventListener("click", (e) => {
-        e.stopPropagation();
-        const menu = document.getElementById("sortMenu");
-        menu.style.display = menu.style.display === "none" ? "block" : "none";
-        document.getElementById("calendarPicker").style.display = "none";
-    });
-
-    document.getElementById("sortMenu").addEventListener("click", (e) => {
-        e.stopPropagation();
-        const opt = e.target.closest(".sort-opt");
-        if (!opt) return;
-        currentSort = opt.dataset.sort;
-        updateSortBtn();
-        document.getElementById("sortMenu").style.display = "none";
+    // ── Sort select (one control; "Pick a date" is the calendar filter) ──
+    document.getElementById("sortSelect").addEventListener("change", (e) => {
+        currentSort = e.target.value;
+        tablePage = 0;
         redraw();
     });
 
@@ -424,7 +421,6 @@ export async function render(container) {
         const picker = document.getElementById("calendarPicker");
         const open = picker.style.display === "none";
         picker.style.display = open ? "block" : "none";
-        document.getElementById("sortMenu").style.display = "none";
         if (open) renderCalPick();
     });
 
@@ -464,7 +460,6 @@ export async function render(container) {
 
     // Close sort menu and calendar when clicking anywhere else
     document.addEventListener("click", () => {
-        document.getElementById("sortMenu")?.style && (document.getElementById("sortMenu").style.display = "none");
         document.getElementById("calendarPicker")?.style &&
             (document.getElementById("calendarPicker").style.display = "none");
     });
@@ -484,7 +479,7 @@ export async function render(container) {
             chevron.textContent = "▸";
         } else {
             expandedDates.add(date);
-            body.innerHTML = (dateGroups.get(date) || []).map(wordCard).join("");
+            body.innerHTML = `<div class="mw-card-grid">${(dateGroups.get(date) || []).map((w) => wordCard(w, cardOpts(w))).join("")}</div>`;
             body.style.display = "";
             chevron.textContent = "▾";
         }
@@ -532,13 +527,7 @@ export async function render(container) {
         if (handleMoreToggle(e)) return;
         if (await handleDeleteBtn(e)) return;
         if (handleEditBtn(e)) return;
-        const header = e.target.closest(".word-card-header");
-        if (header) {
-            const card = header.closest(".word-card");
-            card.classList.toggle("expanded");
-            if (card.classList.contains("expanded")) expandedCards.add(card.dataset.id);
-            else expandedCards.delete(card.dataset.id);
-        }
+        // Cards always show their learning summary; "More ▾" toggles extras.
     });
 
     document.getElementById("searchInput").addEventListener("input", () => { tablePage = 0; redraw(); });
@@ -1039,105 +1028,55 @@ function formatDate(dateStr) {
     return new Date(y, m - 1, d).toLocaleDateString("en-US", { month: "long", day: "numeric", ...yearOpt });
 }
 
-// ipaBodyHtml — colored IPA spans shown at the top of the expanded word card body.
-// ipa stored as usIpa$ukIpa (US first); single value is reused for both accents.
-function ipaBodyHtml(w) {
-    if (!w.ipa) return "";
-    const parts = w.ipa.split("$");
-    const usIpa = parts[0] || null;
-    const ukIpa = parts[1] || usIpa;
-    const chips = [];
-    if (usIpa)
-        chips.push(`<span class="pron-chip pron-chip-us" style="opacity:0.88;cursor:default">US ${esc(usIpa)}</span>`);
-    if (ukIpa)
-        chips.push(`<span class="pron-chip pron-chip-uk" style="opacity:0.88;cursor:default">UK ${esc(ukIpa)}</span>`);
-    if (!chips.length) return "";
-    return '<div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-bottom:0.45rem">' + chips.join("") + "</div>";
+// Rich learning card: everything needed to study is visible without a tap
+// (word, IPA pronunciation, Chinese, English meaning, example, level /
+// category / date / today's status, actions). Only secondary detail
+// (forms, extra definitions, synonyms, quotes) hides behind "More ▾".
+// Attribution is one footer for the page, never per-card.
+function todayStatusHtml(status) {
+    const one = (type, icon, label) => {
+        const m = status?.[type];
+        if (!m) return `<span class="mw-status mw-status-todo" title="${label}: not yet today">${icon} –</span>`;
+        return `<span class="mw-status ${m.correct ? "mw-status-ok" : "mw-status-bad"}" title="${label}: ${m.correct}/${m.tries} correct today">${icon} ${m.correct ? "✓" : "✗"}${m.tries > 1 ? `×${m.tries}` : ""}</span>`;
+    };
+    return `<span class="mw-status-row">${one("review", "💧", "Review")}${one("meaning", "📖", "Meaning")}${one("spelling", "✏️", "Spelling")}</span>`;
 }
 
-// wordCardPronRow — audio play chips in the card header; IPA text lives in the expanded body.
-function wordCardPronRow(w) {
-    const parts = [];
-    if (w.part_of_speech) parts.push(`<em style="color:#888;font-size:0.8rem">${esc(w.part_of_speech)}</em>`);
-    parts.push(pronButtonsHtml(w));
-    if (!parts.length) return "";
-    const dot = '<span style="color:#ccc;font-size:0.7rem">·</span>';
-    const sep = " " + dot + " ";
-    return `<span style="display:inline-flex;align-items:center;gap:0.3rem;flex-wrap:nowrap">${dot} ${parts.join(sep)}</span>`;
-}
-
-function wordCard(w) {
+function wordCard(w, opts = {}) {
     const level = w.review_level ?? 0;
+    const lines = (w.english_definition || "").split("\n").filter(Boolean);
+    const added = w.created_at ? formatDate(localYMD(new Date(w.created_at))) : "";
+    const meta = [
+        w.category && w.category !== "general" ? `<span class="mw-meta-chip">🏷 ${esc(w.category)}</span>` : "",
+        added ? `<span class="mw-meta-chip">📅 ${esc(added)}</span>` : "",
+        opts.isToday ? todayStatusHtml(opts.status) : "",
+    ].filter(Boolean).join("");
+    const extra = [
+        formsHtml(w.word_forms),
+        lines.length > 1 ? `<ol class="mw-extra-defs">${lines.slice(1).map((l) => `<li>${esc(l)}</li>`).join("")}</ol>` : "",
+        w.synonyms ? `<p class="mw-extra-line"><strong>Syn:</strong> ${esc(w.synonyms)}</p>` : "",
+        w.antonyms ? `<p class="mw-extra-line"><strong>Ant:</strong> ${esc(w.antonyms)}</p>` : "",
+        quotesHtml(w.quotes),
+    ].filter(Boolean).join("");
     return `
-        <div class="word-card" data-id="${w.id}">
+        <article class="word-card mw-card" data-id="${esc(w.id)}">
             <div class="word-card-header">
                 <span class="word-card-title">${esc(w.word)}</span>
-                ${wordCardPronRow(w)}
+                ${w.part_of_speech ? `<em class="mw-pos">${esc(w.part_of_speech)}</em>` : ""}
                 <span class="srs-badge ${srsBadgeClass(level)}" style="margin-left:auto">${srsLabel(level)}</span>
             </div>
-            <div class="word-card-body">
-                ${wordCardBody(w)}
+            <div class="mw-card-pron">${pronButtonsHtml(w, { hideCredit: true })}</div>
+            ${w.chinese_definition ? `<p class="mw-card-zh">🇨🇳 ${esc(w.chinese_definition)}</p>` : ""}
+            ${lines[0] ? `<p class="mw-card-def">${esc(lines[0])}</p>` : ""}
+            ${w.example_sentence ? `<p class="mw-card-example">"${esc(w.example_sentence)}"</p>` : ""}
+            ${meta ? `<div class="mw-card-meta">${meta}</div>` : ""}
+            ${extra ? `<button class="expand-more-btn mw-more-btn" data-id="${esc(w.id)}">More ▾</button>
+            <div id="extra-${esc(w.id)}" class="mw-card-extra" style="display:none">${extra}</div>` : ""}
+            <div class="mw-card-actions">
+                <button class="edit-btn btn btn-secondary btn-sm" data-id="${esc(w.id)}" title="Edit">✏️ Edit</button>
+                <button class="delete-btn btn btn-danger btn-sm" data-id="${esc(w.id)}" data-word="${esc(w.word)}" title="Delete">Delete</button>
             </div>
-        </div>`;
-}
-
-// wordCardBody — simplified layout for an 11-year-old.
-// Primary view: IPA, forms, Chinese meaning, first English definition.
-// Everything else collapses behind "More ▾".
-function wordCardBody(w) {
-    const lines = (w.english_definition || "").split("\n").filter(Boolean);
-    const primaryDef = lines[0]
-        ? `<p style="font-size:0.93rem;color:#333;margin:0.2rem 0 0.1rem">${esc(lines[0])}</p>`
-        : "";
-    const chiHtml = w.chinese_definition
-        ? `<p style="font-size:1rem;font-weight:500;margin:0.05rem 0 0.25rem">🇨🇳 ${esc(w.chinese_definition)}</p>`
-        : "";
-
-    const extraLines = lines.slice(1);
-    const extraItems = extraLines.map((l) => "<li>" + esc(l) + "</li>").join("");
-    const extraDefs =
-        extraLines.length > 0
-            ? `<ol style="margin:0 0 0.25rem 1.1rem;padding:0;font-size:0.85rem;color:#555">${extraItems}</ol>`
-            : "";
-    const exampleHtml = w.example_sentence
-        ? `<p style="font-size:0.85rem;color:#666;font-style:italic;margin:0.15rem 0">"${esc(w.example_sentence)}"</p>`
-        : "";
-    const synHtml = w.synonyms
-        ? `<p style="font-size:0.8rem;color:#555;margin:0.1rem 0"><strong>Syn:</strong> ${esc(w.synonyms)}</p>`
-        : "";
-    const antHtml = w.antonyms
-        ? `<p style="font-size:0.8rem;color:#555;margin:0.1rem 0"><strong>Ant:</strong> ${esc(w.antonyms)}</p>`
-        : "";
-    const qHtml = quotesHtml(w.quotes);
-    const catHtml =
-        w.category && w.category !== "general"
-            ? `<p style="font-size:0.78rem;color:#999;margin:0.1rem 0">Category: ${esc(w.category)}</p>`
-            : "";
-
-    // Example sits directly above quotes (matches the add-word drawer order).
-    const extraContent = extraDefs + synHtml + antHtml + exampleHtml + qHtml + catHtml;
-    const wid = esc(w.id);
-    const moreSection = extraContent
-        ? '<button class="expand-more-btn" data-id="' +
-          wid +
-          '"' +
-          ' style="background:none;border:none;color:#007bff;font-size:0.8rem;padding:2px 0;margin-top:0.3rem;cursor:pointer;text-decoration:underline">More ▾</button>' +
-          '<div id="extra-' +
-          wid +
-          '" style="display:none;margin-top:0.25rem;border-top:1px solid #f0f0f0;padding-top:0.35rem">' +
-          extraContent +
-          "</div>"
-        : "";
-
-    const actionsHtml = `
-        <div style="display:flex;justify-content:flex-end;gap:0.4rem;margin-top:0.6rem;padding-top:0.4rem;border-top:1px solid #f0f0f0">
-            <button class="edit-btn btn btn-secondary btn-sm" data-id="${esc(w.id)}"
-                    style="font-size:0.78rem;padding:3px 10px" title="Edit">✏️ Edit</button>
-            <button class="delete-btn btn btn-danger btn-sm" data-id="${esc(w.id)}" data-word="${esc(w.word)}"
-                    style="font-size:0.78rem;padding:3px 10px" title="Delete">Delete</button>
-        </div>`;
-
-    return ipaBodyHtml(w) + formsHtml(w.word_forms) + chiHtml + primaryDef + moreSection + actionsHtml;
+        </article>`;
 }
 
 // ── API extraction helpers ────────────────────────────────────────────────────

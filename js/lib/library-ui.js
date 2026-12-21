@@ -66,9 +66,17 @@ export async function fetchExistingWords(userId) {
  * Used on Home and in the Add Word drawer / My Words. `addedToday` lets the
  * copy switch to a top-up nudge when the learner is below today's goal.
  */
-export function libraryPromptHtml({ rec, settings, addedToday = 0, compact = false, prominent = false }) {
+export function libraryPromptHtml({ rec, settings, addedToday = 0, compact = false, prominent = false, button = false }) {
     const target = settings?.dailyNewWords ?? 15;
     const leftToday = Math.max(0, target - addedToday);
+    if (button) {
+        const sub = rec ? `${rec.pack.name} · ${rec.done}/${rec.pack.words.length}` : "Word packs for every level";
+        const pct = rec ? Math.round(rec.done / rec.pack.words.length * 100) : 0;
+        return `<a href="#/learner/library" class="mw-library-btn" title="Continue: ${escHtml(sub)}">
+            <span class="mw-library-btn-main">📚 Add from Library</span>
+            <span class="mw-library-btn-sub">${escHtml(sub)}</span>
+            <span class="mw-library-btn-bar"><span style="width:${pct}%"></span></span></a>`;
+    }
     if (!rec) {
         return `<a href="#/learner/library" class="library-prompt${compact ? " library-prompt-compact" : ""}${prominent ? " library-add-btn" : ""}">
             <span class="library-prompt-icon">📚</span>
@@ -90,11 +98,11 @@ export function libraryPromptHtml({ rec, settings, addedToday = 0, compact = fal
 }
 
 /** Fill an element with the prompt card (fetches owned words if not given). */
-export async function renderLibraryPrompt(el, { user, settings, daily, existing = null, compact = false, prominent = false }) {
+export async function renderLibraryPrompt(el, { user, settings, daily, existing = null, compact = false, prominent = false, button = false }) {
     if (!el) return null;
     const owned = existing || (await fetchExistingWords(user?.id));
     const rec = recommendedPack(owned, settings.dailyNewWords, [...loadCachedCommunityPacks(user?.id), ...loadCustomPacks(user?.id)]);
-    el.innerHTML = libraryPromptHtml({ rec, settings, addedToday: daily?.wordsAdded ?? 0, compact, prominent });
+    el.innerHTML = libraryPromptHtml({ rec, settings, addedToday: daily?.wordsAdded ?? 0, compact, prominent, button });
     // Silent background upload on Home/My Words load; never blocks.
     getCurrentProfile().then((profile) => {
         const name = profile?.display_name || user?.email?.split("@")[0] || "A learner";
