@@ -12,6 +12,17 @@
 - **Date filter:** `📅 Date` button opens an inline calendar picker; selecting a date filters words by `created_at`; active filter shown as a chip with ✕ to clear
 - Calendar picker computes word activity from already-loaded `allWords` — no extra DB call
 
+### Home contribution calendar
+
+- GitHub-style grid on learner Home; shade = **learning activity that day
+  (words added + tests done)**, labelled under the grid, tooltip breaks
+  down words/tests, counts bucketed by **local** day (same as missions/streak).
+- Data via `getContributionCalendar()` in `js/db.js`, which **paginates**
+  (`fetchAllRows`, stable timestamp+id order). An unpaginated select caps
+  at 1000 rows and, through the `created_at DESC` index, returned only the
+  newest ~1000 words — earlier months rendered grey for big learners
+  (fixed 2026-12-20; streak + parent month calendar paginated too).
+
 ### Word card layout
 
 Each `.word-card` has a collapsible body (click to expand). Header is a single flex row:
@@ -90,3 +101,26 @@ The app must be fully usable on a smartphone. Apply these rules everywhere:
 - Settings is discoverable from the navbar for both roles: a ⚙️ Settings menu
   link plus tapping the avatar/name (learner `#/learner/settings`, parent
   `#/parent/settings`).
+
+Onboarding/topic UI (2026-12-20): welcome cards are a centered modal
+(44px+ targets, dots, Skip, Back/Next); topic packs are a 2-column
+grid on iPhone (4 on wider screens) with progress bars and 44px add
+buttons; no purple.
+
+Library tab (2026-12-20, Mingjie): the full word library (57 packs)
+moved off Home to its own learner tab 📚 Library (`#/learner/library`)
+so Home stays focused on missions; Decision 9 amended accordingly.
+Home keeps one compact prompt card (recommended pack + progress).
+The Add mission, My Words, and the Add Word drawer all prompt
+"Pick from Word Library" with the learner's recommended pack; after a
+manual save below today's goal the drawer suggests a Library top-up.
+Nav fit: iPhone collapses to the hamburger menu (<=768px); <=1024px
+tightens link padding and <=900px hides the username so five tabs +
+Settings stay on one row on iPad portrait.
+Library extend (2026-12-20): Home missions area carries a prominent
+full-width "📚 Add words from Library" button; My Words header has
+"📚 Add from Library" beside + Add Word. Library tab gains an
+"Extend the library" panel (Create/import + Template), ⭐ My Packs
+group first, custom cards with Edit/Export/Delete, and a pack editor
+sheet (name/icon/subtitle/level, paste list or JSON, file import,
+AI-prompt copy helper), all 44px+ and iPhone-stacked.

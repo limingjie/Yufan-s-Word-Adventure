@@ -1,5 +1,6 @@
 import { supabase } from '../js/supabase.js';
 import { loadLearnersSorted } from '../js/lib/parent-stats.js';
+import { fetchAllRows } from '../js/db.js';
 
 export async function render(container) {
     container.innerHTML = `<div class="empty-state"><div class="empty-icon">⏳</div><p>Loading…</p></div>`;
@@ -70,15 +71,19 @@ export async function render(container) {
         const start = new Date(calYear, calMonth, 1).toISOString();
         const end   = new Date(calYear, calMonth + 1, 1).toISOString();
 
-        const [wordsRes, testsRes] = await Promise.all([
-            supabase.from('words').select('created_at').eq('user_id', learnerId).is('deleted_at', null).gte('created_at', start).lt('created_at', end),
-            supabase.from('test_results').select('tested_at').eq('user_id', learnerId).gte('tested_at', start).lt('tested_at', end),
+        // Paginated: a busy month easily exceeds Supabase's 1000-row cap
+        // (60 tests/day x 31), which silently dropped the month's start.
+        const [wordRows, testRows] = await Promise.all([
+            fetchAllRows(supabase.from('words').select('id, created_at').eq('user_id', learnerId).is('deleted_at', null).gte('created_at', start).lt('created_at', end)
+                .order('created_at', { ascending: true }).order('id', { ascending: true })),
+            fetchAllRows(supabase.from('test_results').select('id, tested_at').eq('user_id', learnerId).gte('tested_at', start).lt('tested_at', end)
+                .order('tested_at', { ascending: true }).order('id', { ascending: true })),
         ]);
 
         calAdded = {};
         calTests = {};
-        for (const w of wordsRes.data || []) { const d = localYMD(new Date(w.created_at)); calAdded[d] = (calAdded[d] || 0) + 1; }
-        for (const t of testsRes.data || []) { const d = localYMD(new Date(t.tested_at));  calTests[d] = (calTests[d] || 0) + 1; }
+        for (const w of wordRows) { const d = localYMD(new Date(w.created_at)); calAdded[d] = (calAdded[d] || 0) + 1; }
+        for (const t of testRows) { const d = localYMD(new Date(t.tested_at));  calTests[d] = (calTests[d] || 0) + 1; }
 
         const today        = localYMD(new Date());
         const daysInMonth  = new Date(calYear, calMonth + 1, 0).getDate();

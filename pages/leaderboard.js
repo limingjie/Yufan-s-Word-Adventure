@@ -1,7 +1,7 @@
 import { supabase } from '../js/supabase.js';
 import { getCurrentUser } from '../js/auth.js';
 import { computeSunlight } from '../js/lib/growth.js';
-import { getBonusEarningForUser } from '../js/db.js';
+import { getBonusEarningForUser, fetchAllRows } from '../js/db.js';
 
 const TABS = [
     { key: 'sun',     label: 'Sunlight', icon: '☀️' },
@@ -129,17 +129,21 @@ async function fetchStats(userId) {
 }
 
 async function fetchStreak(userId) {
-    const [wordsRes, testsRes] = await Promise.all([
-        supabase.from('words').select('created_at').eq('user_id', userId),
-        supabase.from('test_results').select('tested_at').eq('user_id', userId),
+    // Paginated: unpaginated selects cap at 1000 rows (newest first via
+    // the DESC indexes), truncating big learners' streak history.
+    const [wordRows, testRows] = await Promise.all([
+        fetchAllRows(supabase.from('words').select('id, created_at').eq('user_id', userId)
+            .order('created_at', { ascending: true }).order('id', { ascending: true })),
+        fetchAllRows(supabase.from('test_results').select('id, tested_at').eq('user_id', userId)
+            .order('tested_at', { ascending: true }).order('id', { ascending: true })),
     ]);
 
     // Local calendar dates, consistent with Home/missions (was UTC, which
     // disagreed near midnight in Vancouver).
     const localYMD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const dates = new Set();
-    for (const w of wordsRes.data || []) if (w.created_at) dates.add(localYMD(new Date(w.created_at)));
-    for (const t of testsRes.data || []) if (t.tested_at) dates.add(localYMD(new Date(t.tested_at)));
+    for (const w of wordRows) if (w.created_at) dates.add(localYMD(new Date(w.created_at)));
+    for (const t of testRows) if (t.tested_at) dates.add(localYMD(new Date(t.tested_at)));
 
     if (dates.size === 0) return 0;
     const sorted = [...dates].sort((a, b) => (a < b ? 1 : -1));

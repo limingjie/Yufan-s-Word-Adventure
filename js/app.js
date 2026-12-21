@@ -5,7 +5,7 @@ let currentRoute = null;
 
 const LEARNER_ROUTES = new Set([
     '/learner/home', '/learner/add-word', '/learner/words',
-    '/learner/review', '/learner/quiz', '/learner/curve-drill', '/learner/garden',
+    '/learner/review', '/learner/quiz', '/learner/curve-drill', '/learner/garden', '/learner/library',
     '/learner/tiny-lander', '/learner/achievements', '/learner/leaderboard', '/learner/settings',
 ]);
 
@@ -21,6 +21,7 @@ const ROUTES = {
     '/learner/quiz':         () => import('../pages/quiz.js'),
     '/learner/curve-drill':  () => import('../pages/curve-drill.js'),
     '/learner/garden':       () => import('../pages/garden.js'),
+    '/learner/library':      () => import('../pages/library.js'),
     '/learner/tiny-lander':  () => import('../pages/tiny-lander.js'),
     '/learner/achievements': () => import('../pages/achievements.js'),
     '/learner/leaderboard':  () => import('../pages/leaderboard.js'),
@@ -137,11 +138,13 @@ function renderNavbar(profile) {
 
     // Review and Awards have no nav tab on purpose: reviews are reached from the
     // Home missions / Garden, and Awards from the Home header medal chip.
+    // Library earned a tab (2026-12-20, Mingjie): 57 packs crowded Home.
     const links = profile.role === 'parent'
         ? [{ href: '/parent/dashboard', label: 'Dashboard' }, { href: '/parent/words', label: 'Word Lists' }, { href: '/parent/activity', label: 'Activity' }]
         : [
             { href: '/learner/home',        label: 'Home' },
             { href: '/learner/words',       label: 'My Words' },
+            { href: '/learner/library',     label: '📚 Library' },
             { href: '/learner/garden',      label: 'Garden' },
             { href: '/learner/leaderboard', label: 'Leaderboard' },
           ];

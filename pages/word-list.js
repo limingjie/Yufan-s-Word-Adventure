@@ -6,7 +6,11 @@ import {
     permanentlyDeleteWord,
     addWord,
     updateWord,
+    getLearnerSettings,
+    getDailyProgress,
 } from "../js/db.js";
+import { getCurrentUser } from "../js/auth.js";
+import { renderLibraryPrompt } from "../js/lib/library-ui.js";
 import { srsLabel, srsBadgeClass } from "../js/lib/srs.js";
 import { runAfterActivity } from "../js/lib/awards.js";
 import { celebrateEvents } from "../js/lib/celebrate.js";
@@ -38,8 +42,10 @@ export async function render(container) {
                     </div>
                 </div>
                 <button id="calPickerBtn" class="btn btn-secondary btn-sm" title="Filter by date">📅 Date</button>
+                <a href="#/learner/library" class="btn library-header-btn">📚 Add from Library</a>
                 <button id="openDrawerBtn" class="btn btn-primary btn-sm">+ Add Word</button>
             </div>
+            <div id="libraryPromptTop" style="margin-bottom:0.75rem"></div>
             <input type="search" id="searchInput" placeholder="Search words…" style="width:100%;margin-bottom:0.5rem">
             <div id="dateFilterChip" style="display:none;align-items:center;gap:0.5rem;margin-bottom:0.5rem;padding:0.35rem 0.75rem;background:#e8f0fe;border-radius:20px;font-size:0.82rem;color:#1a56db">
                 <span id="dateFilterLabel">📅</span>
@@ -73,6 +79,7 @@ export async function render(container) {
                 <h3 id="drawerTitle" style="margin:0;flex:1;font-size:1.1rem">Add Word</h3>
                 <button id="closeDrawerBtn" style="background:none;border:none;font-size:1.75rem;line-height:1;cursor:pointer;padding:0 0 0 1rem;color:#666">×</button>
             </div>
+            <div id="drawerLibraryPrompt" style="margin-bottom:1rem"></div>
 
             <div style="display:flex;gap:0.5rem;margin-bottom:0.5rem">
                 <input type="text" id="drawerWordInput" autocomplete="off" style="flex:1;text-transform:lowercase;font-size:1rem" placeholder="Word">
@@ -141,6 +148,18 @@ export async function render(container) {
         </div>`;
 
     let allWords = await getWordsWithSRS();
+    const [learnerUser, learnerSettings] = await Promise.all([getCurrentUser(), getLearnerSettings()]).catch(() => [null, { dailyNewWords: 15 }]);
+    let learnerDaily = await getDailyProgress(learnerUser?.id, learnerSettings).catch(() => ({ wordsAdded: 0 }));
+
+    // Friendly Library prompts: top of My Words + inside the Add drawer.
+    // Recommended pack follows the learner's target (primary/daily/Grade 7).
+    function refreshLibraryPrompts() {
+        const existing = new Set(allWords.map((w) => String(w.word).toLowerCase()));
+        const opts = { user: learnerUser, settings: learnerSettings, daily: learnerDaily, existing };
+        renderLibraryPrompt(document.getElementById("libraryPromptTop"), opts).catch(() => {});
+        renderLibraryPrompt(document.getElementById("drawerLibraryPrompt"), { ...opts, compact: true }).catch(() => {});
+    }
+    refreshLibraryPrompts();
     let currentSort = "date";
     let editingWordId = null;
     let lookupResult = null; // null | 'found' | 'not_found'
@@ -521,6 +540,7 @@ export async function render(container) {
 
     function openDrawerForAdd() {
         editingWordId = null;
+        document.getElementById("drawerLibraryPrompt").style.display = "block";
         resetDrawer();
         document.getElementById("drawerTitle").textContent = "Add Word";
         document.getElementById("drawerSaveBtn").textContent = "Save";
@@ -529,6 +549,7 @@ export async function render(container) {
 
     function openDrawerForEdit(word) {
         editingWordId = word.id;
+        document.getElementById("drawerLibraryPrompt").style.display = "none";
         resetDrawer();
         document.getElementById("drawerTitle").textContent = "Edit Word";
         document.getElementById("drawerSaveBtn").textContent = "Update";
@@ -847,9 +868,14 @@ export async function render(container) {
                 document.getElementById("drawerSaveBtn").textContent = "Save";
                 // Success lives in the status line (outside the details panel
                 // resetDrawer hides) so "saved" is actually visible.
+                learnerDaily.wordsAdded = (learnerDaily.wordsAdded || 0) + 1;
+                refreshLibraryPrompts();
                 const st = document.getElementById("drawerStatus");
                 st.style.display = "block"; st.style.color = "#1e7e34";
-                st.textContent = `✓ "${word}" saved! Add another word.`;
+                const leftToday = Math.max(0, learnerSettings.dailyNewWords - learnerDaily.wordsAdded);
+                st.innerHTML = leftToday > 0
+                    ? `✓ "${word}" saved! ${leftToday} more to reach today's goal — add another, or <a href="#/learner/library">top up from the Word Library 📚</a>.`
+                    : `✓ "${word}" saved! Today's goal met 🎉 — bonus words earn extra ⭐.`;
                 document.getElementById("drawerWordInput").focus();
             }
         } catch (err) {
@@ -862,6 +888,9 @@ export async function render(container) {
     }
 
     document.getElementById("openDrawerBtn").addEventListener("click", openDrawerForAdd);
+    document.getElementById("drawerLibraryPrompt").addEventListener("click", (e) => {
+        if (drawerDirty && !globalThis.confirm("Discard unsaved changes and open the Word Library?")) e.preventDefault();
+    });
     document.getElementById("closeDrawerBtn").addEventListener("click", closeDrawer);
     document.getElementById("drawerOverlay").addEventListener("click", closeDrawer);
     document.getElementById("drawerLookupBtn").addEventListener("click", drawerLookup);

@@ -1,5 +1,7 @@
 import { supabase } from '../js/supabase.js';
 import { getCurrentUser, getCurrentProfile, setPassword } from '../js/auth.js';
+import { showOnboarding } from '../js/lib/onboarding.js';
+import { getLearnerSettings } from '../js/db.js';
 
 const EYE_SVG = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>`;
 const EYE_OFF_SVG = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4l16 16"/><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c6 0 9.5 6 9.5 6a17.6 17.6 0 0 1-2.7 3.1M6.6 8A16.9 16.9 0 0 0 2.5 12S6 18 12 18c1.2 0 2.3-.3 3.3-.7"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>`;
@@ -74,6 +76,12 @@ export async function render(container) {
                 </form>
             </div>
 
+            <div class="card" style="margin-bottom:1rem">
+                <h3 style="margin:0 0 0.75rem">Welcome tour</h3>
+                <p style="font-size:0.88rem;color:#666;margin:0 0 1rem">See the welcome cards again — daily goal, topics, garden and squishies.</p>
+                <button id="replayTourBtn" class="btn btn-secondary">👋 Replay welcome tour</button>
+            </div>
+
             <div class="card">
                 <h3 style="margin:0 0 0.75rem">Privacy</h3>
                 <label style="display:flex;align-items:center;gap:0.75rem;cursor:pointer;font-weight:400">
@@ -90,6 +98,11 @@ export async function render(container) {
                 <div id="privacyMsg" style="margin-top:0.75rem;font-size:0.9rem;display:none"></div>
             </div>
         </div>`;
+
+    document.getElementById('replayTourBtn').addEventListener('click', async () => {
+        const settings = await getLearnerSettings().catch(() => null);
+        showOnboarding({ userId: user?.id, name: profile?.display_name, settings });
+    });
 
     document.getElementById('saveProfileBtn').addEventListener('click', async () => {
         const btn  = document.getElementById('saveProfileBtn');

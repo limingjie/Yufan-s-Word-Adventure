@@ -156,3 +156,170 @@ cloze→`spelling`, synonym→`meaning`, say-it→`review`, listening native).
 - **Deferred:** microphone pronunciation scoring, AI-generated sentences/
   cloze, productive sentence-writing grading, listening dictation of full
   sentences.
+
+## Onboarding & daily-life topics (2026-12-20)
+
+Learner answers: wife learns for daily communication, 8 new/day, iPhone;
+son 15/day AI-picked random topics, bonus words exciting (more garden
+coins); son's friend (primary school) excited by garden/squishies.
+
+- First-run welcome cards (`js/lib/onboarding.js`): missions/goal,
+  topics, listening/say-it, garden/squishy goal; once per user
+  (localStorage), Skip, replay in Settings. Auto-shows only when the
+  learner's target is ≤10/day so the son (15/day) is not interrupted.
+- Daily-life topic packs (`js/lib/topics.js`): 8 packs × 16 words
+  (shopping, food, school, doctor, weather, transport, home,
+  work/phrases) with Chinese definitions + examples. One tap on Home
+  adds only enough to reach today's target (rest queues for later
+  days); after the goal is met the button offers bonus words.
+  Existing words are deduped; category = pack id; awards go through
+  `runAfterActivity` as usual.
+- Parent dashboard quick presets (fill-only, parent must press Save):
+  Wife 8/16/80%, Son 15/30/90%, Friend starter 6/12/80%.
+- Home shows a first-squishy goal card (coins balance, squishies from
+  15 coins) linking to the garden.
+
+## Word library pathway: Grade 7-10 + AWL (2026-12-20)
+
+Son is in Grade 7 (15/day, AI-picked random topics, bonus exciting).
+Word source answer: Coxhead's **Academic Word List** (570 word
+families, sublists frequency-ordered) for academic core, plus BC
+Grade 7-10 subject themes (science/math/ELA/socials/ADST) and fun
+topics. Source is shown on every pack card and in the pack browser.
+
+- Grade 7 packs (`GRADE7_PACKS`, 10 packs, 330 words): Academic Core
+  (AWL sublists 1-2 curated, 60), Science, Math, Social Studies &
+  History, Geography & Earth, Space, Ocean & Nature, Technology &
+  Engineering, Literature & Words, Sports & Adventure (30 each =
+  2 days at 15/day).
+- Later-grades pathway (`PATHWAY_PACKS`, 9 packs × 30): Grade 8
+  Science/Math/Humanities, Grade 9-10 Science/Math/Humanities,
+  Academic AWL sublists 3, 4, 5 curated.
+- Library UI (moved to the 📚 Library tab 2026-12-20, see below): grouped Daily Life / Grade 7 / Grade 8 /
+  Grade 9-10 / Academic AWL 3-5 (Grade 7 first when target >10/day,
+  Daily Life first otherwise — wife's packs unchanged), search packs
+  or words, group filter chips, level badges + source note per card,
+  queue progress x/total.
+- ⭐ Recommended next pack: continue the most-progressed unfinished
+  pack, else first untouched in pathway order (daily first for
+  ≤10/day learners, Grade 7 first above that).
+- Select-words mode: "Browse & pick words" opens a pack browser with
+  checkboxes (owned words checked/disabled), Select all new / Clear /
+  Today's N shortcuts; Add selected shows the bonus count explicitly
+  when the selection passes today's remaining target. Same dedupe,
+  category = pack id, awards via `runAfterActivity`.
+
+## Wife library: daily -> finance/academic/IELTS (2026-12-20)
+
+Wife learns for daily communication, 8/day, iPhone. `WIFE_PACKS`
+(12 packs x 16 = 192 entries, 2 days/pack): greetings/small talk,
+phone/appointments, housing, parenting/school, finance/banking,
+Academic Starter (Coxhead AWL sublist 1), IELTS Foundation
+(band 5-6 public topics), IELTS Speaking phrases, work/office,
+travel, health/wellness, News & Community Victoria. Level badges
+Beginner/Intermediate/IELTS + source on each card; definitions and
+examples are original, only headwords/topic areas come from public
+AWL/IELTS areas. Library group "Wife Library" sits between Daily
+Life and Grade 7; recommended order for <=10/day is daily -> wife
+-> grade pathway. Same one-tap target add, queue, dedupe and
+Browse & pick words as other packs.
+
+## Primary school library (2026-12-20)
+
+Son's friend is in primary school, excited about the garden and
+squishies, starter goal 6/day. `PRIMARY_PACKS` (18 packs x 12 words
+= 216 entries, 2 days/pack at 6/day): Grade 1-2 animals, colours &
+shapes, food, family, body, school; Grade 3-4 nature, weather,
+home, sports, music & art, feelings; Grade 5-6 young scientist,
+maps & places, history, tech, adventure, school words. Fun emoji,
+level badges "Primary · Grade x-y", simple examples, Chinese
+definitions. Library group "Primary School" is shown first (and
+recommended first) when the learner's target is <=6/day; wife at
+8/day still sees Daily Life / Wife Library first, son above 10/day
+still sees Grade 7 first. Same one-tap target add, queue, dedupe
+and Browse & pick words as other packs. Note: this also adds the
+previously missing "wife" group to the group order so Wife
+Library packs actually render in the grid.
+
+
+## Library tab + add-word prompts (2026-12-20)
+
+Mingjie: prompt the library well when adding new words, and give it a
+separate tab so the learning page is not crowded.
+
+- Full library UI (search, group filters, recommended pack, pack grid,
+  browse & pick words) moved from Home to `pages/library.js`
+  (`#/learner/library`, learner nav tab 📚 Library; Decision 9
+  amended). Shared rendering lives in `js/lib/library-ui.js`
+  (`mountWordLibrary`, `renderLibraryPrompt`, `libraryPromptHtml`).
+- Home keeps a compact prompt card: recommended pack for the
+  learner's target, progress bar, top-up copy when below today's goal.
+- Add mission CTA opens a chooser: 📚 Pick from Word Library
+  (recommended pack named) vs ✏️ Add my own word (manual drawer).
+- My Words top and the Add Word drawer show the same prompt card
+  (drawer prompt hidden in edit mode; dirty drawer asks before
+  navigating away). After a manual save below today's goal, the
+  drawer status suggests topping up from the Library; at/above goal
+  it celebrates bonus words instead.
+- Adding from the Library reports remaining-to-goal and links back to
+  Today's Missions. Dedupe, queue, category = pack id, and
+  `runAfterActivity` awards unchanged.
+
+## Library extend: My Packs (2026-12-20)
+
+Mingjie: explicit add-from-library button on the first page, and a
+way to extend the library.
+
+- Home missions area now has a prominent full-width
+  "📚 Add words from Library" button (recommended pack, progress,
+  remaining-to-goal) above the mission list; the old compact card
+  below missions is gone. My Words header gains a
+  "📚 Add from Library" button beside + Add Word (wraps full-width
+  on iPhone). Add-mission chooser and drawer prompts unchanged.
+- Custom packs (`js/lib/custom-packs.js`, ⭐ My Packs group, first in
+  the grid and in recommendations): create/edit/delete in the Library
+  tab editor. Paste a word list (one per line, bare comma list, or
+  `word, Chinese, example` / tab / pipe / quoted CSV; header rows and
+  `#` comments skipped, deduped, cap 200) or pack JSON
+  (`{name, icon, zh, level, words:[[word, Chinese, example]]}`,
+  validated with plain errors). Import `.txt`/`.csv`/`.json` files;
+  export each pack as JSON + text for sharing; template download.
+- AI topic helper: topic/level/count fields copy a ready prompt that
+  makes any AI chat return importable pack JSON; paste the reply into
+  the editor or import it as a file.
+- Storage limitation (no schema change): My Packs live in
+  localStorage keyed by learner id, on this device/browser only —
+  not synced. A parent creates/exports a pack on their device and
+  the learner imports the file; there is no parent-side push.
+- Entries missing Chinese/example are filled by the existing fast
+  lookup when added (3 concurrent), enriched values persist back
+  into the local pack, and words with no Chinese found are reported
+  for manual edit. Progress/queue/pick-words/dedupe/awards work
+  exactly like built-in packs; category = custom pack id.
+
+## Library categories: Canadian education system (2026-12-20)
+
+Mingjie: categorize like elementary / middle / secondary / college,
+based on the Canadian system. BC structure used for the Library tab
+group chips, filters, group order and level badges:
+
+- 🧸 **Elementary School** (Kindergarten–Grade 5): Grade 1-2 and
+  Grade 3-4 packs (12 packs).
+- 🎒 **Middle School** (Grade 6–8): Grade 5-6 transition packs,
+  Grade 7 packs, Grade 8 packs (19 packs; displayed Grade 7 first,
+  then Grade 8, then transition).
+- 🗺️ **Secondary School** (Grade 9–12): Grade 9-10 packs and
+  Academic AWL sublists 3-5 as pre-university preparation (6 packs).
+- 🎓 **College & University**: finance/banking, Academic Starter
+  AWL 1, IELTS Foundation and IELTS Speaking (4 packs).
+- 💬 **Daily Life & Adult**: daily-life packs plus the remaining
+  everyday-communication packs (16 packs).
+- ⭐ My Packs unchanged, always first.
+
+Pack ids are unchanged, so word progress and the category stored on
+added words are preserved; only grouping (`pack.group`) and the
+level badge text are recategorized in `js/lib/topics.js`
+(`recategorizePack`). Recommended-pack and group order follow the
+learner's stage: target >10/day Middle School first (son, Grade 7
+Academic Core first), target <=6/day Elementary first (friend),
+otherwise Daily Life & Adult then College & University (wife).

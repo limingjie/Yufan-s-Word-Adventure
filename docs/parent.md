@@ -24,3 +24,8 @@ cannot insert or update them; this is enforced by `learner_settings` RLS.
 Mission history is intentionally re-scored against the learner's current goals.
 Past settings are not effective-dated, so changing a goal can change the
 completion marks shown for previous days.
+
+Quick goal presets (2026-12-20): each learner card's Daily goals form
+has fill-only preset buttons — Wife daily-life 8/16/80%, Son 15/30/90%,
+Friend starter 6/12/80%. Nothing changes until the parent presses
+Save goals.

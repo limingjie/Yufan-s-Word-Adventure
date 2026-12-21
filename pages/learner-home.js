@@ -9,12 +9,14 @@ import {
     updateAvatar,
     getBadgeCount,
     getFirstAttemptRetention,
+    getContributionCalendar,
 } from "../js/db.js";
 import { getRankInfo, getRankProgress } from "../js/lib/growth.js";
 import { buildMissions, renderMissionList, allMissionsDone, dynamicTargets } from "../js/lib/missions.js";
 import { totalStarsEarned, formatRemainingTime } from "../js/lib/tiny-lander.js";
 import { showEarnHelp } from "../js/lib/help.js";
-import { supabase } from "../js/supabase.js";
+import { renderLibraryPrompt } from "../js/lib/library-ui.js";
+import { onboardingSeen, showOnboarding } from "../js/lib/onboarding.js";
 
 // Kid-friendly animal & plant quick-picks (18 — the picker also accepts any
 // typed emoji or up to 2 letters). 5 per row → 4 tidy rows with the input +
@@ -54,7 +56,8 @@ const AVATAR_COLORS = [
     "#F783AC",
 ];
 
-// GitHub-contribution green scale, keyed by words added that day
+// GitHub-contribution green scale, keyed by learning activity that
+// day (words added + tests done — see shadeIndex).
 const CAL_SHADES = ["#ebedf0", "#9be9a8", "#40c463", "#30a14e", "#216e39"];
 
 export async function render(container) {
@@ -124,6 +127,7 @@ export async function render(container) {
                         </div>
                     </div>
                     <div class="cal-legend">
+                        <span style="margin-right:auto">Learning activity · words added + tests per day</span>
                         <span>Less</span>
                         ${CAL_SHADES.map((c) => `<span class="cal-swatch" style="background:${c}"></span>`).join("")}
                         <span>More</span>
@@ -138,18 +142,26 @@ export async function render(container) {
                     Goal: ${settings.dailyNewWords}+ new · ${dynamicTargets(daily.wordsAdded, settings).effectiveOlderTarget} older today · pass at ${settings.missionPassPct}%${dynamicTargets(daily.wordsAdded, settings).bonusWords ? ` · +${dynamicTargets(daily.wordsAdded, settings).bonusWords} bonus 🎉 (+${sunData.bonus?.today?.extraCoins || 0} bonus 🪙/☀️ today)` : ' · bonus words earn extra ⭐'}
                 </div>
                 ${allDone ? `<div class="all-done-banner">🎉 All missions complete — amazing work!</div>` : ""}
+                <div id="libraryPrompt"><a href="#/learner/library" class="library-prompt library-add-btn"><span class="library-prompt-icon">📚</span><span class="library-prompt-info"><strong>📚 Add words from Library</strong><span class="library-prompt-sub">Word packs for every level →</span></span></a></div>
                 ${renderMissionList(missions)}
                 ${retention?.pct != null && retention.total >= 5 ? `<div style="font-size:0.82rem;color:#777;margin-top:0.5rem">🧠 Remembering older words: <strong>${retention.pct}%</strong> first-try (words from 7+ days ago)</div>` : ""}
                 ${landerCardHtml}
             </div>
+
+            <!-- First squishy goal -->
+            <a href="#/learner/garden" class="tl-home-card squishy-goal-card">
+                <div class="tl-home-icon">🧸</div>
+                <div class="tl-home-info">
+                    <div class="tl-home-title">First goal: a squishy! <span class="tl-home-tag">Garden Shop</span></div>
+                    <div class="tl-home-sub">You have 🪙 ${coins.balance} — squishies start at 15 coins. Finish missions, earn coins, pick your favourite.</div>
+                </div>
+                <div class="tl-home-right">→</div>
+            </a>
         </div>`;
 
     // ---- Mission actions (locked cards are non-interactive divs and skipped) ----
     const MISSION_ACTIONS = {
-        add: () => {
-            sessionStorage.setItem("openAddDrawer", "true");
-            location.hash = "#/learner/words";
-        },
+        add: () => openAddChooser(),
         reviewNew: () => {
             sessionStorage.setItem("reviewScope", "new");
             location.hash = "#/learner/review";
@@ -173,6 +185,40 @@ export async function render(container) {
     container.querySelectorAll("button.mission-card").forEach((card) => {
         card.addEventListener("click", () => MISSION_ACTIONS[card.dataset.key]?.());
     });
+
+    // Add mission offers both routes: Library packs or a manual word.
+    let libraryRec = null;
+    renderLibraryPrompt(document.getElementById("libraryPrompt"), { user, settings, daily, prominent: true })
+        .then((rec) => { libraryRec = rec; }).catch(() => {});
+
+    function openAddChooser() {
+        document.querySelector(".add-chooser-overlay")?.remove();
+        const left = Math.max(0, settings.dailyNewWords - daily.wordsAdded);
+        const overlay = document.createElement("div");
+        overlay.className = "pack-browser-overlay add-chooser-overlay";
+        overlay.innerHTML = `<div class="pack-browser add-chooser" role="dialog" aria-label="Add new words">
+            <div class="pack-browser-head">
+                <div><strong>➕ Add new words</strong>
+                <div class="topic-source">${left > 0 ? `${left} more to reach today's ${settings.dailyNewWords} goal` : "Goal met — bonus words earn extra ⭐"}</div></div>
+                <button class="btn pack-browser-close" aria-label="Close">✕</button>
+            </div>
+            <a href="#/learner/library" class="library-prompt">
+                <span class="library-prompt-icon">${libraryRec?.pack.icon || "📚"}</span>
+                <span class="library-prompt-info"><strong>📚 Pick from Word Library</strong>
+                <span class="library-prompt-sub">${libraryRec ? `⭐ Recommended: ${libraryRec.pack.name} · ${libraryRec.done}/${libraryRec.pack.words.length} done` : "Ready-made packs with Chinese meanings"}</span></span>
+                <span class="library-prompt-cta">Open →</span></a>
+            <button class="btn add-chooser-manual">✏️ Add my own word</button>
+        </div>`;
+        document.body.appendChild(overlay);
+        const close = () => overlay.remove();
+        overlay.querySelector(".pack-browser-close").addEventListener("click", close);
+        overlay.addEventListener("click", (e) => { if (e.target === overlay) close(); });
+        overlay.querySelector(".add-chooser-manual").addEventListener("click", () => {
+            close();
+            sessionStorage.setItem("openAddDrawer", "true");
+            location.hash = "#/learner/words";
+        });
+    }
 
     // ---- Earn help ----
     document.getElementById("earnHelpBtn").addEventListener("click", showEarnHelp);
@@ -294,6 +340,11 @@ export async function render(container) {
         });
     }
 
+    // ---- First-run onboarding (new learners; son at 15/day skips auto-show) ----
+    if (!onboardingSeen(user?.id) && settings.dailyNewWords <= 10) {
+        showOnboarding({ userId: user?.id, name: profile?.display_name, settings });
+    }
+
     // ---- Calendar (GitHub contribution graph: weeks = columns, days = rows) ----
     let calAdded = {};
     let calReviewed = {};
@@ -338,24 +389,16 @@ export async function render(container) {
         start.setDate(start.getDate() - end.getDay()); // Sunday of the current week
         start.setDate(start.getDate() - (numWeeks - 1) * 7); // …then back numWeeks-1 weeks
 
-        const [wordsRes, testsRes] = await Promise.all([
-            supabase.from("words").select("created_at").eq("user_id", user.id).gte("created_at", start.toISOString()),
-            supabase
-                .from("test_results")
-                .select("tested_at")
-                .eq("user_id", user.id)
-                .gte("tested_at", start.toISOString()),
-        ]);
-
-        calAdded = {};
-        calReviewed = {};
-        for (const w of wordsRes.data || []) {
-            const d = localYMD(new Date(w.created_at));
-            calAdded[d] = (calAdded[d] || 0) + 1;
-        }
-        for (const t of testsRes.data || []) {
-            const d = localYMD(new Date(t.tested_at));
-            calReviewed[d] = (calReviewed[d] || 0) + 1;
+        // Paginated in db.js: an unpaginated select caps at 1000 rows
+        // and, via the created_at DESC index, returned only the newest
+        // ~1000 words — earlier months rendered grey for big learners.
+        try {
+            ({ added: calAdded, reviewed: calReviewed } =
+                await getContributionCalendar(user.id, start.toISOString()));
+        } catch (err) {
+            console.error("Failed to load activity calendar:", err);
+            calAdded = {};
+            calReviewed = {};
         }
 
         const todayYMD = localYMD(end);
@@ -388,16 +431,19 @@ export async function render(container) {
     if (calendar instanceof Element) new ResizeObserver(() => renderCalendar()).observe(calendar);
 }
 
-function shadeIndex(nAdded) {
-    if (nAdded <= 0) return 0;
-    if (nAdded <= 3) return 1;
-    if (nAdded <= 9) return 2;
-    if (nAdded <= 14) return 3;
+// Shade = total learning activity that day (words added + tests).
+// Counting words alone hid review-only days entirely. Thresholds fit
+// the daily missions: a full day is roughly target words + 2-4x tests.
+function shadeIndex(nActivity) {
+    if (nActivity <= 0) return 0;
+    if (nActivity <= 9) return 1;
+    if (nActivity <= 29) return 2;
+    if (nActivity <= 59) return 3;
     return 4;
 }
 
 function buildCell(ds, isToday, nAdded, nTests) {
-    const bg = CAL_SHADES[shadeIndex(nAdded)];
+    const bg = CAL_SHADES[shadeIndex(nAdded + nTests)];
     const hasData = nAdded > 0 || nTests > 0;
     const cursor = hasData ? "pointer" : "default";
 

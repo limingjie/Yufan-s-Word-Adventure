@@ -21,7 +21,15 @@ function localYMD(d) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-async function fetchAllRows(queryBuilder, pageSize = 1000) {
+/**
+ * Page through ALL matching rows. Supabase/PostgREST caps a single
+ * response at 1000 rows by default, so an unpaginated select silently
+ * truncates big learners (e.g. the contribution calendar only ever saw
+ * the newest ~1000 words via idx_words_user_id_created DESC, hiding
+ * earlier months). Callers MUST add a stable .order(...) (timestamp +
+ * id tiebreak) so pages cannot overlap or skip rows.
+ */
+export async function fetchAllRows(queryBuilder, pageSize = 1000) {
     const rows = [];
     for (let from = 0; ; from += pageSize) {
         const { data, error } = await queryBuilder.range(from, from + pageSize - 1);
@@ -962,18 +970,61 @@ async function buyGardenItemsNow(itemCode, quantity, metadata = {}) {
     return { balance: balance - cost * count, id: ids[0], ids };
 }
 
+/**
+ * Contribution-calendar activity since startISO, counted per LOCAL day.
+ * Returns { added, reviewed } maps of localYMD -> count, where added =
+ * words created that day (deleted words excluded) and reviewed = test
+ * results that day. Both queries are paginated (fetchAllRows): with
+ * >1000 words/tests in the window an unpaginated select returns only
+ * the newest 1000 rows (created_at DESC index), so earlier months
+ * rendered grey even though the learner was active.
+ */
+export async function getContributionCalendar(userId, startISO) {
+    const [wordRows, testRows] = await Promise.all([
+        fetchAllRows(
+            supabase.from("words").select("id, created_at").eq("user_id", userId)
+                .is("deleted_at", null).gte("created_at", startISO)
+                .order("created_at", { ascending: true }).order("id", { ascending: true }),
+        ),
+        fetchAllRows(
+            supabase.from("test_results").select("id, tested_at").eq("user_id", userId)
+                .gte("tested_at", startISO)
+                .order("tested_at", { ascending: true }).order("id", { ascending: true }),
+        ),
+    ]);
+    const added = {};
+    const reviewed = {};
+    for (const w of wordRows) {
+        const d = localYMD(new Date(w.created_at));
+        added[d] = (added[d] || 0) + 1;
+    }
+    for (const t of testRows) {
+        const d = localYMD(new Date(t.tested_at));
+        reviewed[d] = (reviewed[d] || 0) + 1;
+    }
+    return { added, reviewed };
+}
+
 export async function getUserStreak() {
     const user = await getCurrentUser();
     if (!user) return 0;
 
-    const [wordsResult, testsResult] = await Promise.all([
-        supabase.from("words").select("created_at").eq("user_id", user.id),
-        supabase.from("test_results").select("tested_at").eq("user_id", user.id),
+    // Paginated: unpaginated selects cap at 1000 rows, which truncated
+    // the streak history of big learners to their newest activity.
+    const [wordRows, testRows] = await Promise.all([
+        fetchAllRows(
+            supabase.from("words").select("id, created_at").eq("user_id", user.id)
+                .order("created_at", { ascending: true }).order("id", { ascending: true }),
+        ),
+        fetchAllRows(
+            supabase.from("test_results").select("id, tested_at").eq("user_id", user.id)
+                .order("tested_at", { ascending: true }).order("id", { ascending: true }),
+        ),
     ]);
 
     const dates = new Set();
-    for (const w of wordsResult.data || []) dates.add(localYMD(new Date(w.created_at)));
-    for (const t of testsResult.data || []) dates.add(localYMD(new Date(t.tested_at)));
+    for (const w of wordRows) dates.add(localYMD(new Date(w.created_at)));
+    for (const t of testRows) dates.add(localYMD(new Date(t.tested_at)));
 
     if (dates.size === 0) return 0;
 

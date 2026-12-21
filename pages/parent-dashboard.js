@@ -135,6 +135,12 @@ function learnerCardInner(l, daily, settings, notice) {
                            style="width:100%;min-height:42px;padding:0.55rem;border:1px solid #ccc;border-radius:8px;font:inherit">
                 </label>
             </div>
+            <div class="goal-presets" role="group" aria-label="Quick goal presets">
+                <span>Quick presets:</span>
+                <button type="button" class="btn btn-secondary btn-sm goal-preset" data-new="8" data-older="16" data-pass="80">💬 Wife · daily life 8/16/80%</button>
+                <button type="button" class="btn btn-secondary btn-sm goal-preset" data-new="15" data-older="30" data-pass="90">🚀 Son 15/30/90%</button>
+                <button type="button" class="btn btn-secondary btn-sm goal-preset" data-new="6" data-older="12" data-pass="80">🧸 Friend · starter 6/12/80%</button>
+            </div>
             <div class="daily-goals-preview" aria-live="polite" style="font-size:0.82rem;color:#555;margin-top:0.65rem">${preview}</div>
             <div style="display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;margin-top:0.65rem">
                 <button type="submit" class="btn btn-primary btn-sm">Save goals</button>
@@ -174,6 +180,14 @@ function attachDailyGoalForms(container) {
             Number.isInteger(dailyOlderWords) && dailyOlderWords >= 0 && dailyOlderWords <= 60 &&
             Number.isInteger(missionPassPct) && missionPassPct >= 50 && missionPassPct <= 100;
 
+        form.querySelectorAll('.goal-preset').forEach((b) => b.addEventListener('click', () => {
+            fields.dailyNewWords.value = b.dataset.new;
+            fields.dailyOlderWords.value = b.dataset.older;
+            fields.missionPassPct.value = b.dataset.pass;
+            form.dispatchEvent(new Event('input', { bubbles: true }));
+            status.textContent = 'Preset filled in — press Save goals to apply.';
+            status.style.color = '#666';
+        }));
         form.addEventListener('input', () => {
             const settings = values();
             preview.textContent = valid(settings)
