@@ -120,10 +120,11 @@ const cellKey = (c, r) => `${c}:${r}`;
 
 // Which vehicle network a cell carries, bridge overlays included. Pure and
 // exported for logic tests: road/rail decks over ocean carry cars/trains,
-// boats sail under elevated monorail bridges but low bridge decks block them.
+// and every bridge deck is raised high enough that boats/ferries sail
+// underneath, so a bridge overlay never blocks the water network.
 export function cellCarries(cell, vehSurf) {
     if (!cell) return false;
-    if (vehSurf === "water") return cell.surface === "ocean" && !cell.bridgeSurface;
+    if (vehSurf === "water") return cell.surface === "ocean";
     if (vehSurf === "monorail")
         return cell.monorailSurface === "monorail" || cell.monorailSurface === "monorailbridge"
             || cell.surface === "monorail" || cell.surface === "monorailbridge";
@@ -134,6 +135,143 @@ export function cellCarries(cell, vehSurf) {
         return ["rail", "crossing", "railbridge"].includes(cell.surface)
             || cell.bridgeSurface === "railbridge";
     return cell.surface === vehSurf;
+}
+
+// ── Raised bridges ──────────────────────────────────────────────────────────
+// Every bridge deck (road / rail / stone footbridge / monorail) sits
+// BRIDGE_DECK_LIFT above its normal height so boats and ferries (mast/funnel
+// tops ~1.5 world units) pass underneath. Supports stand at the four deck
+// CORNERS only: a pier beside the deck edge sits in the boat channel (boats
+// cross under the span, through both side-pier positions), and a pier on the
+// span centreline sits in the vehicle lane where the bank ramp arrives.
+// Corner piers at (±0.46, ±0.46) clear both — the widest boat (ferry, half
+// width ~0.34 incl. life rings) and the widest vehicle (half width ~0.26)
+// pass with margin. The connecting road/rail/trail/monorail on each bank ramps up
+// to the deck: over two approach cells when the approach runs straight
+// (half the lift per cell), otherwise over the single bank cell. Pure and
+// exported for logic tests; rendering and vehicle/walker height both read
+// this one elevation map so geometry and motion can never disagree.
+// info = { kind: "deck"|"ramp"|"link", center, slope, dc, dr } where center
+// is the lift at the cell centre, slope the lift gained per cell toward the
+// bridge along (dc, dr), so lift at offset (dx, dz) from the centre is
+// center + (dx*dc + dz*dr) * slope — continuous across cell edges.
+export const BRIDGE_DECK_LIFT = 1.1;
+// Corner-pier geometry (see above): offset from the cell centre on both
+// axes, and pier radius. Inner pier edge sits 0.37 from either centreline.
+export const BRIDGE_PIER_OFFSET = 0.46;
+export const BRIDGE_PIER_RADIUS = 0.09;
+export function bridgePierPositions() {
+    const o = BRIDGE_PIER_OFFSET;
+    return [[-o, -o], [o, -o], [-o, o], [o, o]];
+}
+// A ramp tile tilted by atan(slope) projects only cos(tilt) of its length
+// onto the ground, leaving a horizontal gap at both seams (0.06 cells at
+// slope 0.55, 0.16 at slope 1.1). Stretching the tile along the slope axis
+// by hypot(1, slope) makes its projection exactly one cell again.
+export function rampStretch(slope) {
+    return Math.hypot(1, slope || 0);
+}
+const BRIDGE_NETWORKS = {
+    road: {
+        deck: (cell) => cell?.bridgeSurface === "roadbridge" || cell?.surface === "roadbridge",
+        approach: (cell) => cell?.surface === "road",
+    },
+    rail: {
+        deck: (cell) => cell?.bridgeSurface === "railbridge" || cell?.surface === "railbridge",
+        approach: (cell) => cell?.surface === "rail",
+    },
+    walk: {
+        deck: (cell) => cell?.bridgeSurface === "footbridge",
+        approach: (cell) => cell?.surface === "trail" || cell?.surface === "sidewalk",
+    },
+    monorail: {
+        deck: (cell) => cell?.monorailSurface === "monorailbridge" || cell?.surface === "monorailbridge",
+        approach: (cell) => cell?.monorailSurface === "monorail" || cell?.surface === "monorail",
+    },
+};
+export function bridgeLiftAt(info, dx = 0, dz = 0) {
+    if (!info) return 0;
+    return info.center + (dx * info.dc + dz * info.dr) * (info.slope || 0);
+}
+export function bridgeElevation(cells) {
+    const out = new Map();
+    const get = (c, r) => cells.get(cellKey(c, r));
+    const set = (c, r, net, info) => {
+        const key = cellKey(c, r);
+        const entry = out.get(key) || {};
+        const prev = entry[net];
+        if (prev?.kind === "deck") return;
+        if (prev && info.kind !== "deck") {
+            // Ramps arriving from opposite sides meet as a flat elevated
+            // link (two bridges one cell apart); otherwise keep the higher.
+            if (prev.dc === -info.dc && prev.dr === -info.dr)
+                entry[net] = { kind: "link", center: BRIDGE_DECK_LIFT, slope: 0, dc: info.dc, dr: info.dr };
+            else if (info.center > prev.center) entry[net] = info;
+        } else entry[net] = info;
+        out.set(key, entry);
+    };
+    const DIRS = [[0, -1], [0, 1], [1, 0], [-1, 0]];
+    for (const [net, { deck, approach }] of Object.entries(BRIDGE_NETWORKS)) {
+        for (const [key, cell] of cells) {
+            if (!deck(cell)) continue;
+            const [c, r] = key.split(":").map(Number);
+            set(c, r, net, { kind: "deck", center: BRIDGE_DECK_LIFT, slope: 0, dc: 0, dr: 0 });
+            // Span axis: deck neighbours win; a lone deck tile takes the
+            // axis of an opposite approach pair. Approaches only ramp at
+            // the span ends — a parallel road beside the span stays flat.
+            const deckDirs = DIRS.filter(([dc, dr]) => deck(get(c + dc, r + dr)));
+            const approachDirs = DIRS.filter(([dc, dr]) => approach(get(c + dc, r + dr)) && !deck(get(c + dc, r + dr)));
+            const axisOf = (dirs) =>
+                dirs.some(([dc]) => dc !== 0) && !dirs.some(([, dr]) => dr !== 0) ? "x"
+                : dirs.some(([, dr]) => dr !== 0) && !dirs.some(([dc]) => dc !== 0) ? "z" : null;
+            let axis = axisOf(deckDirs);
+            if (!axis) {
+                const ew = approachDirs.some(([dc]) => dc === 1) && approachDirs.some(([dc]) => dc === -1);
+                const ns = approachDirs.some(([, dr]) => dr === 1) && approachDirs.some(([, dr]) => dr === -1);
+                axis = ew && !ns ? "x" : ns && !ew ? "z" : null;
+            }
+            for (const [dc, dr] of approachDirs) {
+                if (axis === "x" && dc === 0) continue;
+                if (axis === "z" && dr === 0) continue;
+                const toward = { dc: -dc, dr: -dr }; // from bank toward deck
+                const bankC = c + dc, bankR = r + dr;
+                const next = get(bankC + dc, bankR + dr);
+                if (approach(next) && !deck(next)) {
+                    // Two-cell ramp: half the lift per cell.
+                    set(bankC, bankR, net, { kind: "ramp", center: BRIDGE_DECK_LIFT * 0.75, slope: BRIDGE_DECK_LIFT / 2, ...toward });
+                    set(bankC + dc, bankR + dr, net, { kind: "ramp", center: BRIDGE_DECK_LIFT * 0.25, slope: BRIDGE_DECK_LIFT / 2, ...toward });
+                } else {
+                    set(bankC, bankR, net, { kind: "ramp", center: BRIDGE_DECK_LIFT / 2, slope: BRIDGE_DECK_LIFT, ...toward });
+                }
+            }
+        }
+    }
+    return out;
+}
+
+// Which expensive refresh steps an edit actually needs. Pure and exported
+// for logic tests. Holiday decor attaches only to buildings/cottage/lamps/
+// round trees and its border follows the field bounds, so a road/tile/pond
+// edit must NOT rebuild it (that full-field scan + hero sort was the
+// December placement hitch). Crosswalks only go stale when a road (or the
+// crosswalk itself / a roundabout over roads) changes. Vehicles only need
+// re-anchoring when their own network's surface changes.
+// vehicleNetworks: null = all networks (unknown edit), [] = none.
+const SURFACE_VEHICLE_NETWORKS = {
+    road: ["road"], parking: ["road"], roadbridge: ["road"],
+    rail: ["rail"], railbridge: ["rail"],
+    crossing: ["road", "rail"], roundabout: ["road"],
+    monorail: ["monorail"], monorailbridge: ["monorail"],
+    runway: ["runway"], ocean: ["water"],
+};
+export function gardenEditPlan({ code = null, surface = null, crosswalk = false,
+    building = false, boundsChanged = false, unknown = false } = {}) {
+    return {
+        holiday: unknown || boundsChanged || building ||
+            code === "cottage" || code === "lamppost" || code === "roundtree",
+        crosswalk: unknown || crosswalk || surface === "road" || code === "roundabout",
+        vehicleNetworks: unknown ? null : [...(SURFACE_VEHICLE_NETWORKS[surface] || [])],
+    };
 }
 
 export function createGarden(canvas, opts = {}) {
@@ -159,6 +297,7 @@ export function createGarden(canvas, opts = {}) {
     const holidaySunlight = opts.sunlight || 0;
     let isWarm = !!opts.warm;
     let arrange = false;
+    let shopOpen = false; // page mirrors shop sheet via setShopOpen()
 
     // iPad Safari loses the WebGL context under GPU memory pressure
     // (getShaderInfoLog returns null -> Three.js throws). On touch devices
@@ -1821,12 +1960,15 @@ export function createGarden(canvas, opts = {}) {
             for (const [ox, oz] of [[-0.09, 0.07], [0.1, -0.05], [0, 0.13]])
                 tball(g, 0.08, 0.08, 0.08, topX + ox, topY - 0.12, oz, PAL.trunk); // coconuts
         } else if (code === "footbridge") {
-            // 2×1 arched stone bridge; deck spans x, walkers cross along x.
+            // 2×1 arched stone bridge, deck raised BRIDGE_DECK_LIFT so boats
+            // sail underneath; deck spans x, walkers cross along x, and the
+            // trail/sidewalk banks ramp up to it (bridgeElevation "walk").
             for (let i = 0; i < 7; i++) {
                 const t = i / 6, x = -0.84 + t * 1.68;
-                const y = 0.12 + Math.sin(t * Math.PI) * 0.34;
+                const y = 0.12 + BRIDGE_DECK_LIFT + Math.sin(t * Math.PI) * 0.2;
                 const seg = tbox(g, 0.32, 0.13, 0.86, x, y, 0, i % 2 ? PAL.stoneWarm : PAL.stoneWarmDk);
-                seg.rotation.z = Math.cos(t * Math.PI) * 0.48;
+                seg.castShadow = true;
+                seg.rotation.z = Math.cos(t * Math.PI) * 0.3;
                 for (const sz of [-0.4, 0.4]) {
                     const skirt = tbox(g, 0.32, 0.22, 0.08, x, y - 0.14, sz, PAL.stoneWarmDk); // arch side
                     skirt.rotation.z = seg.rotation.z;
@@ -1836,9 +1978,14 @@ export function createGarden(canvas, opts = {}) {
                 }
             }
             for (const sx of [-0.92, 0.92]) {
-                tbox(g, 0.3, 0.22, 0.95, sx, 0.08, 0, PAL.stoneWarmDk); // abutments
-                tball(g, 0.09, 0.09, 0.09, sx, 0.52, -0.4, PAL.stoneWarm); // finial balls
-                tball(g, 0.09, 0.09, 0.09, sx, 0.52, 0.4, PAL.stoneWarm);
+                // Tall abutment piers at the banks — the channel between
+                // them stays clear for boats.
+                const pierH = BRIDGE_DECK_LIFT + 0.3;
+                const pier = tbox(g, 0.3, pierH, 0.95, sx, pierH / 2 - 0.12, 0, PAL.stoneWarmDk);
+                pier.castShadow = true;
+                tbox(g, 0.4, 0.14, 1.02, sx, 0.02, 0, PAL.stoneWarm); // pier foot
+                tball(g, 0.09, 0.09, 0.09, sx, BRIDGE_DECK_LIFT + 0.52, -0.4, PAL.stoneWarm); // finial balls
+                tball(g, 0.09, 0.09, 0.09, sx, BRIDGE_DECK_LIFT + 0.52, 0.4, PAL.stoneWarm);
             }
         } else if (code === "windsock") {
             tcyl(g, 0.14, 0.09, 0, 0.045, 0, PAL.pole);
@@ -2936,15 +3083,20 @@ export function createGarden(canvas, opts = {}) {
             Math.max(0.7, Math.min(1.15, fieldSize / 55));
         const emptySet = new Set();
         for (const list of quadrants) for (const spot of list) emptySet.add(cellKey(spot.c, spot.r));
+        const clearanceCache = new Map();
         const clearance = (spot) => {
+            const cacheKey = cellKey(spot.c, spot.r);
+            if (clearanceCache.has(cacheKey)) return clearanceCache.get(cacheKey);
+            let result = 6;
             for (let rad = 1; rad <= 6; rad++) {
                 for (let dc = -rad; dc <= rad; dc++)
                     for (let dr = -rad; dr <= rad; dr++) {
                         if (Math.max(Math.abs(dc), Math.abs(dr)) !== rad) continue;
-                        if (!emptySet.has(cellKey(spot.c + dc, spot.r + dr))) return rad - 1;
+                        if (!emptySet.has(cellKey(spot.c + dc, spot.r + dr))) { result = rad - 1; rad = 7; break; }
                     }
             }
-            return 6;
+            clearanceCache.set(cacheKey, result);
+            return result;
         };
         const makeHero = (hi) => {
             const hero = new THREE.Group();
@@ -3369,8 +3521,11 @@ export function createGarden(canvas, opts = {}) {
         }
         return { group: g, lamps, gates };
     }
-    function updateNightGlow() {
-        props.traverse((o) => {
+    // Full-props traverse only on theme change / full rebuild; a single-item
+    // edit passes just the rebuilt group(s) (traversing every prop mesh on
+    // every placement was pure waste — other groups' glow state is current).
+    function updateNightGlow(root = props) {
+        root.traverse((o) => {
             if (o.userData?.glow) o.material = isNight ? PAL.winGlow : o.userData.glowDay || PAL.win;
         });
     }
@@ -3586,14 +3741,18 @@ export function createGarden(canvas, opts = {}) {
         }
         return cells;
     }
-    function reconcileCrosswalkPlacements() {
+    // One shared cells map for every crosswalk (was computeCells() per
+    // crosswalk — O(crosswalks x items+plants) on every edit). The map
+    // includes each crosswalk's own flag, so `claimed` distinguishes "my
+    // flag on a valid road" from a duplicate on the same cell. Moves update
+    // the shared map in place so later crosswalks see the new layout.
+    function reconcileCrosswalkPlacements(cells = computeCells()) {
         const claimed = new Set();
         for (const it of placedItems) {
             if (it.code !== "crosswalk" || it.col == null || it.row == null) continue;
-            const cells = computeCells(it.id);
             const key = cellKey(it.col, it.row);
             const current = cells.get(key);
-            if (current?.surface === "road" && !current.crosswalk && !claimed.has(key)) {
+            if (current?.surface === "road" && !claimed.has(key)) {
                 claimed.add(key);
                 continue;
             }
@@ -3605,9 +3764,19 @@ export function createGarden(canvas, opts = {}) {
                 })
                 .sort((a, b) => a.distance - b.distance);
             if (!alternatives.length) continue;
+            const oldKey = key;
             it.col = alternatives[0].col;
             it.row = alternatives[0].row;
             claimed.add(cellKey(it.col, it.row));
+            // Keep the shared map truthful: clear the old flag unless
+            // another crosswalk still sits there, flag the new cell.
+            if (!placedItems.some((p) => p !== it && p.code === "crosswalk" &&
+                cellKey(p.col, p.row) === oldKey)) {
+                const old = cells.get(oldKey);
+                if (old) delete old.crosswalk;
+            }
+            const dest = cells.get(cellKey(it.col, it.row));
+            if (dest) dest.crosswalk = true;
             cb.itemMoved(it.id, it.col, it.row, it.rotation || 0);
         }
     }
@@ -3687,22 +3856,41 @@ export function createGarden(canvas, opts = {}) {
         }
     }
 
-    function animalHomeBlocked(it) {
+    // Blocked check against a shared map: the animal's own occupant entry
+    // (ref === its id) does not block itself; anything else on the home
+    // cell, or a hard surface under it, does.
+    function animalHomeBlocked(it, cells) {
         if (!isAnimal(it.code) || it.col == null || it.row == null) return false;
-        const cell = computeCells(it.id).get(cellKey(it.col, it.row));
-        return !!cell && (cell.occupant || HARD.includes(cell.surface));
+        const cell = cells.get(cellKey(it.col, it.row));
+        if (!cell) return false;
+        const occupant = cell.occupant && !(cell.occupant === "animal" && cell.ref === it.id);
+        return !!(occupant || HARD.includes(cell.surface));
     }
 
-    function rehomeBlockedAnimals() {
+    // One shared cells map for every animal (was computeCells() per animal,
+    // twice for a blocked one). Rehoming updates the map in place so the
+    // next animal sees the freed/claimed cells. Returns the moved animals.
+    function rehomeBlockedAnimals(cells = computeCells()) {
+        const moved = [];
         for (const it of placedItems) {
-            if (!animalHomeBlocked(it)) continue;
-            const cells = computeCells(it.id);
+            if (!animalHomeBlocked(it, cells)) continue;
+            const oldKey = cellKey(it.col, it.row);
             const spot = nearestFreeCell(it.col, it.row, cells);
             it.col = spot.col;
             it.row = spot.row;
             it.rotation = it.rotation || 0;
+            const old = cells.get(oldKey);
+            if (old?.occupant === "animal" && old.ref === it.id) {
+                delete old.occupant;
+                delete old.code;
+                delete old.ref;
+            }
+            const destKey = cellKey(it.col, it.row);
+            cells.set(destKey, { ...cells.get(destKey), occupant: "animal", code: it.code, ref: it.id });
+            moved.push(it);
             cb.itemMoved(it.id, it.col, it.row, it.rotation || 0, { paint: it.paint || null });
         }
+        return moved;
     }
 
     // Assign homes to words with no stored position; persist the new ones.
@@ -3918,6 +4106,7 @@ export function createGarden(canvas, opts = {}) {
     // cell-step directions {dc,dr} entering/leaving the current cell; p is 0..1
     // progress across it; hx/hz is the last heading (for facing while parked).
     let currentCells = new Map(); // latest occupancy map (for neighbour lookups)
+    let bridgeElev = new Map(); // bridgeElevation(currentCells), refreshed in buildGround
     const vehicleState = new Map(); // id → { c, r, ein, eout, p, sound, hx, hz, dwell, stopAt }
     const VSPEED = 1.25; // cells per second
     const LANE = 0.16; // keep-right lateral offset (cars only)
@@ -3952,6 +4141,18 @@ export function createGarden(canvas, opts = {}) {
     // A car drives road OR crossing; a train drives rail OR crossing (the Level
     // Crossing tile belongs to both networks — Decision #10 stays one-surface).
     // Runways are separate airport surfaces and only jets use them.
+    // Raised-bridge height for a vehicle at world (px, pz) in cell (c, r):
+    // deck lift on bridges, ramp lift on bank approaches, 0 elsewhere.
+    // pitch is the deck gradient along the heading (nose-up positive).
+    function vehicleBridgeLift(code, c, r, px, pz, hx = 1, hz = 0) {
+        const net = vehicleSurface(code);
+        const info = bridgeElev.get(cellKey(c, r))?.[net];
+        if (!info) return { lift: 0, pitch: 0 };
+        return {
+            lift: bridgeLiftAt(info, px - worldX(c), pz - worldZ(r)),
+            pitch: Math.atan((info.slope || 0) * (hx * info.dc + hz * info.dr)),
+        };
+    }
     const carriesCell = cellCarries; // pure helper above, bridge overlays included
     function trackNeighbours(c, r, vehSurf) {
         const here = currentCells.get(cellKey(c, r));
@@ -4423,7 +4624,7 @@ export function createGarden(canvas, opts = {}) {
         if (ns || iso) addPair("z");
         if (ew) addPair("x");
     }
-    function addMonorailTile(x, z, adj, bridge = false, itemId = null) {
+    function addMonorailTile(x, z, adj, bridge = false, itemId = null, elev = null) {
         const trackGroup = new THREE.Group();
         trackGroup.userData.itemId = itemId;
         trackGroup.userData.noInstance = true; // tappable as an item
@@ -4431,27 +4632,55 @@ export function createGarden(canvas, opts = {}) {
             ew = adj.e || adj.w,
             iso = !ns && !ew;
         const beamMat = bridge ? PAL.stoneWarm : PAL.sockWhite;
+        const centerLift = elev?.center || 0;
+        const tilt = Math.atan(elev?.slope || 0);
         const addBeam = (along) => {
             // Thick cream beam with a fat pink guide stripe on top and sides.
-            tbox(trackGroup, along === "x" ? SP : 0.38, 0.24, along === "z" ? SP : 0.38, x, TOP + 0.72, z, beamMat);
-            tbox(trackGroup, along === "x" ? SP : 0.12, 0.08, along === "z" ? SP : 0.12, x, TOP + 0.87, z, PAL.lampPost);
+            // Bridge decks ride BRIDGE_DECK_LIFT higher and bank beams tilt
+            // up the ramp so the beam is continuous into the deck.
+            const slopeAlong = along === "x" ? (elev?.dc ? elev.slope : 0) : (elev?.dr ? elev.slope : 0);
+            const len = SP * Math.hypot(1, slopeAlong);
+            const parts = [
+                tbox(trackGroup, along === "x" ? len : 0.38, 0.24, along === "z" ? len : 0.38, x, TOP + 0.72 + centerLift, z, beamMat),
+                tbox(trackGroup, along === "x" ? len : 0.12, 0.08, along === "z" ? len : 0.12, x, TOP + 0.87 + centerLift, z, PAL.lampPost),
+            ];
             for (const side of [-0.2, 0.2])
-                tbox(trackGroup, along === "x" ? SP : 0.04, 0.09, along === "z" ? SP : 0.04,
-                    x + (along === "z" ? side : 0), TOP + 0.72, z + (along === "x" ? side : 0), PAL.lampPost);
+                parts.push(tbox(trackGroup, along === "x" ? len : 0.04, 0.09, along === "z" ? len : 0.04,
+                    x + (along === "z" ? side : 0), TOP + 0.72 + centerLift, z + (along === "x" ? side : 0), PAL.lampPost));
+            for (const part of parts) {
+                if (along === "x" && elev?.dc) part.rotation.z = tilt * elev.dc;
+                if (along === "z" && elev?.dr) part.rotation.x = -tilt * elev.dr;
+            }
         };
         if (ns || iso) addBeam("z");
         if (ew) addBeam("x");
-        // Big round pillars with pink caps and chunky bases.
-        for (const offset of [-0.38, 0.38]) {
-            if (ns || iso) {
-                tcyl(trackGroup, 0.115, 0.62, x, TOP + 0.31, z + offset, PAL.stoneWarm);
-                tcyl(trackGroup, 0.17, 0.09, x, TOP + 0.63, z + offset, PAL.lampPost);
-                tcyl(trackGroup, 0.18, 0.09, x, TOP + 0.045, z + offset, PAL.stoneWarmDk);
+        // Big round pillars with pink caps and chunky bases. On a raised
+        // bridge/ramp (elev) they move to the four deck corners, like the
+        // road/rail piers: centreline pillars at ±0.38 sat in the boat
+        // channel under the span. Ordinary track keeps centreline pillars.
+        const pillar = (px, pz, dx, dz, r = 0.115) => {
+            // Pillars stay vertical and grow with the deck/ramp height at
+            // their own offset, so a raised bridge stands on tall piers.
+            const lift = bridgeLiftAt(elev, dx, dz);
+            tcyl(trackGroup, r, 0.62 + lift, px, TOP + (0.62 + lift) / 2, pz, PAL.stoneWarm);
+            tcyl(trackGroup, r + 0.055, 0.09, px, TOP + 0.63 + lift, pz, PAL.lampPost);
+            tcyl(trackGroup, r + 0.065, 0.09, px, TOP + 0.045, pz, PAL.stoneWarmDk);
+        };
+        if (elev) {
+            for (const [ox, oz] of bridgePierPositions()) {
+                pillar(x + ox, z + oz, ox, oz, BRIDGE_PIER_RADIUS);
+                // Cross-arm from the corner pillar top in to the beam
+                // underside (the beam is only 0.38 wide, corners sit
+                // outside its footprint).
+                const lift = bridgeLiftAt(elev, ox, oz);
+                const arm = tbox(trackGroup, 0.62, 0.09, 0.09,
+                    x + ox * 0.66, TOP + 0.58 + lift, z + oz * 0.66, PAL.stoneWarm);
+                arm.rotation.y = Math.atan2(-oz, ox);
             }
-            if (ew) {
-                tcyl(trackGroup, 0.115, 0.62, x + offset, TOP + 0.31, z, PAL.stoneWarm);
-                tcyl(trackGroup, 0.17, 0.09, x + offset, TOP + 0.63, z, PAL.lampPost);
-                tcyl(trackGroup, 0.18, 0.09, x + offset, TOP + 0.045, z, PAL.stoneWarmDk);
+        } else {
+            for (const offset of [-0.38, 0.38]) {
+                if (ns || iso) pillar(x, z + offset, 0, offset);
+                if (ew) pillar(x + offset, z, offset, 0);
             }
         }
         trackGroup.traverse((o) => {
@@ -4641,24 +4870,45 @@ export function createGarden(canvas, opts = {}) {
                 x + dc * 0.44, TOP + 0.125, z + dr * 0.44, stoneMat);
         }
     }
-    function addBridgeTile(x, z, adj, kind) {
-        // Chunky side beams, railed edges and a stone arch pier. Timber deck
-        // planks (pier look) under both road and rail decks.
+    function addBridgeTile(x, z, adj, kind, lift = BRIDGE_DECK_LIFT, axis = null) {
+        // Raised deck structure: chunky side beams and rails at deck height
+        // (lift above the bank road/rail), standing on four CORNER piers.
+        // Side piers clipped boats crossing under the span, and a pier
+        // placed by a misread span axis clipped vehicles on the bank ramp;
+        // corners clear the boat channel and the vehicle lane on every
+        // axis, junction decks included. The road/rail deck surface itself
+        // is rendered separately in the elevated group.
+        // axis: "x" | "z" | "both" from the elevation neighbours (the span
+        // direction); falls back to network adjacency for a lone deck.
         const ns = adj.n || adj.s, ew = adj.e || adj.w;
-        const alongZ = ns || !ew;
-        for (const t of [-0.33, 0, 0.33])
-            tbox(ground, alongZ ? 0.92 : 0.24, 0.07, alongZ ? 0.24 : 0.92,
-                x + (alongZ ? 0 : t), TOP + 0.08, z + (alongZ ? t : 0), PAL.deckWood);
-        for (const side of [-0.46, 0.46]) {
-            const ox = alongZ ? side : 0, oz = alongZ ? 0 : side;
-            tbox(ground, alongZ ? 0.13 : SP, 0.22, alongZ ? SP : 0.13, x + ox, TOP + 0.03, z + oz, PAL.stoneWarm);
-            tbox(ground, alongZ ? 0.08 : SP, 0.08, alongZ ? SP : 0.08, x + ox, TOP + 0.42, z + oz, PAL.sockWhite);
-            tbox(ground, alongZ ? 0.05 : SP, 0.05, alongZ ? SP : 0.05, x + ox, TOP + 0.27, z + oz, PAL.sockWhite);
-            for (const t of [-0.38, 0, 0.38])
-                tcyl(ground, 0.045, 0.34, x + ox + (alongZ ? 0 : t), TOP + 0.26, z + oz + (alongZ ? t : 0), PAL.sockWhite);
+        const axes = axis === "both" ? ["z", "x"]
+            : axis ? [axis]
+            : [ns || !ew ? "z" : "x"];
+        for (const ax of axes) {
+            const alongZ = ax === "z";
+            for (const t of [-0.33, 0, 0.33]) {
+                const plank = tbox(ground, alongZ ? 0.92 : 0.24, 0.07, alongZ ? 0.24 : 0.92,
+                    x + (alongZ ? 0 : t), TOP + lift + 0.08, z + (alongZ ? t : 0), PAL.deckWood);
+                plank.castShadow = true;
+            }
+            for (const side of [-0.46, 0.46]) {
+                const ox = alongZ ? side : 0, oz = alongZ ? 0 : side;
+                const beam = tbox(ground, alongZ ? 0.13 : SP, 0.22, alongZ ? SP : 0.13, x + ox, TOP + lift + 0.03, z + oz, PAL.stoneWarm);
+                beam.castShadow = true;
+                tbox(ground, alongZ ? 0.08 : SP, 0.08, alongZ ? SP : 0.08, x + ox, TOP + lift + 0.42, z + oz, PAL.sockWhite);
+                tbox(ground, alongZ ? 0.05 : SP, 0.05, alongZ ? SP : 0.05, x + ox, TOP + lift + 0.27, z + oz, PAL.sockWhite);
+                for (const t of [-0.38, 0, 0.38])
+                    tcyl(ground, 0.045, 0.34, x + ox + (alongZ ? 0 : t), TOP + lift + 0.26, z + oz + (alongZ ? t : 0), PAL.sockWhite);
+            }
         }
-        // Arch pier dropping toward the water.
-        tbox(ground, alongZ ? 0.78 : 0.26, 0.6, alongZ ? 0.26 : 0.78, x, TOP - 0.32, z, PAL.stoneWarmDk);
+        // Corner piers: deck underside down into the water, cap + foot.
+        const pierH = lift + 0.76;
+        for (const [ox, oz] of bridgePierPositions()) {
+            const pier = tcyl(ground, BRIDGE_PIER_RADIUS, pierH, x + ox, TOP + lift - 0.04 - pierH / 2, z + oz, PAL.stoneWarmDk);
+            pier.castShadow = true;
+            tcyl(ground, 0.13, 0.1, x + ox, TOP + lift - 0.06, z + oz, PAL.stoneWarm);
+            tcyl(ground, 0.12, 0.1, x + ox, TOP - 0.72, z + oz, PAL.stoneWarm);
+        }
     }
     function addCrossingDeck(x, z, roadAdj, railAdj) {
         // Timber panels between/around the rails so the road reads as one
@@ -4690,7 +4940,7 @@ export function createGarden(canvas, opts = {}) {
     //                Static meshes are collapsed into InstancedMesh buckets
     //                keyed by geometry+material (a handful of draw calls).
     //   plantLayer — word plants instanced the same way, sway/bob in the
-    //                vertex shader, one invisible instanced hit-proxy for taps.
+    //                vertex shader; taps pick plants by cell lookup (entityAt).
     //   props      — placed items as individual groups (buildings, squishies,
     //                vehicles…), so one item can be rebuilt/moved alone.
     // Full buildLayout() runs on load and when the field bounds change (the
@@ -4699,7 +4949,6 @@ export function createGarden(canvas, opts = {}) {
     // neighbours, decor suppression, traffic) plus the one edited item —
     // plants, the bulk of the garden, are untouched.
     let plantLayer = null;
-    let plantHitMesh = null;
     const itemGroups = new Map(); // item id -> group in props
     const plantEntries = new Map(); // wordId -> plant entry
     const swayUniform = { value: 0 };
@@ -4834,22 +5083,31 @@ export function createGarden(canvas, opts = {}) {
     // distinct tile is built once and then instanced by translation. Ground
     // rebuilds (surface edits) become bucket pushes, not mesh construction.
     const tileTemplates = new Map();
+    // Which ground network (if any) renders elevated in this cell: bridge
+    // decks and their bank ramps. The trail/sidewalk under a footbridge
+    // deck stays at ground level — only its bank approaches ramp.
+    function elevatedGround(cell, c, r) {
+        const elev = bridgeElev.get(cellKey(c, r));
+        if (!elev || !cell) return null;
+        if (elev.road && (cell.surface === "road" || cell.surface === "roadbridge" || cell.bridgeSurface === "roadbridge"))
+            return { net: "road", info: elev.road };
+        if (elev.rail && (cell.surface === "rail" || cell.surface === "railbridge" || cell.bridgeSurface === "railbridge"))
+            return { net: "rail", info: elev.rail };
+        if (elev.walk && elev.walk.kind !== "deck" && (cell.surface === "trail" || cell.surface === "sidewalk"))
+            return { net: "walk", info: elev.walk };
+        return null;
+    }
     function renderCellTiles(x, z, cell, c, r, cells) {
-        if (cell?.surface === "road")
+        // Elevated deck/ramp tiles render separately (addElevatedGroundTile)
+        // so they can tilt/lift; the ground template keeps only what stays
+        // at ground level (ocean under a bridge, beach, …).
+        const elevated = elevatedGround(cell, c, r);
+        if (!elevated && cell?.surface === "road")
             addRoadTile(x, z, adjacentTrack(c, r, "road", cells), { highway: cell.code === "highway" });
-        if (cell?.surface === "trail") addTrailTile(x, z, adjacentTrack(c, r, "trail", cells), c, r);
-        if (cell?.surface === "sidewalk")
+        if (!elevated && cell?.surface === "trail") addTrailTile(x, z, adjacentTrack(c, r, "trail", cells), c, r);
+        if (!elevated && cell?.surface === "sidewalk")
             addSidewalkTile(x, z, adjacentTrack(c, r, "sidewalk", cells), adjacentTrack(c, r, "road", cells));
         if (cell?.surface === "roundabout") addRoundaboutTile(x, z, cell, adjacentTrack(c, r, "road", cells));
-        if (cell?.surface === "roadbridge") {
-            addRoadTile(x, z, adjacentTrack(c, r, "road", cells), { curbs: false });
-            addBridgeTile(x, z, adjacentTrack(c, r, "road", cells), "road");
-        }
-        if (cell?.surface === "rail") addRailTile(x, z, adjacentTrack(c, r, "rail", cells));
-        if (cell?.surface === "railbridge") {
-            addBridgeTile(x, z, adjacentTrack(c, r, "rail", cells), "rail");
-            addRailTile(x, z, adjacentTrack(c, r, "rail", cells), true);
-        }
         if (cell?.surface === "fence") addFenceTile(x, z, adjacentFence(c, r, cells));
         if (cell?.surface === "crossing") {
             addRoadTile(x, z, adjacentTrack(c, r, "road", cells), { curbs: false });
@@ -4865,24 +5123,102 @@ export function createGarden(canvas, opts = {}) {
                 w: cells.get(cellKey(c - 1, r))?.surface === "beach",
             });
         if (cell?.surface === "beach") addBeachTile(x, z, c, r, adjacentSurface(c, r, "ocean", cells));
-        if (cell?.crosswalk && cell.surface === "road")
+        if (!elevated && cell?.crosswalk && cell.surface === "road")
             addCrosswalkTile(x, z, adjacentTrack(c, r, "road", cells));
-        // Bridge deck overlaying ocean: same road/rail tile (markings flush
-        // with both banks) + railed bridge structure with piers into water.
-        if (cell?.bridgeSurface === "roadbridge" && cell.surface !== "roadbridge") {
-            addRoadTile(x, z, adjacentTrack(c, r, "road", cells), { curbs: false });
-            addBridgeTile(x, z, adjacentTrack(c, r, "road", cells), "road");
+    }
+    // Bridge deck / bank ramp tile: the ordinary road/rail/trail tile in a
+    // group lifted to the deck height and tilted up the ramp, plus side
+    // support skirts (ramps/links) or the piered bridge structure (decks).
+    // Few cells, so direct meshes with shadows — not instanced templates.
+    function addElevatedGroundTile(x, z, cell, c, r, cells) {
+        const elevated = elevatedGround(cell, c, r);
+        if (!elevated) return;
+        const { net, info } = elevated;
+        const outer = new THREE.Group();
+        outer.position.set(x, TOP + info.center, z);
+        const tilt = Math.atan(info.slope || 0);
+        if (info.dc) outer.rotation.z = tilt * info.dc;
+        if (info.dr) outer.rotation.x = -tilt * info.dr;
+        const inner = new THREE.Group();
+        inner.position.y = -TOP;
+        // Stretch along the slope axis so the tilted tile still projects
+        // a full cell onto the ground — without this the ramp fell short
+        // of the deck (and of the flat bank road) by up to 0.16 cells,
+        // the visible gap at the bridge mouth.
+        if (info.dc) inner.scale.x = rampStretch(info.slope);
+        if (info.dr) inner.scale.z = rampStretch(info.slope);
+        outer.add(inner);
+        const saved = ground;
+        ground = inner;
+        if (net === "road") {
+            addRoadTile(0, 0, adjacentTrack(c, r, "road", cells), { curbs: info.kind === "ramp", highway: cell.code === "highway" });
+            if (cell.crosswalk) addCrosswalkTile(0, 0, adjacentTrack(c, r, "road", cells));
+        } else if (net === "rail") {
+            addRailTile(0, 0, adjacentTrack(c, r, "rail", cells), info.kind === "deck");
+        } else if (cell.surface === "trail") {
+            addTrailTile(0, 0, adjacentTrack(c, r, "trail", cells), c, r);
+        } else {
+            addSidewalkTile(0, 0, adjacentTrack(c, r, "sidewalk", cells), adjacentTrack(c, r, "road", cells));
         }
-        if (cell?.bridgeSurface === "railbridge" && cell.surface !== "railbridge") {
-            addBridgeTile(x, z, adjacentTrack(c, r, "rail", cells), "rail");
-            addRailTile(x, z, adjacentTrack(c, r, "rail", cells), true);
+        ground = saved;
+        outer.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+        ground.add(outer);
+        if (info.kind === "deck") {
+            // Span axis from elevation neighbours (deck/ramp/link cells of
+            // this network), so a parallel side road cannot flip the deck
+            // structure across the vehicle lane.
+            const elevAt = (dc, dr) => bridgeElev.get(cellKey(c + dc, r + dr))?.[net];
+            const spanX = !!(elevAt(1, 0) || elevAt(-1, 0));
+            const spanZ = !!(elevAt(0, 1) || elevAt(0, -1));
+            const axis = spanX && spanZ ? "both" : spanX ? "x" : spanZ ? "z" : null;
+            addBridgeTile(x, z, adjacentTrack(c, r, net, cells), net, BRIDGE_DECK_LIFT, axis);
+        } else {
+            // Seam aprons: even stretched, the ramp slab's top corner
+            // insets from the seam by slabThickness/2·sin(tilt), leaving
+            // a wedge gap against the deck / flat bank tile. A flat plate
+            // at each seam height, reaching 0.02 over the seam and 0.2
+            // back over the ramp, fills the wedge flush.
+            if (info.slope) {
+                const surfTop = net === "rail" || cell.surface === "sidewalk" ? 0.12 : 0.11;
+                const apronMat = net === "road" ? (cell.code === "highway" ? highwayMat : roadMat)
+                    : net === "rail" ? PAL.gravel
+                    : cell.surface === "sidewalk" ? sidewalkMat : trailMat;
+                for (const s of [1, -1]) {
+                    const edgeLift = info.center + s * info.slope / 2;
+                    const inset = 0.5 - 0.09; // plate centre from cell centre
+                    const apron = tbox(ground,
+                        info.dc ? 0.22 : 0.96, 0.05, info.dr ? 0.22 : 0.96,
+                        x + info.dc * s * inset,
+                        TOP + edgeLift + surfTop - 0.025,
+                        z + info.dr * s * inset,
+                        apronMat);
+                    apron.castShadow = true;
+                    apron.receiveShadow = true;
+                }
+            }
+            // Support skirts under both edges of the ramp/link, tilted with
+            // the deck and reaching below ground so no gap shows.
+            const alongX = info.dc !== 0 || (info.kind === "link" && adjacentTrack(c, r, net === "walk" ? "trail" : net, cells).e);
+            const len = Math.hypot(1, info.slope || 0) + 0.04;
+            const h = info.center + 0.85;
+            for (const side of [-0.43, 0.43]) {
+                const skirt = tbox(ground,
+                    alongX ? len : 0.1, h, alongX ? 0.1 : len,
+                    x + (alongX ? 0 : side), TOP + info.center / 2 - 0.32, z + (alongX ? side : 0),
+                    PAL.stoneWarmDk);
+                skirt.castShadow = true;
+                if (info.dc) skirt.rotation.z = tilt * info.dc;
+                if (info.dr) skirt.rotation.x = -tilt * info.dr;
+            }
         }
     }
     function cellTileTemplate(cell, c, r, cells) {
         const mask = (a) => (a.n ? 8 : 0) | (a.s ? 4 : 0) | (a.e ? 2 : 0) | (a.w ? 1 : 0);
         const surf = cell.surface;
+        const elev = elevatedGround(cell, c, r);
         let key = surf + "|" + (cell.code || "") + "|" + (cell.crosswalk ? 1 : 0) + "|" + (cell.roundaboutCenter ? 1 : 0)
-            + "|" + (cell.bridgeSurface || "");
+            + "|" + (cell.bridgeSurface || "")
+            + (elev ? `|elev:${elev.net}:${elev.info.kind}:${elev.info.center}:${elev.info.slope}:${elev.info.dc},${elev.info.dr}` : "");
         if (["road", "roadbridge", "crossing", "roundabout"].includes(surf) || cell.bridgeSurface === "roadbridge")
             key += "|r" + mask(adjacentTrack(c, r, "road", cells));
         if (["rail", "railbridge", "crossing"].includes(surf) || cell.bridgeSurface === "railbridge")
@@ -4915,12 +5251,37 @@ export function createGarden(canvas, opts = {}) {
         tileTemplates.set(key, tpl);
         return tpl;
     }
+    // Grass cushion geometry/materials and per-cell grass decoration are
+    // deterministic, so cache their templates across ground rebuilds: a
+    // surface edit then re-pushes bucket matrices instead of rebuilding
+    // hundreds of tiny decor groups (and leaking their geometries, which
+    // instanced buckets never dispose). Decor template parts are stored in
+    // cell-local space and translated on push, like cellTileTemplate.
+    let cushionTemplates = null; // [{geo, mat}] by checker parity
+    const grassDecorTemplates = new Map(); // "c:r" -> [{geo, mat, elements}] | null
+    function grassDecorTemplate(c, r) {
+        const key = cellKey(c, r);
+        if (grassDecorTemplates.has(key)) return grassDecorTemplates.get(key);
+        if (grassDecorTemplates.size > 8000) grassDecorTemplates.clear();
+        const decor = buildGrassDecoration(THREE, c, r);
+        let tpl = null;
+        if (decor) {
+            decor.updateMatrixWorld(true);
+            tpl = [];
+            decor.traverse((o) => {
+                if (o.isMesh) tpl.push({ geo: o.geometry, mat: o.material, elements: [...o.matrixWorld.elements] });
+            });
+        }
+        grassDecorTemplates.set(key, tpl);
+        return tpl;
+    }
     function buildGround() {
         disposeGroup(ground);
         ground = new THREE.Group();
         scene.add(ground);
         runwayLights = [];
         const cells = currentCells;
+        bridgeElev = bridgeElevation(cells);
         const buckets = new Map();
         const decorDensity = cols * rows > 1600 ? 0.5 : 1; // cap decor on huge fields
         const dirtB = bucketFor(buckets, blockGeo, dirtMat)[1];
@@ -4931,10 +5292,12 @@ export function createGarden(canvas, opts = {}) {
             if (!plateBs.has(mat)) plateBs.set(mat, bucketFor(buckets, unitBoxGeo, mat)[1]);
             return plateBs.get(mat);
         };
-        const cushionBs = [0, 1].map((parity) => {
-            const m = buildGrassCushion(THREE, parity, 0);
-            return bucketFor(buckets, m.geometry, m.material, false, true)[1];
-        });
+        if (!cushionTemplates)
+            cushionTemplates = [0, 1].map((parity) => {
+                const m = buildGrassCushion(THREE, parity, 0);
+                return { geo: m.geometry, mat: m.material };
+            });
+        const cushionBs = cushionTemplates.map((t) => bucketFor(buckets, t.geo, t.mat, false, true)[1]);
         for (let r = B.minR - PAD; r <= B.maxR + PAD; r++) {
             for (let c = B.minC - PAD; c <= B.maxC + PAD; c++) {
                 const cell = cells.get(cellKey(c, r));
@@ -4961,17 +5324,17 @@ export function createGarden(canvas, opts = {}) {
                 if (!cell?.surface || cell.surface === "grass") {
                     pushBucket(cushionBs[(c + r) & 1], composeMatrix(x, TOP, z));
                     if (!cell?.occupant && tileHash(c, r, 99) < decorDensity) {
-                        const decor = buildGrassDecoration(THREE, c, r);
-                        if (decor) {
-                            decor.position.set(x, TOP, z);
-                            decor.updateMatrixWorld(true);
-                            decor.traverse((o) => {
-                                if (!o.isMesh) return;
-                                const [, db] = bucketFor(buckets, o.geometry, o.material, false, true);
-                                db.matrices.push(...o.matrixWorld.elements);
+                        const tpl = grassDecorTemplate(c, r);
+                        if (tpl)
+                            for (const part of tpl) {
+                                const [, db] = bucketFor(buckets, part.geo, part.mat, false, true);
+                                const el = part.elements;
+                                db.matrices.push(
+                                    el[0], el[1], el[2], el[3], el[4], el[5], el[6], el[7],
+                                    el[8], el[9], el[10], el[11], el[12] + x, el[13] + TOP, el[14] + z, el[15],
+                                );
                                 db.count++;
-                            });
-                        }
+                            }
                     }
                 }
                 const monorailSurface =
@@ -4983,10 +5346,12 @@ export function createGarden(canvas, opts = {}) {
                         adjacentTrack(c, r, "monorail", cells),
                         monorailSurface === "monorailbridge",
                         cell.monorailItemId,
+                        bridgeElev.get(cellKey(c, r))?.monorail || null,
                     );
                 if (cell?.surface === "runway") {
                     addRunwayTile(x, z, adjacentTrack(c, r, "runway", cells), runwayInfo(c, r, cells));
                 } else if (cell?.surface && cell.surface !== "grass" && cell.surface !== "water") {
+                    addElevatedGroundTile(x, z, cell, c, r, cells);
                     for (const part of cellTileTemplate(cell, c, r, cells)) {
                         const [, b] = bucketFor(buckets, part.geo, part.mat, part.cast, part.receive);
                         const el = part.elements;
@@ -5076,10 +5441,7 @@ export function createGarden(canvas, opts = {}) {
         plantSprites = [];
         plantTops = [];
         plantEntries.clear();
-        plantHitMesh = null;
         const buckets = new Map();
-        const hitMatrices = [];
-        const hitIds = [];
         const entries = [...plantsModel.entries()].filter(([, p]) => p.col != null);
         let note = null;
         if (chunked && entries.length > 800) {
@@ -5094,16 +5456,6 @@ export function createGarden(canvas, opts = {}) {
             const meshes = emitBuckets(plantLayer, buckets, true);
             for (const entry of plantEntries.values())
                 for (const part of entry.parts) part.mesh = meshes.get(part.key);
-            // One invisible instanced box per plant: tap target for the popup.
-            const hitMat = new THREE.MeshBasicMaterial({ visible: false });
-            plantHitMesh = new THREE.InstancedMesh(unitBoxGeo, hitMat, Math.max(1, hitMatrices.length));
-            hitMatrices.forEach((el, idx) => plantHitMesh.instanceMatrix.array.set(el, idx * 16));
-            plantHitMesh.count = hitMatrices.length;
-            plantHitMesh.instanceMatrix.needsUpdate = true;
-            plantHitMesh.frustumCulled = false;
-            plantHitMesh.userData.sharedGeometry = true;
-            plantHitMesh.userData.plantHitIds = hitIds;
-            plantLayer.add(plantHitMesh);
             note?.remove();
             renderer.shadowMap.needsUpdate = true;
         };
@@ -5145,8 +5497,6 @@ export function createGarden(canvas, opts = {}) {
                 plantEntries.set(wid, entry);
                 plantSprites.push(entry);
                 plantTops.push({ x, z, top: TOP + 0.55 + lvl * 0.12, wordId: wid, flower: lvl >= 2 });
-                hitMatrices.push(composeMatrix(x, TOP + 0.62, z, 0.85, 1.25, 0.85));
-                hitIds.push(wid);
                 if (p.due) {
                     const drop = makeSprite("💧", 0.45);
                     drop.position.set(x, TOP + 0.8 + lvl * 0.12, z);
@@ -5188,11 +5538,6 @@ export function createGarden(canvas, opts = {}) {
                 part.mesh.instanceMatrix.needsUpdate = true;
             }
         }
-        const hitIdx = plantHitMesh?.userData.plantHitIds.indexOf(entry.wordId);
-        if (hitIdx >= 0) {
-            plantHitMesh.instanceMatrix.array.set(composeMatrix(nx, TOP + 0.62, nz, 0.85, 1.25, 0.85), hitIdx * 16);
-            plantHitMesh.instanceMatrix.needsUpdate = true;
-        }
         entry.x = nx;
         entry.z = nz;
         if (entry.group) entry.group.position.set(nx, TOP, nz);
@@ -5219,7 +5564,8 @@ export function createGarden(canvas, opts = {}) {
             reconcileVehicle(it);
             const g = buildVehicleModel(it);
             const st = vehicleState.get(it.id);
-            g.position.set(worldX(st?.c ?? it.col), vehicleRideY(it.code), worldZ(st?.r ?? it.row));
+            const homeLift = vehicleBridgeLift(it.code, st?.c ?? it.col, st?.r ?? it.row, worldX(st?.c ?? it.col), worldZ(st?.r ?? it.row));
+            g.position.set(worldX(st?.c ?? it.col), vehicleRideY(it.code) + homeLift.lift, worldZ(st?.r ?? it.row));
             addItemGroup(it, g);
             vehicleSprites.push({ group: g, id: it.id, code: it.code, phase: Math.random() * 6 });
             return g;
@@ -5381,14 +5727,41 @@ export function createGarden(canvas, opts = {}) {
     // that needs a full rebuild. Otherwise rebuild the ground layer (cheap,
     // instanced) and just the edited item; plants are never touched.
     function refreshAfterEdit(changedItem = null) {
-        const prevB = { ...B };
-        reconcileCrosswalkPlacements();
-        computeBounds(true);
-        const boundsChanged =
-            prevB.minC !== B.minC || prevB.maxC !== B.maxC || prevB.minR !== B.minR || prevB.maxR !== B.maxR;
-        if (boundsChanged) applyQuality();
-        currentCells = computeCells();
         const info = changedItem ? SHOP[changedItem.code] : null;
+        const plan = gardenEditPlan({
+            code: changedItem?.code || null,
+            surface: info?.surface || null,
+            crosswalk: !!info?.crosswalk,
+            building: !!changedItem && isBuilding(changedItem.code),
+            unknown: !changedItem,
+        });
+        const prevB = { ...B };
+        // Crosswalk reconcile only when a road/crosswalk/roundabout edit can
+        // have invalidated one, reusing its cells map as currentCells.
+        let cells = null;
+        if (plan.crosswalk) {
+            cells = computeCells();
+            reconcileCrosswalkPlacements(cells);
+        }
+        computeBounds(true);
+        let boundsChanged =
+            prevB.minC !== B.minC || prevB.maxC !== B.maxC || prevB.minR !== B.minR || prevB.maxR !== B.maxR;
+        currentCells = cells || computeCells();
+        // Animals whose home the edit blocked re-home against the same map
+        // (no per-animal computeCells). A rehome can grow the field, so
+        // bounds/cells are refreshed once if any animal actually moved.
+        const rehomed = rehomeBlockedAnimals(currentCells);
+        if (rehomed.length) {
+            for (const it of rehomed) {
+                const w = walkers.find((wk) => wk.isAnimal && wk.id === it.id);
+                if (w) { w.home = { c: it.col, r: it.row }; w.region = null; }
+            }
+            computeBounds(true);
+            boundsChanged = boundsChanged ||
+                prevB.minC !== B.minC || prevB.maxC !== B.maxC || prevB.minR !== B.minR || prevB.maxR !== B.maxR;
+            currentCells = computeCells();
+        }
+        if (boundsChanged) applyQuality();
         const groundAffecting =
             boundsChanged ||
             !changedItem ||
@@ -5401,6 +5774,7 @@ export function createGarden(canvas, opts = {}) {
             changedItem.code === "pond" ||
             changedItem.code === "fountain";
         if (groundAffecting) buildGround();
+        const rebuiltGroups = [];
         if (changedItem) {
             if (isAnimal(changedItem.code)) {
                 const idx = walkers.findIndex((w) => w.isAnimal && w.id === changedItem.id);
@@ -5412,15 +5786,26 @@ export function createGarden(canvas, opts = {}) {
                     addWalker(changedItem.code, changedItem);
             } else {
                 removeItemGroup(changedItem.id);
-                if (placedItems.includes(changedItem) && changedItem.col != null) buildOneItem(changedItem);
+                if (placedItems.includes(changedItem) && changedItem.col != null) {
+                    const g = buildOneItem(changedItem);
+                    if (g) rebuiltGroups.push(g);
+                }
             }
         }
-        // Vehicles may need re-anchoring after a track edit; stations,
-        // terminals and mountains re-face/re-tunnel against new neighbours.
-        for (const it of placedItems) if (SHOP[it.code]?.vehicle && it.col != null) reconcileVehicle(it);
-        if (groundAffecting || boundsChanged ||
-            (changedItem && (isBuilding(changedItem.code) || changedItem.code === "cottage")))
-            buildHoliday();
+        // Vehicles re-anchor only when their own network changed (the edited
+        // vehicle itself already reconciled inside buildOneItem).
+        if (plan.vehicleNetworks === null || plan.vehicleNetworks.length)
+            for (const it of placedItems)
+                if (it !== changedItem && it.col != null && SHOP[it.code]?.vehicle &&
+                    (plan.vehicleNetworks === null || plan.vehicleNetworks.includes(vehicleSurface(it.code))))
+                    reconcileVehicle(it);
+        // Holiday decor rebuilds only when its inputs changed: field bounds
+        // (border + hero field) or a building/cottage/lamp/round-tree edit
+        // (garland attach points). Road/tile/pond/squishy edits leave the
+        // existing decor standing — it may briefly overlap a new tile until
+        // the next holiday-relevant edit, which beats a full-field rebuild
+        // (scan + quadrant sort + hero placement) on every placement.
+        if (plan.holiday || boundsChanged) buildHoliday();
         if (groundAffecting && changedItem && !isStation(changedItem.code))
             for (const it of placedItems)
                 if (
@@ -5429,9 +5814,11 @@ export function createGarden(canvas, opts = {}) {
                     (isStation(it.code) || isTerminal(it.code) || it.code === "mountain")
                 ) {
                     removeItemGroup(it.id);
-                    buildOneItem(it);
+                    const g = buildOneItem(it);
+                    if (g) rebuiltGroups.push(g);
                 }
-        updateNightGlow();
+        // Night glow: only freshly built groups can be out of sync.
+        for (const g of rebuiltGroups) updateNightGlow(g);
         if (arrange) parkMoversForArrange();
         renderer.shadowMap.needsUpdate = true;
     }
@@ -5689,8 +6076,7 @@ export function createGarden(canvas, opts = {}) {
         }
         if (kind === "boat") {
             if (cell?.surface !== "ocean") return { ok: false, reason: "A boat needs an ocean block." };
-            if (cell.bridgeSurface)
-                return { ok: false, reason: "A low bridge blocks that ocean block — boats sail under monorail bridges only." };
+            // Raised bridge decks clear the mast — boats may sit/sail under them.
             if (occupantBlocks(cell, kind))
                 return { ok: false, reason: "That ocean block already has something on it." };
             return { ok: true };
@@ -6088,8 +6474,9 @@ export function createGarden(canvas, opts = {}) {
             signDwell: null,
             jet: null,
         });
-        v.group.position.set(worldX(it.col), vehicleRideY(v.code), worldZ(it.row));
-        v.group.rotation.set(0, Math.atan2(-h.hz, h.hx), 0);
+        const parked = vehicleBridgeLift(v.code, it.col, it.row, worldX(it.col), worldZ(it.row), h.hx, h.hz);
+        v.group.position.set(worldX(it.col), vehicleRideY(v.code) + parked.lift, worldZ(it.row));
+        v.group.rotation.set(0, Math.atan2(-h.hz, h.hx), parked.pitch);
     }
     function parkMoversForArrange() {
         for (const v of vehicleSprites) parkVehicleAtHome(v);
@@ -6183,7 +6570,7 @@ export function createGarden(canvas, opts = {}) {
         el.className = "garden-bubble";
         el.textContent = PHRASES[Math.floor(Math.random() * PHRASES.length)];
         layer.appendChild(el);
-        bubbles.push({ el, src: c.obj, until: clock.getElapsedTime() + 2.4 });
+        bubbles.push({ el, src: c.obj, until: ambientTime + 2.4 }); // ambient clock (tick)
         creatureSound(c.kind);
     }
     function projectBubbles(now) {
@@ -6364,7 +6751,6 @@ export function createGarden(canvas, opts = {}) {
                 entry.parts.bamboo.rotation.z = (entry.parts.bambooBaseZ || 0) + bob;
             }
         }
-        updateParticles(dt);
     }
 
     // ── Drag-to-place / arrange ─────────────────────────────────────────────────
@@ -6387,25 +6773,96 @@ export function createGarden(canvas, opts = {}) {
         if (col < B.minC - PAD || col > B.maxC + PAD || row < B.minR - PAD || row > B.maxR + PAD) return null;
         return { col, row };
     }
+    // Tap picking without raycasting the whole garden. Plants: walk the
+    // cells the ray crosses while inside the plant height band, look each
+    // up in currentCells (the occupantAt cell lookup), and box-test only
+    // those candidate plants — same 0.85x1.25x0.85 hit box the old
+    // 2,365-instance hit mesh used, so tap feel/occlusion is unchanged.
+    // Items: keep only groups whose vertical extent passes near the ray
+    // (point-to-ray distance at base/mid/top), then raycast just those.
+    // Nearest of {plant box, item mesh} wins, as with the old single
+    // raycast over everything.
     function entityAt(clientX, clientY) {
         const r = canvas.getBoundingClientRect();
         ndc.x = ((clientX - r.left) / r.width) * 2 - 1;
         ndc.y = -((clientY - r.top) / r.height) * 2 + 1;
         ray.setFromCamera(ndc, camera);
-        const targets = [
-            ...ground.children.filter((o) => o.userData?.itemId),
-            ...props.children.filter((o) => o.userData?.itemId),
-            ...walkers.filter((w) => w.isAnimal).map((w) => w.obj),
-        ];
-        if (plantHitMesh && plantHitMesh.count) targets.push(plantHitMesh);
-        const hits = ray.intersectObjects(targets, true);
-        if (!hits.length) return null;
-        const hit = hits[0];
-        if (hit.object === plantHitMesh)
-            return { wordId: plantHitMesh.userData.plantHitIds[hit.instanceId] };
-        let o = hit.object; // walk up to the tagged group
-        while (o && !(o.userData?.wordId || o.userData?.itemId)) o = o.parent;
-        return o?.userData || null;
+        const origin = ray.ray.origin;
+        const dir = ray.ray.direction;
+
+        // Plant candidate via cell lookup along the ray's height band.
+        let plantHit = null; // { wordId, dist }
+        if (dir.y < -1e-6) {
+            const tTop = Math.max(0, (TOP + 1.25 - origin.y) / dir.y);
+            const tGround = (TOP - origin.y) / dir.y;
+            const seen = new Set();
+            const steps = Math.max(1, Math.min(40, Math.ceil(Math.abs(tGround - tTop) * 2)));
+            for (let i = 0; i <= steps; i++) {
+                const t = tTop + ((tGround - tTop) * i) / steps;
+                if (t < 0) continue;
+                const col = Math.round((origin.x + dir.x * t) / SP + centerC);
+                const row = Math.round((origin.z + dir.z * t) / SP + centerR);
+                const key = cellKey(col, row);
+                if (seen.has(key)) continue;
+                seen.add(key);
+                const cell = currentCells.get(key);
+                if (cell?.occupant !== "plant") continue;
+                const x = worldX(col), z = worldZ(row);
+                const box = new THREE.Box3(
+                    new THREE.Vector3(x - 0.425, TOP - 0.005, z - 0.425),
+                    new THREE.Vector3(x + 0.425, TOP + 1.245, z + 0.425),
+                );
+                const pt = ray.ray.intersectBox(box, new THREE.Vector3());
+                if (pt) {
+                    const dist = pt.distanceTo(origin);
+                    if (!plantHit || dist < plantHit.dist) plantHit = { wordId: cell.ref, dist };
+                }
+            }
+        }
+
+        // Item targets spatially filtered by distance from the ray.
+        const byId = new Map(placedItems.map((it) => [it.id, it]));
+        const nearRay = (cx, baseY, cz, height, radius) => {
+            for (const fy of [0, 0.5, 1]) {
+                const px = cx - origin.x, py = baseY + height * fy - origin.y, pz = cz - origin.z;
+                const along = px * dir.x + py * dir.y + pz * dir.z;
+                if (along < 0) continue;
+                const dx = px - dir.x * along, dy = py - dir.y * along, dz = pz - dir.z * along;
+                if (dx * dx + dy * dy + dz * dz <= radius * radius) return true;
+            }
+            return false;
+        };
+        const targets = [];
+        const consider = (obj, it, cx, baseY, cz) => {
+            if (!it) { targets.push(obj); return; }
+            const [fw, fd] = footprintSize(it.code, it.rotation || 0);
+            const tall = isBuilding(it.code) || isStructure(it.code) || isAttraction(it.code) ||
+                isStation(it.code) || isTower(it.code) || isTerminal(it.code);
+            const height = tall ? 6 : isSquishy(it.code) || isDecor(it.code) ? 2.5 : 1.5;
+            const radius = Math.max(SHOP[it.code]?.vehicle ? 2.2 : 1.4, Math.max(fw, fd) / 2 + 0.9);
+            if (nearRay(cx, baseY, cz, height, radius)) targets.push(obj);
+        };
+        for (const o of [...ground.children, ...props.children]) {
+            if (!o.userData?.itemId) continue;
+            const it = byId.get(o.userData.itemId);
+            if (it && SHOP[it.code]?.vehicle) consider(o, it, o.position.x, o.position.y, o.position.z);
+            else if (it && it.col != null) {
+                const [fw, fd] = footprintSize(it.code, it.rotation || 0);
+                consider(o, it,
+                    worldX(it.col) - (fw % 2 === 0 ? SP / 2 : 0), TOP,
+                    worldZ(it.row) - (fd % 2 === 0 ? SP / 2 : 0));
+            } else targets.push(o);
+        }
+        for (const w of walkers)
+            if (w.isAnimal) consider(w.obj, byId.get(w.id), w.obj.position.x, w.obj.position.y, w.obj.position.z);
+
+        const hits = targets.length ? ray.intersectObjects(targets, true) : [];
+        if (hits.length && (!plantHit || hits[0].distance <= plantHit.dist)) {
+            let o = hits[0].object; // walk up to the tagged group
+            while (o && !(o.userData?.wordId || o.userData?.itemId)) o = o.parent;
+            if (o?.userData) return o.userData;
+        }
+        return plantHit ? { wordId: plantHit.wordId } : null;
     }
     // What sits on a block — used as a reliable fallback when the small sprite
     // raycast misses. Skips vehicles (they roam away from their home cell).
@@ -6487,8 +6944,7 @@ export function createGarden(canvas, opts = {}) {
             coating: it.coating || null,
             custom_label: it.custom_label || null,
         });
-        rehomeBlockedAnimals();
-        refreshAfterEdit(it);
+        refreshAfterEdit(it); // also re-homes any animal the rotation blocked
         return true;
     }
     function rotateItem(id) {
@@ -6581,8 +7037,7 @@ export function createGarden(canvas, opts = {}) {
                 });
             }
         }
-        rehomeBlockedAnimals();
-        refreshAfterEdit(changed);
+        refreshAfterEdit(changed); // also re-homes any animal the drop blocked
         if (d.mode === "new" && changed) {
             arrivalDelight(changed);
             cb.itemPlaced(changed.id, changed.code);
@@ -6688,6 +7143,7 @@ export function createGarden(canvas, opts = {}) {
 
     function setArrangeMode(on) {
         arrange = !!on;
+        idle = 0;
         cancelSquishPress();
         if (arrange) cancelSetCenterMode();
         if (arrange) parkMoversForArrange();
@@ -6697,6 +7153,12 @@ export function createGarden(canvas, opts = {}) {
             selectedId = null;
             cb.selectItem(null);
         }
+    }
+    // Page mirrors the shop sheet here so tick() can freeze ambient
+    // animation behind it (same treatment as Arrange).
+    function setShopOpen(on) {
+        shopOpen = !!on;
+        idle = 0;
     }
     function removeSelected() {
         const id = selectedId;
@@ -7189,6 +7651,13 @@ export function createGarden(canvas, opts = {}) {
     setTheme({ night: isNight, warm: isWarm, light: opts.light || null });
     const ro = new ResizeObserver(resize);
     ro.observe(canvas.parentElement);
+    // Offscreen canvas (scrolled away / covered by another view): skip
+    // tick work entirely until it intersects again.
+    let canvasVisible = true;
+    const io = typeof IntersectionObserver !== "undefined"
+        ? new IntersectionObserver((entries) => { canvasVisible = entries.some((e) => e.isIntersecting); })
+        : null;
+    io?.observe(canvas);
     resize();
 
     // ── Render loop ────────────────────────────────────────────────────────────
@@ -7222,6 +7691,10 @@ export function createGarden(canvas, opts = {}) {
                 return {
                     x,
                     z,
+                    y: (a.y ?? 0) + ((b.y ?? 0) - (a.y ?? 0)) * k,
+                    // Gradient along travel (older b -> newer a): nose-up
+                    // climbing a bridge ramp, nose-down descending.
+                    pitch: seg ? Math.atan(((a.y ?? 0) - (b.y ?? 0)) / seg) : 0,
                     c: Math.round(x / SP + centerC),
                     r: Math.round(z / SP + centerR),
                     hx,
@@ -7274,25 +7747,33 @@ export function createGarden(canvas, opts = {}) {
     }
     let frameNo = 0;
     let lastRenderAt = 0;
+    let ambientTime = 0; // advances only while ambient animation runs
     function tick() {
         raf = requestAnimationFrame(tick);
-        if (document.hidden) return;
-        frameNo++;
-        // Idle (no touch/drag for 5s+): cap at ~30fps. The garden is ambient
-        // then; this halves GPU work on iPad for no visible loss.
+        if (document.hidden || !canvasVisible) return;
+        // Arrange/shop: ambient animation freezes (plants, creatures,
+        // walkers, vehicles, holiday/border, attractions, squishies) so
+        // placement edits and shop scrolling get the whole frame budget.
+        // Camera, drag ghost/highlight, arrival bounce and particles stay
+        // live. Rendering caps at ~30fps while frozen or idle (no active
+        // pointer/drag, so orbiting and dragging stay full-rate).
+        const frozen = arrange || shopOpen;
         const nowMs = performance.now();
-        if (idle > 5 && pointers.size === 0 && !drag && nowMs - lastRenderAt < 33) return;
+        if ((frozen || idle > 5) && pointers.size === 0 && !drag && nowMs - lastRenderAt < 33) return;
+        frameNo++;
         lastRenderAt = nowMs;
         const dt = Math.min(0.05, clock.getDelta());
-        const t = clock.getElapsedTime();
-        gardenTime += dt; // accumulates only while visible — sleep/meow timers pause in background
-        updateSquishies(dt, t);
+        if (!frozen) ambientTime += dt;
+        const t = ambientTime;
+        if (!frozen) gardenTime += dt; // sleep/meow timers pause while frozen/hidden
+        if (!frozen) updateSquishies(dt, t);
         updateArrivals(dt);
+        updateParticles(dt); // placement sparkles stay live while frozen
 
         // Plants sway/bob in the vertex shader (swayUniform); JS only handles
         // due drops, golden sparkles and tap/grow pops.
-        swayUniform.value = t;
-        for (const p of plantSprites) {
+        if (!frozen) swayUniform.value = t;
+        if (!frozen) for (const p of plantSprites) {
             if (p.drop) {
                 p.sprite.position.y = p.baseY + Math.sin(t * 3 + p.phase) * 0.05;
                 p.sprite.material.rotation = Math.sin(t * 1.1 + p.phase) * 0.04;
@@ -7324,7 +7805,7 @@ export function createGarden(canvas, opts = {}) {
         // uploads — so this stays cheap even on a 55x55 field. Strong
         // glow at night, clearly visible but dimmer by day, static
         // (steady glow) under reduced-motion.
-        if (borderPhaseMats.length) {
+        if (!frozen && borderPhaseMats.length) {
             const PH = Math.PI * 2 / 16;
             for (const mat of borderPhaseMats) {
                 const ph = mat.userData.borderPhase;
@@ -7374,7 +7855,7 @@ export function createGarden(canvas, opts = {}) {
         // carry the emissive chase/flicker/pulse (no per-bulb materials);
         // per-object phase comes from scale/opacity. Static under
         // prefers-reduced-motion.
-        if (!reducedMotion && holidayAnim.length) {
+        if (!frozen && !reducedMotion && holidayAnim.length) {
             const beat = (x) => {
                 const u = ((x % 1.6) + 1.6) % 1.6; // lub-dub every 1.6s
                 return Math.exp(-u * 9) + 0.55 * Math.exp(-Math.abs(u - 0.28) * 11);
@@ -7432,7 +7913,7 @@ export function createGarden(canvas, opts = {}) {
             }
         }
 
-        for (const ride of attractionModels) {
+        if (!frozen) for (const ride of attractionModels) {
             const { group, code, phase } = ride;
             if (code === "swings") {
                 group.traverse((o) => {
@@ -7504,7 +7985,7 @@ export function createGarden(canvas, opts = {}) {
         }
 
     // Sky critters — fly, face travel, flap wings (userData.wing meshes).
-        for (const c of creatures) {
+        if (!frozen) for (const c of creatures) {
             c.timer -= dt;
             c.soundCd -= dt;
             if (c.soundCd <= 0) {
@@ -7544,7 +8025,7 @@ export function createGarden(canvas, opts = {}) {
         }
 
         // Ground walkers — gnome + animals roam the land, facing travel direction.
-        for (const w of walkers) {
+        if (!frozen) for (const w of walkers) {
             if (arrange && w.isAnimal && w.home) {
                 w.pos.set(worldX(w.home.c), TOP, worldZ(w.home.r));
                 w.target.copy(w.pos);
@@ -7574,9 +8055,14 @@ export function createGarden(canvas, opts = {}) {
                 w.pos.x = nx;
                 w.pos.z = nz;
             }
-            // Rise over a footbridge arch, settle back to ground after.
-            const walkerCell = currentCells.get(cellKey(colFromWorld(w.pos.x), rowFromWorld(w.pos.z)));
-            const desiredY = walkerCell?.bridgeSurface === "footbridge" ? TOP + 0.34 : TOP;
+            // Rise over a raised footbridge deck and up its bank ramps,
+            // settle back to ground after.
+            const walkerC = colFromWorld(w.pos.x), walkerR = rowFromWorld(w.pos.z);
+            const walkElev = bridgeElev.get(cellKey(walkerC, walkerR))?.walk;
+            const desiredY = walkElev
+                ? TOP + bridgeLiftAt(walkElev, w.pos.x - worldX(walkerC), w.pos.z - worldZ(walkerR))
+                    + (walkElev.kind === "deck" ? 0.34 : 0.12)
+                : TOP;
             w.pos.y += (desiredY - w.pos.y) * Math.min(1, dt * 4);
             const dx = w.target.x - w.pos.x,
                 dz = w.target.z - w.pos.z;
@@ -7600,7 +8086,7 @@ export function createGarden(canvas, opts = {}) {
         // Signals: compute the per-axis state, refresh the 3-lamp heads on change.
         const sig = axisStates(t);
         const sigKey = sig.ns + sig.ew;
-        if (sigKey !== lastSig) {
+        if (!frozen && sigKey !== lastSig) {
             lastSig = sigKey;
             for (const lt of trafficLights) setTrafficLight(lt, sig);
         }
@@ -7608,7 +8094,7 @@ export function createGarden(canvas, opts = {}) {
         // crossings have a train on/entering them (cars hold for the train).
         const occ = new Map();
         const trainAtCrossing = new Set();
-        for (const v of vehicleSprites) {
+        if (!frozen) for (const v of vehicleSprites) {
             const s = vehicleState.get(v.id);
             if (!s) continue;
             if (v.code !== "traincar") occ.set(cellKey(s.c, s.r), dirKey(s.eout));
@@ -7619,7 +8105,7 @@ export function createGarden(canvas, opts = {}) {
             }
         }
         // Crossing signals: flash the lamps + lower both boom gates when a train is near.
-        for (const cs of crossingSignals) {
+        if (!frozen) for (const cs of crossingSignals) {
             const active = trainAtCrossing.has(cs.key);
             const flash = Math.sin(t * 8) > 0;
             cs.lamps.forEach((l, k) => {
@@ -7630,7 +8116,7 @@ export function createGarden(canvas, opts = {}) {
                 gate.rotation.x += (targetA - gate.rotation.x) * Math.min(1, dt * 4);
             }
         }
-        for (const l of runwayLights) {
+        if (!frozen) for (const l of runwayLights) {
             l.lamp.material = isNight ? (Math.sin(t * 5 + l.phase) > 0 ? PAL.runwayLight : PAL.lampOff) : PAL.sockWhite;
         }
 
@@ -7639,8 +8125,8 @@ export function createGarden(canvas, opts = {}) {
         // behind a same-direction vehicle. Vehicles freeze while arranging. Each cell is
         // traversed edge→edge (straight=line, corner=arc, dead end=in-and-out); at a
         // junction the exit is random, never an immediate reverse unless it's a dead end.
-        const trainCarAssignments = assignTrainCars();
-        for (const v of vehicleSprites) {
+        const trainCarAssignments = frozen ? new Map() : assignTrainCars();
+        if (!frozen) for (const v of vehicleSprites) {
             const st = vehicleState.get(v.id);
             if (!st) continue;
             const surf = vehicleSurface(v.code);
@@ -7684,7 +8170,8 @@ export function createGarden(canvas, opts = {}) {
                         stopAt: null,
                         signDwell: null,
                     });
-                    v.group.position.set(pose.x, vehicleRideY(v.code), pose.z);
+                    v.group.position.set(pose.x, pose.y ?? vehicleRideY(v.code), pose.z);
+                    v.group.rotation.z = pose.pitch || 0;
                     // Smoothly rotate toward the target heading using shortest-angle
                     // interpolation so train cars turn naturally through curves.
                     const targetA = Math.atan2(-useHz, useHx);
@@ -7947,9 +8434,11 @@ export function createGarden(canvas, opts = {}) {
                 px += -hz * LANE;
                 pz += hx * LANE;
             } // cars keep right
-            v.group.position.set(px, vehicleRideY(v.code), pz);
-            v.group.rotation.y = Math.atan2(-hz, hx);
-            if (v.code === "train") recordTrainTrail(st, { x: px, z: pz, c: st.c, r: st.r, hx, hz });
+            const bridge = vehicleBridgeLift(v.code, st.c, st.r, px, pz, hx, hz);
+            const rideY = vehicleRideY(v.code) + bridge.lift;
+            v.group.position.set(px, rideY, pz);
+            v.group.rotation.set(0, Math.atan2(-hz, hx), bridge.pitch);
+            if (v.code === "train") recordTrainTrail(st, { x: px, y: rideY, z: pz, c: st.c, r: st.r, hx, hz });
 
             st.sound -= dt;
             if (st.sound <= 0) {
@@ -7962,14 +8451,17 @@ export function createGarden(canvas, opts = {}) {
         projectBubbles(t);
 
         idle += dt;
-        if (idle > 5 && pointers.size === 0 && !drag) {
+        if (!frozen && idle > 5 && pointers.size === 0 && !drag) {
             azim += 0.0012;
             applyCamera();
         }
 
         // Shadow map: static scene reuses it; moving casters refresh it at
-        // ~10fps (their shadows are soft blobs — lag is invisible).
+        // ~10fps (their shadows are soft blobs — lag is invisible). While
+        // arranging/shopping nothing ambient moves, so the map refreshes
+        // only on edit (refreshAfterEdit/buildGround set needsUpdate).
         if (
+            !frozen &&
             frameNo % 6 === 0 &&
             (vehicleSprites.length || walkers.length || squishyModels.length || attractionModels.length)
         )
@@ -8113,6 +8605,7 @@ export function createGarden(canvas, opts = {}) {
         cancelSquishPress(false);
         cancelAnimationFrame(raf);
         ro.disconnect();
+        io?.disconnect();
         canvas.removeEventListener("pointerdown", onDown);
         canvas.removeEventListener("pointermove", onMove);
         canvas.removeEventListener("pointerup", onUp);
@@ -8145,6 +8638,7 @@ export function createGarden(canvas, opts = {}) {
         setTheme,
         setHoliday,
         setArrangeMode,
+        setShopOpen,
         beginPlaceFromTray,
         armPlaceFromTray,
         cancelPendingPlace,

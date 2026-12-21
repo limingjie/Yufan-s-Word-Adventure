@@ -1457,7 +1457,7 @@ export async function render(container, visitId = null) {
 
     // ── Shop drawer ─────────────────────────────────────────────────────────
     const drawer = document.getElementById("shopDrawer");
-    const closeShop = () => { drawer.style.display = "none"; };
+    const closeShop = () => { drawer.style.display = "none"; controller?.setShopOpen?.(false); };
     // Click/tap in the garden or on toolbar/nav controls hides the shop;
     // clicks inside the sheet (and the Shop button itself) do not. A drag
     // orbit starting outside also closes it on pointerdown — the sheet
@@ -1470,6 +1470,7 @@ export async function render(container, visitId = null) {
     }, true);
     document.getElementById("shopBtn")?.addEventListener("click", () => {
         drawer.style.display = drawer.style.display === "none" ? "block" : "none";
+        controller?.setShopOpen?.(drawer.style.display === "block");
         if (drawer.style.display === "block") {
             controller?.cancelSetCenterMode();
             renderShop();
@@ -1584,9 +1585,7 @@ export async function render(container, visitId = null) {
             inp.setSelectionRange(inp.value.length, inp.value.length);
         }
         drawer.querySelector("#shopHelpBtn")?.addEventListener("click", () => showContextHelp("shop"));
-        drawer.querySelector("#shopClose").addEventListener("click", () => {
-            drawer.style.display = "none";
-        });
+        drawer.querySelector("#shopClose").addEventListener("click", closeShop);
         drawer.querySelector("#shopSearch").addEventListener("input", (e) => {
             shopQuery = e.target.value;
             renderShop();

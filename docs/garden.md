@@ -52,16 +52,28 @@ plants on a ~55×55 field; building every block/plant/detail as its own mesh
 was ~24k meshes / ~39k draw calls and lost the WebGL context on place/move.
 The scene is now layered: ground (blocks, cushions, decor, connecting tiles)
 and word plants are collapsed into `InstancedMesh` buckets by
-geometry+material (plant sway/bob runs in the vertex shader; taps raycast one
-invisible instanced hit-proxy), while placed items stay individual groups.
+geometry+material (plant sway/bob runs in the vertex shader; taps pick plants
+by cell lookup along the ray, items by a spatially filtered raycast), while
+placed items stay individual groups.
 `buildLayout()` (full) runs on load — plants accumulate in rAF slices with a
 "Growing plants…" note — and edits go through `refreshAfterEdit()`: only the
 ground layer (surface/network edits) and/or the one edited item rebuild;
 plants are never touched by item edits, and `growPlant` swaps a single plant.
-Plants/grass decor/tile detail don't cast shadows; the shadow map re-renders
-only on layout change or ~10fps while movers animate. Touch devices get no
-MSAA, pixel ratio 1.25 (1.0 for fields over ~2,500 cells), PCF shadows at
-1024, and a ~30fps cap while idle.
+Edit work is gated by `gardenEditPlan()` (pure, unit-tested): the holiday
+layer rebuilds only on a bounds change or a building/cottage/lamp/round-tree
+edit (not on road/tile/pond placement), crosswalk reconcile runs only on
+road/crosswalk/roundabout edits, vehicles re-anchor only when their own
+network changed, and night-glow applies only to freshly built groups.
+Crosswalk/animal reconcile share one `computeCells()` map instead of one per
+crosswalk/animal. Grass cushion/decor templates are cached across ground
+rebuilds. Plants/grass decor/tile detail don't cast shadows; the shadow map
+re-renders only on layout change or ~10fps while movers animate (edit-only
+while arranging/shopping). Touch devices get no MSAA, pixel ratio 1.25 (1.0
+for fields over ~2,500 cells), PCF shadows at 1024, and a ~30fps cap while
+idle, arranging, or shopping (ambient animation freezes in Arrange/shop;
+camera, drag preview, arrival bounce and particles stay live). Rendering
+pauses entirely when the tab is hidden or the canvas is offscreen
+(`IntersectionObserver`).
 
 ## Ground surface, elevated track, and occupant
 
@@ -70,7 +82,7 @@ Each block has one **ground surface** (`grass` default · `road` · `trail` · `
 vehicle(`car`/`bike`/`bus`/`train`/`monorailtrain`/`traincar`/`privatejet`/`ferry`) · `structure` · `animal`). A **car/bike/bus needs a road** under it, a **train
 needs a rail**, a **monorail train needs monorail track**, and a **private jet needs runway**; a plant only grows on grass — so a plant must be **moved before**
 its block can become track/fence. `computeCells(skipRef)` derives the occupancy
-map for validation/render. Elevated **Monorail Track / Monorail Bridge** can overlay road and rail ground surfaces without replacing their vehicle routes; monorail routing is stored separately from the ground surface. **Bridges are overlay decks, not ground surfaces:** Road Bridge, Rail Bridge, Monorail Bridge and the 2×1 Stone Footbridge are placed **on ocean blocks** (`cell.bridgeSurface`, ocean stays `cell.surface`), deck and markings at road height so both banks line up, piers dropping into the water; removing a bridge leaves the ocean. Legacy bridges placed on grass beside ocean still render/route, and ocean can be laid under them to convert them. No schema change — overlay is two `garden_items` rows sharing a cell, like monorail-over-road and crosswalk-over-road. Other ground surfaces remain exclusive — road, rail and
+map for validation/render. Elevated **Monorail Track / Monorail Bridge** can overlay road and rail ground surfaces without replacing their vehicle routes; monorail routing is stored separately from the ground surface. **Bridges are overlay decks, not ground surfaces:** Road Bridge, Rail Bridge, Monorail Bridge and the 2×1 Stone Footbridge are placed **on ocean blocks** (`cell.bridgeSurface`, ocean stays `cell.surface`); removing a bridge leaves the ocean. **Every deck is raised** (`BRIDGE_DECK_LIFT` = 1.1 above its normal height, `bridgeElevation()` in `garden3d.js`) on corner piers (outside both the boat channel and the vehicle lane), so boats/ferries sail under all bridge types. The connecting road/rail/trail/sidewalk/monorail on each bank **ramps up to the deck** — over two approach cells when the approach runs straight, otherwise over the single bank cell — and vehicles, train cars and walkers follow the same elevation map (height + pitch), so motion and geometry never disagree. Legacy bridges placed on grass beside ocean still render/route, and ocean can be laid under them to convert them. No schema change — overlay is two `garden_items` rows sharing a cell, like monorail-over-road and crosswalk-over-road. Other ground surfaces remain exclusive — road, rail and
 fence never share a cell; the **`crossing` tile** is its own surface that *both*
 networks treat as drivable (cars/buses: road+crossing; trains: rail+crossing; jets: runway only — see
 `carries()`). **Crosswalks are a road overlay**: zebra markings sit on top of a road
@@ -144,7 +156,7 @@ onto chosen blocks:
   of at least 10 runway blocks** (`runwayInfo`). Valid segments draw runway
   threshold/centre markings in either axis and blink edge lights at night.
 - **Ocean playset:** Ocean Blocks form the boat network, Beach Blocks mark the shoreline, and Boats
-  and Ferries sail across connected ocean cells. Road Bridges and Rail Bridges are placed on ocean blocks and join only their matching network across both banks (cars/trains cross the deck); the Stone Footbridge spans ocean/trail/sidewalk/beach and pedestrians cross it between trail/sidewalk banks. Boats sail under elevated monorail bridges but low road/rail/footbridge decks block the channel, so boats route around them. Cars may be placed on Parking Lots; each occupied parking space adds
+  and Ferries sail across connected ocean cells. Road Bridges and Rail Bridges are placed on ocean blocks and join only their matching network across both banks (cars/trains cross the deck); the Stone Footbridge spans ocean/trail/sidewalk/beach and pedestrians cross it between trail/sidewalk banks. All bridge decks are raised on corner piers, so boats and ferries sail underneath road, rail, footbridge and monorail bridges alike; bank roads/rails/trails ramp up to deck height. Cars may be placed on Parking Lots; each occupied parking space adds
   one derived coin to the wallet. Car paint is stable per purchased car (red, blue, or green).
 - **Pedestrians and crosswalks:** Pedestrians keep persisted home cells for Arrange mode and
   their fence-connected roaming area, but start on a random free Sidewalk or Trail cell each
@@ -316,7 +328,7 @@ onto chosen blocks:
   crosswalks, runway threshold bars with edge lines/lights, a fountain
   roundabout island with a flower ring, timber crossing decks, vivid
   foam-scalloped ocean/beach with shells/starfish, kerbed marked parking
-  bays, and railed timber-plank bridge decks with stone piers. Warm sunlight
+  bays, and raised railed timber-plank bridge decks on corner stone piers with ramped bank approaches. Warm sunlight
   with soft shadows. Geometry only — surfaces, adjacency, routing and
   validation are unchanged, and markings repeat per tile so seams stay flush
   at straight/corner/T/cross/end joins. Tile/decor detail reuses shared
@@ -501,16 +513,18 @@ precision at fit distance on large fields, making ground layers z-fight and
 parts vanish while orbiting. Perimeter/merged holiday meshes are not frustum
 culled (few draws, field-spanning bounds).
 
-### Zoomed-out performance (perf2)
-When the whole garden is exposed (camera distance > 45) a far-LOD tier
-applies: plant sparkles/due-drops are skipped (sway is shader-side),
-squishy and holiday animation update at half rate, shadow-map refresh
-drops to every 15 frames, and idle rendering caps at ~20fps. An adaptive
-quality governor tracks frame-time EMA while interacting and steps
-pixel ratio (x0.85/x0.7/x0.55), then shadow resolution, then fireworks
-particle/shell counts down under load, recovering automatically when
-frame times improve or the view zooms in. Close-up visuals are unchanged
-at step 0. Diagnostics: `window.__gardenPerf`.
+### Placement performance
+There is no far-LOD tier, adaptive quality governor, or `__gardenPerf`
+diagnostic (an earlier draft of this section described them; they were
+never implemented). The placement-path performance work is the edit gating
+described under Performance above: holiday rebuilds, crosswalk/animal
+reconcile, vehicle re-anchoring and night-glow are scoped to the edits that
+can actually affect them, tap picking is cell-lookup + spatially filtered
+raycast instead of a whole-garden raycast, and Arrange/shop freeze ambient
+animation at a ~30fps cap so edits get the frame budget. One visible
+trade-off: holiday ground decor is not re-scattered when a road/tile is
+placed under it, so a decor piece can briefly overlap a new tile until the
+next bounds/building/cottage/lamp/tree edit (or reload) rebuilds the layer.
 
 Shop sheet closes on any pointerdown outside it (garden canvas, toolbar, nav pad); clicks inside the sheet or on the Shop button do not close it. Shop thumbnails use bounding-sphere camera fit + `object-fit: contain` so models are never cropped.
 
