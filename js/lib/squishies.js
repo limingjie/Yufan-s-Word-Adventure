@@ -71,8 +71,18 @@ const C = {
 };
 
 // ── Small geometry helpers ───────────────────────────────────────────────────
+// Shared unit geometries: every ellipsoid previously allocated its own
+// SphereGeometry (hundreds of GPU buffers with grass decor + squishies,
+// enough to lose the WebGL context on iPad Safari). Scale via mesh.scale.
+const geoCache = new Map();
+function sharedGeo(key, make) {
+    if (!geoCache.has(key)) geoCache.set(key, make());
+    return geoCache.get(key);
+}
 function ell(THREE, g, rx, ry, rz, x, y, z, color, extra) {
-    const m = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 18), mat(THREE, color, extra));
+    const geo = sharedGeo("sphere", () => new THREE.SphereGeometry(1, 20, 14));
+    const m = new THREE.Mesh(geo, mat(THREE, color, extra));
+    m.userData.sharedGeometry = true;
     m.scale.set(rx, ry, rz);
     m.position.set(x, y, z);
     g.add(m);
@@ -85,13 +95,16 @@ function box(THREE, g, w, h, d, x, y, z, color, extra) {
     return m;
 }
 function cyl(THREE, g, rTop, rBot, h, x, y, z, color, seg = 24, extra) {
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBot, h, seg), mat(THREE, color, extra));
+    const geo = sharedGeo(`cyl:${rTop}:${rBot}:${h}:${seg}`, () => new THREE.CylinderGeometry(rTop, rBot, h, seg));
+    const m = new THREE.Mesh(geo, mat(THREE, color, extra));
+    m.userData.sharedGeometry = true;
     m.position.set(x, y, z);
     g.add(m);
     return m;
 }
 // Rounded box via extruded rounded-rect shape with bevel — the squishy staple.
 function roundedBox(THREE, g, w, h, d, r, x, y, z, color, extra) {
+    r = Math.min(r, w / 2 - 0.001, h / 2 - 0.001, d / 2 - 0.001);
     const s = new THREE.Shape();
     const hw = w / 2 - r,
         hh = h / 2 - r;
@@ -119,13 +132,17 @@ function roundedBox(THREE, g, w, h, d, r, x, y, z, color, extra) {
     return m;
 }
 function cone(THREE, g, r, h, x, y, z, color, seg = 20) {
-    const m = new THREE.Mesh(new THREE.ConeGeometry(r, h, seg), mat(THREE, color));
+    const geo = sharedGeo(`cone:${r}:${h}:${seg}`, () => new THREE.ConeGeometry(r, h, seg));
+    const m = new THREE.Mesh(geo, mat(THREE, color));
+    m.userData.sharedGeometry = true;
     m.position.set(x, y, z);
     g.add(m);
     return m;
 }
 function torus(THREE, g, radius, tube, arc, x, y, z, color, extra) {
-    const m = new THREE.Mesh(new THREE.TorusGeometry(radius, tube, 10, 24, arc), mat(THREE, color, extra));
+    const geo = sharedGeo(`torus:${radius}:${tube}:${arc}`, () => new THREE.TorusGeometry(radius, tube, 10, 24, arc));
+    const m = new THREE.Mesh(geo, mat(THREE, color, extra));
+    m.userData.sharedGeometry = true;
     m.position.set(x, y, z);
     g.add(m);
     return m;

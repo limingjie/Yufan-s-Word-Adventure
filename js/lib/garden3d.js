@@ -111,7 +111,21 @@ export function createGarden(canvas, opts = {}) {
     let arrange = false;
 
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // iPad Safari loses the WebGL context under GPU memory pressure
+    // (getShaderInfoLog returns null -> Three.js throws). Cap the
+    // drawing buffer harder on touch devices.
+    const coarse = window.matchMedia?.("(pointer: coarse)").matches;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, coarse ? 1.5 : 2));
+    canvas.addEventListener("webglcontextlost", (e) => {
+        e.preventDefault();
+        try { cancelAnimationFrame(raf); } catch {}
+        const note = document.createElement("div");
+        note.textContent = "Garden graphics paused — tap to reload";
+        note.style.cssText =
+            "position:absolute;inset:auto 1rem 1rem 1rem;padding:.7rem;background:#fff8;border-radius:.7rem;text-align:center;cursor:pointer;z-index:5";
+        note.onclick = () => location.reload();
+        canvas.parentElement?.appendChild(note);
+    });
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
@@ -5476,6 +5490,9 @@ export function createGarden(canvas, opts = {}) {
         texCache.forEach((tx) => tx.dispose());
         labelTextureCache.forEach((tx) => tx.dispose());
         renderer.dispose();
+        // Free the context slot: Safari caps live WebGL contexts and SPA
+        // revisits otherwise accumulate them until creation fails.
+        renderer.forceContextLoss?.();
     }
 
     return {
