@@ -1,6 +1,7 @@
 import { getCurrentProfile, isAuthenticated, getUserRole, onAuthStateChanged, logout } from './auth.js';
 import { AUTH_LINK_TYPE } from './supabase.js';
 import { showEarnHelp } from './lib/help.js';
+import { showLoading } from './lib/loading.js';
 
 let currentRoute = null;
 
@@ -125,6 +126,17 @@ async function renderPage(route) {
             return;
         }
 
+        const MAIN_LOADING = {
+            '/learner/home': 'Loading your missions…', '/learner/words': 'Loading your words…',
+            '/learner/add-word': 'Loading your words…', '/learner/library': 'Loading the library…',
+            '/learner/leaderboard': 'Loading everyone’s progress…', '/parent/leaderboard': 'Loading everyone’s progress…',
+            '/learner/garden': 'Growing your garden…', '/parent/dashboard': 'Loading dashboard…',
+        };
+        if (MAIN_LOADING[route]) {
+            showLoading(content, { label: MAIN_LOADING[route],
+                variant: route === '/learner/garden' ? 'garden' : 'cards',
+                onRetry: () => renderPage(route) });
+        }
         const loader = ROUTES[route];
         if (loader) {
             const { render } = await loader();
@@ -153,7 +165,7 @@ function renderNavbar(profile) {
     if (!profile) return;
 
     // Review and Awards have no nav tab on purpose: reviews are reached from the
-    // Home missions / Garden, and Awards from the Home header medal chip.
+    // Home missions / Garden, and Awards from the Home medal chip / avatar menu.
     // Library earned a tab (2026-12-20, Mingjie): 57 packs crowded Home.
     const links = profile.role === 'parent'
         ? [{ href: '/parent/dashboard', label: 'Dashboard' }, { href: '/parent/words', label: 'Word Lists' }, { href: '/parent/activity', label: 'Activity' }, { href: '/parent/leaderboard', label: 'Leaderboard' }]
@@ -198,6 +210,7 @@ function renderNavbar(profile) {
                             <span><strong>${profile.display_name}</strong><small>${roleLabel}</small></span>
                         </div>
                         <a role="menuitem" href="#${settingsHref}" data-section="profileCard">👤 Profile</a>
+                        ${profile.role === 'learner' ? '<a role="menuitem" href="#/learner/achievements">🏅 Awards</a>' : ''}
                         <a role="menuitem" href="#${settingsHref}" data-section="">⚙️ Settings</a>
                         <a role="menuitem" href="#${settingsHref}" data-section="privacyCard">🔒 Privacy</a>
                         <a role="menuitem" href="#${settingsHref}" data-section="pronCard">🔊 Pronunciation</a>

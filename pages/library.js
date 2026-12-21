@@ -5,9 +5,10 @@ import { mountWordLibrary } from "../js/lib/library-ui.js";
 import { ALL_PACKS } from "../js/lib/topics.js";
 import { loadCustomPacks } from "../js/lib/custom-packs.js";
 import { loadCachedCommunityPacks } from "../js/lib/community-packs.js";
+import { showLoading } from "../js/lib/loading.js";
 
 export async function render(container) {
-    container.innerHTML = `<div class="empty-state"><div class="empty-icon">⏳</div><p>Loading…</p></div>`;
+    showLoading(container, { label: "Loading the library…", onRetry: () => render(container) });
     const [user, settings] = await Promise.all([getCurrentUser(), getLearnerSettings()]);
     const daily = await getDailyProgress(user?.id, settings);
     const allPacks = [...loadCachedCommunityPacks(user?.id), ...loadCustomPacks(user?.id), ...ALL_PACKS];

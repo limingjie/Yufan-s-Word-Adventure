@@ -33,12 +33,14 @@
 //   opts.onPlantMoved(wordId,col,row)       a plant was dragged to a new block
 //   opts.onSelectItem(id|null)              a placed item was selected/deselected
 //   opts.onInvalidDrop(reason)              a drop was rejected (show a hint)
+//   opts.onItemPlaced(id, code)             a tray item was newly placed
+//                                           (drag drop or Place-now tap)
 
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/+esm";
 
 import { masteryEmoji } from "./srs.js";
 import { SHOP } from "./coins.js";
-import { creatureSound, vehicleSound, squishySound } from "./audio.js";
+import { creatureSound, vehicleSound, squishySound, placementSound } from "./audio.js";
 import { buildGrassCushion, buildGrassDecoration, buildSquishy, formatBunVariant, parseBunVariant } from "./squishies.js?v=bun1";
 
 const PHRASES = ["Great!", "Yay!", "Nice!", "Wow!", "Bloom! 🌸", "Keep going!", "Lovely!", "Hello! 👋", "So pretty!"];
@@ -122,12 +124,13 @@ export function createGarden(canvas, opts = {}) {
         plantMoved: opts.onPlantMoved || (() => {}),
         selectItem: opts.onSelectItem || (() => {}),
         invalidDrop: opts.onInvalidDrop || (() => {}),
+        itemPlaced: opts.onItemPlaced || (() => {}),
         setCenterMode: opts.onSetCenterModeChange || (() => {}),
     };
     let isNight = !!opts.night;
     let holidayName = opts.holiday || null; // seasonal decor overlay (free)
-    let borderPhaseMats = []; // 8 phase materials for border chase lights
-    let borderHaloMat = null;
+    let borderPhaseMats = []; // 16 phase materials for border chase lights
+    let borderHaloMats = []; // phase-synced halo materials (same phases)
     const holidaySunlight = opts.sunlight || 0;
     let isWarm = !!opts.warm;
     let arrange = false;
@@ -2624,9 +2627,12 @@ export function createGarden(canvas, opts = {}) {
     }
 
     // ── Holiday border chasing lights ─────────────────────────────────────
-    // Perimeter string around the land edge: instanced bulbs in 8 phase
-    // groups (one material each) so a chase wave runs around the border
-    // with ~8 draw calls for bulbs regardless of field size. Shape and
+    // Perimeter string around the land edge: instanced bulbs in 16 phase
+    // groups (one material each) so a smooth chase wave + colour wave +
+    // twinkle runs around the border with ~16 draw calls for bulbs
+    // regardless of field size. Only material colours/opacity update per
+    // frame (no matrix/instance uploads), so it is perf-safe on iPad.
+    // Shape and
     // palette swap per holiday; visual overlay only, never blocks cells.
     function borderBulbGeometry(name) {
         if (name === "valentine") {
@@ -2662,60 +2668,90 @@ export function createGarden(canvas, opts = {}) {
     };
     function buildBorderLights(name, tier) {
         borderPhaseMats = [];
-        borderHaloMat = null;
+        borderHaloMats = [];
         const x0 = worldX(B.minC - PAD) - 0.5, x1 = worldX(B.maxC + PAD) + 0.5;
         const z0 = worldZ(B.minR - PAD) - 0.5, z1 = worldZ(B.maxR + PAD) + 0.5;
         const w = x1 - x0, d = z1 - z0;
         const perim = 2 * (w + d);
-        // Density grows with tier; hard cap keeps 55x55 (~220 cells) at
-        // ~110 bulbs (every 2 cells) and huge fields bounded.
-        let spacing = tier >= 3 ? 2 : 3;
-        while (perim / spacing > 160) spacing += 0.5;
-        const count = Math.max(12, Math.floor(perim / spacing));
-        const postEvery = Math.max(3, Math.round(8 / spacing)); // posts ~8 cells
+        // Per-side layout (not one global perimeter walk): each side is
+        // split into ~6-cell post spans that land exactly on the corners,
+        // so the wire never cuts a corner and posts always anchor spans.
+        // Bulbs sit at half-step offsets inside each span, giving even
+        // spacing across posts too. Target ~1.25 cells between bulbs,
+        // capped so huge fields stay bounded.
+        let spacing = tier >= 3 ? 1.1 : 1.25;
+        while (perim / spacing > 240) spacing += 0.1;
         const postH = 1.05 + tier * 0.09;
-        const bulbScale = 0.85 + tier * 0.14;
-        const posAt = (dist) => {
-            let t = ((dist % perim) + perim) % perim;
-            if (t < w) return [x0 + t, z0, 0];
-            t -= w; if (t < d) return [x1, z0 + t, Math.PI / 2];
-            t -= d; if (t < w) return [x1 - t, z1, Math.PI];
-            t -= w; return [x0, z1 - t, -Math.PI / 2];
-        };
-        const bulbs = [];
-        for (let i = 0; i < count; i++) {
-            const dist = (i / count) * perim;
-            const [x, z, ry] = posAt(dist);
-            // Sag between posts.
-            const seg = (i % postEvery) / postEvery;
-            const y = TOP + postH - Math.sin(seg * Math.PI) * 0.16 - 0.1;
-            bulbs.push({ x, y, z, ry, phase: i % 8, i });
+        const bulbScale = 1.08 + tier * 0.1;
+        const sag = 0.15;
+        const wireYAt = (t) => TOP + postH - Math.sin(t * Math.PI) * sag;
+        const corners = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+        const sideRy = [0, Math.PI / 2, Math.PI, -Math.PI / 2];
+        const bulbs = [], postList = [], wirePts = [];
+        let bulbI = 0;
+        for (let side = 0; side < 4; side++) {
+            const [ax, az] = corners[side];
+            const [bx, bz] = corners[(side + 1) % 4];
+            const len = Math.hypot(bx - ax, bz - az);
+            const segs = Math.max(1, Math.round(len / 6));
+            const span = len / segs;
+            const perSeg = Math.max(3, Math.round(span / spacing));
+            for (let segI = 0; segI < segs; segI++) {
+                const t0 = segI / segs, t1 = (segI + 1) / segs;
+                const sx = ax + (bx - ax) * t0, sz = az + (bz - az) * t0;
+                const ex = ax + (bx - ax) * t1, ez = az + (bz - az) * t1;
+                postList.push({ x: sx, z: sz, ry: sideRy[side], corner: segI === 0 });
+                // Wire samples include the exact span start (corner/post);
+                // the span end is the next span's start, so the loop is
+                // continuous with sharp, anchored corners.
+                const samples = Math.max(8, Math.round(span * 2));
+                for (let j = 0; j < samples; j++) {
+                    const t = j / samples;
+                    wirePts.push(new THREE.Vector3(
+                        sx + (ex - sx) * t, wireYAt(t), sz + (ez - sz) * t));
+                }
+                for (let j = 0; j < perSeg; j++) {
+                    const t = (j + 0.5) / perSeg;
+                    const wireY = wireYAt(t);
+                    bulbs.push({
+                        x: sx + (ex - sx) * t, z: sz + (ez - sz) * t,
+                        y: wireY - 0.05 - 0.15 * bulbScale, wireY,
+                        ry: sideRy[side], phase: bulbI % 16, i: bulbI++,
+                    });
+                }
+            }
         }
+        wirePts.push(wirePts[0].clone()); // close loop at first corner
+        const actualSpacing = perim / Math.max(1, bulbs.length);
         const group = new THREE.Group();
-        // Wire: one sagging line loop through bulb tops.
-        const wirePts = [];
-        for (let i = 0; i <= count * 2; i++) {
-            const dist = (i / (count * 2)) * perim;
-            const [x, z] = posAt(dist);
-            const seg = ((dist / spacing) % postEvery) / postEvery;
-            wirePts.push(new THREE.Vector3(x, TOP + postH - Math.sin(seg * Math.PI) * 0.16, z));
-        }
-        const wireMat = new THREE.LineBasicMaterial({ color: 0x3a3f4a, transparent: true, opacity: 0.75 });
-        const wire = new THREE.Line(new THREE.BufferGeometry().setFromPoints(wirePts), wireMat);
-        wire.userData.labelMaterial = true;
-        wire.userData.noMerge = true;
-        wire.frustumCulled = false; // spans whole perimeter; bounds at origin would cull it
-        group.add(wire);
-        // Posts (instanced) + holiday post tops (star / cap / leaf…).
-        const postIdx = bulbs.filter((b) => b.i % postEvery === 0);
-        const postGeo = new THREE.CylinderGeometry(0.035, 0.05, postH, 8);
-        const postMat = name === "lunar" ? PAL.holRedDk : name === "halloween" ? PAL.holPurple
-            : name === "christmas" ? PAL.holGreenDk : PAL.trunk;
-        const posts = new THREE.InstancedMesh(postGeo, postMat, postIdx.length);
+        // Wire: solid instanced cylinders between sample points (a 1px
+        // Line read as broken/sparse), one draw call, exact corners.
+        const wireGeo = new THREE.CylinderGeometry(0.016, 0.016, 1, 5);
+        const wireMat = new THREE.MeshBasicMaterial({ color: 0x3a3f4a });
+        const wire = new THREE.InstancedMesh(wireGeo, wireMat, wirePts.length - 1);
         const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
         const v = new THREE.Vector3(), sc = new THREE.Vector3(1, 1, 1);
-        postIdx.forEach((b, i) => {
-            m4.compose(v.set(b.x, TOP + postH / 2, b.z), q.identity(), sc);
+        const up = new THREE.Vector3(0, 1, 0), dir = new THREE.Vector3(), mid = new THREE.Vector3();
+        for (let i = 0; i < wirePts.length - 1; i++) {
+            dir.subVectors(wirePts[i + 1], wirePts[i]);
+            const segLen = dir.length();
+            q.setFromUnitVectors(up, dir.normalize());
+            mid.addVectors(wirePts[i], wirePts[i + 1]).multiplyScalar(0.5);
+            m4.compose(mid, q, sc.set(1, segLen, 1));
+            wire.setMatrixAt(i, m4);
+        }
+        wire.userData.noMerge = true;
+        wire.userData.labelMaterial = true; // dispose wire material on rebuild
+        wire.frustumCulled = false; // spans whole perimeter
+        group.add(wire);
+        // Posts at every span boundary, corners included (thicker).
+        const postGeo = new THREE.CylinderGeometry(0.04, 0.055, postH, 8);
+        const postMat = name === "lunar" ? PAL.holRedDk : name === "halloween" ? PAL.holPurple
+            : name === "christmas" ? PAL.holGreenDk : PAL.trunk;
+        const posts = new THREE.InstancedMesh(postGeo, postMat, postList.length);
+        postList.forEach((b, i) => {
+            const thick = b.corner ? 1.5 : 1;
+            m4.compose(v.set(b.x, TOP + postH / 2, b.z), q.identity(), sc.set(thick, 1, thick));
             posts.setMatrixAt(i, m4);
         });
         posts.userData.noMerge = true;
@@ -2724,20 +2760,33 @@ export function createGarden(canvas, opts = {}) {
         const topGeo = name === "christmas" ? new THREE.OctahedronGeometry(0.13)
             : name === "lunar" ? new THREE.CylinderGeometry(0.11, 0.11, 0.06, 10)
             : new THREE.SphereGeometry(0.085, 10, 8);
-        const tops = new THREE.InstancedMesh(topGeo, PAL.holGold, postIdx.length);
-        postIdx.forEach((b, i) => {
+        const tops = new THREE.InstancedMesh(topGeo, PAL.holGold, postList.length);
+        postList.forEach((b, i) => {
+            const s2 = b.corner ? 1.4 : 1;
             e.set(0, b.ry, 0); q.setFromEuler(e);
-            m4.compose(v.set(b.x, TOP + postH + 0.08, b.z), q, sc);
+            m4.compose(v.set(b.x, TOP + postH + 0.04, b.z), q, sc.set(s2, s2, s2));
             tops.setMatrixAt(i, m4);
         });
         tops.userData.noMerge = true;
         tops.frustumCulled = false;
         group.add(tops);
-        // Bulbs: 8 phase InstancedMeshes, per-instance palette colours.
+        // Sockets: short stem from wire down to each bulb top, so bulbs
+        // visibly hang on the wire instead of floating near it.
+        const socketGeo = new THREE.CylinderGeometry(0.035, 0.045, 0.14, 8);
+        const sockets = new THREE.InstancedMesh(socketGeo, PAL.trunk, bulbs.length);
+        bulbs.forEach((b, i) => {
+            m4.compose(v.set(b.x, b.wireY - 0.05, b.z), q.identity(),
+                sc.set(bulbScale, 1, bulbScale));
+            sockets.setMatrixAt(i, m4);
+        });
+        sockets.userData.noMerge = true;
+        sockets.frustumCulled = false;
+        group.add(sockets);
+        // Bulbs: 16 phase InstancedMeshes, per-instance palette colours.
         const palette = (BORDER_PALETTES[name] || BORDER_PALETTES.christmas)
             .map((c) => new THREE.Color(c));
         const bulbGeo = borderBulbGeometry(name);
-        for (let phase = 0; phase < 8; phase++) {
+        for (let phase = 0; phase < 16; phase++) {
             const mine = bulbs.filter((b) => b.phase === phase);
             if (!mine.length) continue;
             const mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -2774,22 +2823,31 @@ export function createGarden(canvas, opts = {}) {
             caps.frustumCulled = false;
             group.add(caps);
         }
-        // Soft halo (one additive instanced mesh, capped, night glow).
-        borderHaloMat = new THREE.MeshBasicMaterial({
-            color: 0xffe9b0, transparent: true, opacity: 0.1,
-            depthWrite: false, blending: THREE.AdditiveBlending,
-        });
-        const halo = new THREE.InstancedMesh(new THREE.SphereGeometry(0.3, 10, 8), borderHaloMat, bulbs.length);
-        bulbs.forEach((b, i) => {
-            m4.compose(v.set(b.x, b.y, b.z), q.identity(), sc.set(bulbScale, bulbScale, bulbScale));
-            halo.setMatrixAt(i, m4);
-        });
-        halo.userData.noMerge = true;
-        halo.userData.labelMaterial = true;
-        halo.frustumCulled = false;
-        group.add(halo);
+        // Soft halo: additive instanced meshes split by the same 16
+        // phases, so the glow chases around with the bulbs (opacity per
+        // phase material, no per-instance updates).
+        const haloGeo = new THREE.SphereGeometry(0.24, 10, 8);
+        for (let phase = 0; phase < 16; phase++) {
+            const mine = bulbs.filter((b) => b.phase === phase);
+            if (!mine.length) continue;
+            const hmat = new THREE.MeshBasicMaterial({
+                color: 0xffe9b0, transparent: true, opacity: 0.08,
+                depthWrite: false, blending: THREE.AdditiveBlending,
+            });
+            hmat.userData.borderPhase = phase;
+            borderHaloMats.push(hmat);
+            const halo = new THREE.InstancedMesh(haloGeo, hmat, mine.length);
+            mine.forEach((b, i) => {
+                m4.compose(v.set(b.x, b.y, b.z), q.identity(), sc.set(bulbScale, bulbScale, bulbScale));
+                halo.setMatrixAt(i, m4);
+            });
+            halo.userData.noMerge = true;
+            halo.userData.labelMaterial = true;
+            halo.frustumCulled = false;
+            group.add(halo);
+        }
         holidayLayer.add(group);
-        return { bulbs: bulbs.length, posts: postIdx.length, spacing };
+        return { bulbs: bulbs.length, posts: postList.length, spacing: actualSpacing };
     }
     function buildHoliday() {
         disposeGroup(holidayLayer);
@@ -2797,7 +2855,7 @@ export function createGarden(canvas, opts = {}) {
         scene.add(holidayLayer);
         holidayAnim = [];
         borderPhaseMats = [];
-        borderHaloMat = null;
+        borderHaloMats = [];
         if (!holidayName) return;
         const name = holidayName;
         // Award scaling: decor grows with the garden (plants / Sunlight).
@@ -6385,7 +6443,7 @@ export function createGarden(canvas, opts = {}) {
         highlight.scale.set(width, 1, depth);
     }
     function endDrag(commit) {
-        if (!drag) return;
+        if (!drag) return false;
         const d = drag;
         drag = null;
         if (ghost) {
@@ -6395,14 +6453,14 @@ export function createGarden(canvas, opts = {}) {
             ghost = null;
         }
         highlight.visible = false;
-        if (!commit || !d.cell) return;
+        if (!commit || !d.cell) return false;
         const skip = d.mode === "move" ? d.wordId || d.id : null;
         const code = d.code || placedItems.find((it) => it.id === d.id)?.code;
         const rotation = Number(d.rotation ?? placedItems.find((it) => it.id === d.id)?.rotation ?? 0);
         const v = validPlacement(d.kind, d.cell.col, d.cell.row, skip, code, rotation, d.cachedCells);
         if (!v.ok) {
             cb.invalidDrop(v.reason);
-            return;
+            return false;
         }
         if (d.kind === "plant" || d.wordId) {
             const p = plantsModel.get(d.wordId);
@@ -6417,9 +6475,10 @@ export function createGarden(canvas, opts = {}) {
             if (prevB.minC !== B.minC || prevB.maxC !== B.maxC || prevB.minR !== B.minR || prevB.maxR !== B.maxR) {
                 applyQuality();
                 buildGround();
+                buildHoliday(); // land grew/shrank: border lights follow new edge
             }
             renderer.shadowMap.needsUpdate = true;
-            return;
+            return true;
         }
         let changed = null;
         if (d.mode === "new") {
@@ -6443,12 +6502,89 @@ export function createGarden(canvas, opts = {}) {
         }
         rehomeBlockedAnimals();
         refreshAfterEdit(changed);
+        if (d.mode === "new" && changed) {
+            arrivalDelight(changed);
+            cb.itemPlaced(changed.id, changed.code);
+        }
+        return true;
+    }
+
+    // ── Garden arrival delight (#4.2) ────────────────────────────────────────
+    // A newly placed item lands with a small squash bounce + sparkle +
+    // soft pop. Squishies reuse their spring (state.squash, like a tap);
+    // buildings/vehicles/decor get a generic scale squash on their group;
+    // surface tiles have no group, so sparkle + pop only. Reduced motion
+    // skips the bounce/sparkle; the pop respects the Sounds toggle.
+    let arrivals = []; // { group, base:THREE.Vector3, t }
+    function arrivalDelight(it) {
+        if (!it || it.col == null) return;
+        placementSound();
+        if (reducedMotion) return;
+        const [fw, fd] = footprintSize(it.code, it.rotation || 0);
+        const x = worldX(it.col) - (fw % 2 === 0 ? SP / 2 : 0);
+        const z = worldZ(it.row) - (fd % 2 === 0 ? SP / 2 : 0);
+        const squishy = isSquishy(it.code);
+        spawnParticles(x, TOP + 0.9, z, ["✨", "💗", "⭐"], squishy ? 9 : 6, 0.7, 0.8, 0.85);
+        if (squishy) {
+            const entry = squishyModels.find((m) => m.id === it.id);
+            if (entry) {
+                entry.state.squash = entry.big ? SQUISH.tapSquash.big : SQUISH.tapSquash.small;
+                entry.state.vel = 0;
+                entry.state.asleep = false;
+                entry.state.lastTouch = gardenTime;
+            }
+            return;
+        }
+        const group = itemGroups.get(it.id);
+        if (group) {
+            arrivals = arrivals.filter((a) => a.group !== group);
+            arrivals.push({ group, base: group.scale.clone(), t: 0 });
+        }
+    }
+    function updateArrivals(dt) {
+        if (!arrivals.length) return;
+        arrivals = arrivals.filter((a) => {
+            if (!a.group.parent) return false; // rebuilt/removed mid-bounce
+            a.t += dt / 0.55;
+            if (a.t >= 1) {
+                a.group.scale.copy(a.base);
+                return false;
+            }
+            // Squash on landing, overshoot into a stretch, settle.
+            const k = Math.sin(a.t * Math.PI * 2.2) * (1 - a.t);
+            a.group.scale.set(
+                a.base.x * (1 + k * 0.07),
+                a.base.y * (1 - k * 0.14),
+                a.base.z * (1 + k * 0.07),
+            );
+            return true;
+        });
+        renderer.shadowMap.needsUpdate = true;
+    }
+
+    // ── Place now: tap-to-place (#3a) ────────────────────────────────────────
+    // Shop "Place now" arms one tray item; the next tap on a square places
+    // it (dragging still orbits, an invalid square keeps it armed with the
+    // usual hint). The page owns the tray UI/hint and mirrors this state.
+    let pendingPlace = null; // { code, id, paint }
+    function armPlaceFromTray(code, id, paint = null) {
+        if (!arrange) return false;
+        pendingPlace = { code, id, paint };
+        return true;
+    }
+    function cancelPendingPlace() {
+        pendingPlace = null;
+    }
+    function selectItem(id) {
+        selectedId = id || null;
+        cb.selectItem(selectedId);
     }
 
     // Tray → place a freshly-bought (or any unplaced) item. Page calls this on
     // pointerdown of a tray chip; we follow the pointer via window listeners.
     function beginPlaceFromTray(code, id, ev, paint = null) {
         if (!arrange) return;
+        pendingPlace = null; // a drag supersedes an armed tap-to-place
         startDrag({ mode: "new", code, kind: kindOf(code), id, cell: null, moved: true, paint }, SHOP[code]?.icon || "❓");
         const move = (e) => dragTo(e.clientX, e.clientY);
         const up = (e) => {
@@ -6476,6 +6612,7 @@ export function createGarden(canvas, opts = {}) {
         if (arrange) parkMoversForArrange();
         if (!arrange) {
             endDrag(false);
+            pendingPlace = null;
             selectedId = null;
             cb.selectItem(null);
         }
@@ -6497,12 +6634,14 @@ export function createGarden(canvas, opts = {}) {
         placedItems.push(it);
         assignStructureHomes();
         refreshAfterEdit(it);
+        arrivalDelight(it);
     }
     function addAnimal(id, code) {
         const it = { id, code, col: null, row: null, rotation: 0 };
         placedItems.push(it);
         assignAnimalHomes();
         refreshAfterEdit(it);
+        arrivalDelight(it); // sparkle + pop at its new home (no group squash)
     }
     function setCarColor(id, paint) {
         const it = placedItems.find((p) => p.id === id);
@@ -6788,7 +6927,7 @@ export function createGarden(canvas, opts = {}) {
         // Try the sprite first (good for roaming vehicles), then fall back to the
         // block cell under the finger — a big, reliable target — so plants and
         // structures (incl. the pond, which has no sprite) are easy to grab.
-        if (arrange && pointers.size === 1 && !drag) {
+        if (arrange && pointers.size === 1 && !drag && !pendingPlace) {
             const ent = entityAt(e.clientX, e.clientY);
             let grab = null;
             if (ent?.wordId) grab = { kind: "plant", wordId: ent.wordId };
@@ -6908,7 +7047,22 @@ export function createGarden(canvas, opts = {}) {
                 pickViewCenter(e.clientX, e.clientY);
                 return;
             }
-            if (arrange) {
+            if (arrange && pendingPlace) {
+                const cell = cellAt(e.clientX, e.clientY);
+                if (cell) {
+                    const armed = pendingPlace;
+                    startDrag(
+                        { mode: "new", code: armed.code, kind: kindOf(armed.code), id: armed.id, cell: null, moved: true, paint: armed.paint || null },
+                        SHOP[armed.code]?.icon || "❓",
+                    );
+                    dragTo(e.clientX, e.clientY);
+                    // Disarm before placing: on success the page may re-arm
+                    // the next bulk item from onItemPlaced (chain); on an
+                    // invalid square restore the arm + keep the hint.
+                    pendingPlace = null;
+                    if (!endDrag(true)) pendingPlace = armed;
+                }
+            } else if (arrange) {
                 selectedId = null;
                 cb.selectItem(null);
             } else {
@@ -7052,6 +7206,7 @@ export function createGarden(canvas, opts = {}) {
         const t = clock.getElapsedTime();
         gardenTime += dt; // accumulates only while visible — sleep/meow timers pause in background
         updateSquishies(dt, t);
+        updateArrivals(dt);
 
         // Plants sway/bob in the vertex shader (swayUniform); JS only handles
         // due drops, golden sparkles and tap/grow pops.
@@ -7081,33 +7236,57 @@ export function createGarden(canvas, opts = {}) {
         }
 
 
-        // Border chasing lights: wave travels around the perimeter via
-        // 8 phase materials. Stronger at night, subtle by day, static
-        // under reduced-motion.
+        // Border chasing lights: a bright wave travels around the
+        // perimeter via 16 phase materials, with a slow colour wave
+        // (warm <-> cool tint) and a gentle per-phase twinkle on top.
+        // Only 32 material values change per frame — no instance/matrix
+        // uploads — so this stays cheap even on a 55x55 field. Strong
+        // glow at night, clearly visible but dimmer by day, static
+        // (steady glow) under reduced-motion.
         if (borderPhaseMats.length) {
-            const base = isNight ? 1.25 : 0.62;
+            const PH = Math.PI * 2 / 16;
             for (const mat of borderPhaseMats) {
                 const ph = mat.userData.borderPhase;
-                let k = 0.9;
+                let k = 1; // reduced-motion: steady pleasant glow
                 if (!reducedMotion) {
-                    if (holidayName === "christmas")
-                        k = 0.35 + Math.pow(Math.max(0, Math.sin(t * 4.5 - ph * 0.785)), 2) * 1.15;
-                    else if (holidayName === "halloween")
-                        k = 0.55 + (0.5 + 0.5 * Math.sin(t * 9 + ph * 2.1)) * (0.5 + 0.5 * Math.sin(t * 23 + ph)) * 0.8;
+                    let wave;
+                    if (holidayName === "halloween")
+                        wave = 0.35 + (0.5 + 0.5 * Math.sin(t * 9 + ph * 1.05)) * (0.5 + 0.5 * Math.sin(t * 23 + ph * 0.5)) * 0.95;
                     else if (holidayName === "lunar")
-                        k = 0.8 + Math.sin(t * 1.8 - ph * 0.785) * 0.35;
+                        wave = 0.55 + Math.pow(0.5 + 0.5 * Math.sin(t * 2.4 - ph * PH), 1.6) * 0.85;
                     else if (holidayName === "valentine") {
-                        const u = (((t - ph * 0.08) % 1.6) + 1.6) % 1.6;
-                        k = 0.65 + (Math.exp(-u * 9) + 0.55 * Math.exp(-Math.abs(u - 0.28) * 11)) * 0.7;
+                        const u = (((t - ph * 0.045) % 1.6) + 1.6) % 1.6;
+                        wave = 0.45 + (Math.exp(-u * 9) + 0.55 * Math.exp(-Math.abs(u - 0.28) * 11)) * 1.0;
                     } else if (holidayName === "canada")
-                        k = 0.45 + Math.pow(Math.max(0, Math.sin(t * 3.6 - ph * 0.785)), 3) * 1.1;
-                    else
-                        k = 0.75 + Math.sin(t * 2.2 - ph * 0.785) * 0.3;
+                        wave = 0.3 + Math.pow(Math.max(0, Math.sin(t * 4.2 - ph * PH)), 3) * 1.35;
+                    else // christmas + spring + default: clear travelling chase
+                        wave = 0.28 + Math.pow(0.5 + 0.5 * Math.sin(t * 5.2 - ph * PH), 2.2) * 1.45;
+                    // Twinkle: small fast shimmer, offset per phase so
+                    // neighbours sparkle independently.
+                    const twinkle = 1 + 0.13 * Math.sin(t * 13.7 + ph * 2.39)
+                                      + 0.07 * Math.sin(t * 29.3 + ph * 5.13);
+                    k = wave * twinkle;
                 }
-                mat.color.setRGB(base * k, base * k, base * k);
+                const base = isNight ? 1.55 : 0.95;
+                // Colour wave: tint rotates warm -> neutral -> cool as it
+                // travels, multiplying the per-bulb palette colour.
+                const cw = reducedMotion ? 0 : Math.sin(t * 1.7 - ph * PH);
+                const amp = isNight ? 0.22 : 0.14;
+                mat.color.setRGB(
+                    base * k * (1 + amp * cw),
+                    base * k,
+                    base * k * (1 - amp * cw));
+                mat.userData.borderK = k;
             }
-            if (borderHaloMat)
-                borderHaloMat.opacity = isNight ? (reducedMotion ? 0.12 : 0.1 + Math.sin(t * 2.4) * 0.035) : 0.03;
+            // Halo glow follows the same chase, stronger at night.
+            for (const hmat of borderHaloMats) {
+                const ph = hmat.userData.borderPhase;
+                const src = borderPhaseMats.find((m) => m.userData.borderPhase === ph);
+                const k = src?.userData.borderK ?? 1;
+                hmat.opacity = isNight
+                    ? Math.min(0.34, 0.05 + k * 0.16)
+                    : Math.min(0.1, 0.015 + k * 0.045);
+            }
         }
 
         // Holiday blinking, designed per holiday. Shared light materials
@@ -7838,6 +8017,9 @@ export function createGarden(canvas, opts = {}) {
         setHoliday,
         setArrangeMode,
         beginPlaceFromTray,
+        armPlaceFromTray,
+        cancelPendingPlace,
+        selectItem,
         removeSelected,
         rotateItem,
         setItemRotation,

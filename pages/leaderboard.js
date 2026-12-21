@@ -12,6 +12,7 @@ import {
     normalizeLearnerSettings,
 } from '../js/lib/missions.js';
 import { firstAttemptRetention } from '../js/lib/questions.js';
+import { showLoading } from '../js/lib/loading.js';
 
 const PERIODS = [
     { key: 'all', label: 'All time', icon: '🏆', sort: 'sun' },
@@ -33,7 +34,7 @@ const SORTS = [
 ];
 
 export async function render(container) {
-    container.innerHTML = `<div class="empty-state"><div class="empty-icon">⏳</div><p>Loading everyone’s progress…</p></div>`;
+    showLoading(container, { label: 'Loading everyone’s progress…', onRetry: () => render(container) });
 
     const [user, profile, learnersResult] = await Promise.all([
         getCurrentUser(),
@@ -586,7 +587,9 @@ function learnerCard(row, index, currentUserId, period, isParent = false) {
                 <span>${gardenVisible ? `🌿 ${fmt(row.placedGardenItems)} placed in garden` : '🔒 Garden is private'}</span>
             </footer>
             <div class="leaderboard-visit-row">${visitHtml}</div>
-            ${latestBadges ? `<div class="leaderboard-badges">${latestBadges}</div>` : ''}
+            <div class="leaderboard-badges">${isMe && !isParent
+                ? `<a class="leaderboard-badge-count" href="#/learner/achievements" title="See your medals & badges">🏅 ${fmt(row.badgeCount)} badge${row.badgeCount === 1 ? '' : 's'} →</a>`
+                : `<span class="leaderboard-badge-count">🏅 ${fmt(row.badgeCount)} badge${row.badgeCount === 1 ? '' : 's'}</span>`}${latestBadges}</div>
             ${row.statsError ? '<p class="leaderboard-error">Some progress could not load.</p>' : ''}
         </article>`;
 }

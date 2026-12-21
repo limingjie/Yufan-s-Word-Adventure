@@ -47,7 +47,7 @@ body {
 }
 
 body.login-page {
-    background: linear-gradient(135deg, #1a73e8 0%, #6c3ec5 100%);
+    background: linear-gradient(135deg, #475569 0%, #0e7c86 58%, #0f766e 100%); /* slate → teal, no purple */
     overflow: hidden;
     height: 100vh;
 }
@@ -4660,3 +4660,163 @@ input.setting-switch:checked::after{transform:translateX(20px)}
 input.setting-switch:focus-visible{outline:3px solid rgba(46,125,91,.45);outline-offset:2px}
 input.setting-switch:disabled{opacity:.5;cursor:not-allowed}
 @media(prefers-reduced-motion:reduce){input.setting-switch,input.setting-switch::after{transition:none}}
+
+/* ── Chrome quick wins (2026-12-20) ──────────────────────────────────────
+   Pastel garden chrome (cream/teal day, deep teal-slate night, AA text),
+   iPad-portrait tabs always visible, shared loading skeleton, and the
+   leaderboard badge-count link. Appended last so it wins over the older
+   slate/white chrome rules above without rewriting them. */
+:root{
+  --chrome-cream:#fffaf0; --chrome-teal-bg:#e0f2f1; --chrome-teal-ink:#0b5560;
+  --chrome-teal-ink-strong:#084c54; --chrome-ink:#1e3a3a; --chrome-border:#99d5d0;
+  --chrome-night-bg:rgba(15,42,48,.9); --chrome-night-ink:#e6fffa;
+}
+.garden-topbar{background:linear-gradient(90deg,rgba(255,250,240,.95),rgba(224,242,241,.93));color:var(--chrome-ink);border-bottom:1px solid rgba(14,124,134,.22)}
+.garden-topbar .btn-secondary,.garden-topbar .gt-icon-btn,.garden-topbar #arrangeBtn,.garden-topbar .help-btn{background:rgba(255,255,255,.9);color:var(--chrome-teal-ink);border:1px solid var(--chrome-border);box-shadow:none}
+.garden-topbar .btn-secondary:hover,.garden-topbar .gt-icon-btn:hover,.garden-topbar #arrangeBtn:hover{background:var(--chrome-teal-bg);color:var(--chrome-teal-ink-strong)}
+.garden-topbar .btn-primary{background:#0b6b74;color:#fff}
+.garden-topbar .btn-primary:hover{background:#084c54}
+.gt-stats-chip{background:rgba(255,255,255,.72);border:1px solid rgba(153,213,208,.65);border-radius:999px;padding:.15rem .6rem;color:var(--chrome-ink)}
+.gt-sun{color:#8a5a00}
+.gt-allgood{color:#1b6b3a}
+.garden-tray,.garden-itempanel{background:rgba(255,250,240,.97);color:var(--chrome-ink)}
+.tray-hint{color:#3f5f5c}
+.tray-chip{background:#fff;border-color:#cfe8e2;color:var(--chrome-ink)}
+.tray-n{color:#52706c}
+.garden-nav-pad{background:rgba(255,250,240,.78);border-color:rgba(14,124,134,.25)}
+.garden-nav-btn{background:rgba(255,255,255,.95);border-color:rgba(14,124,134,.3);color:var(--chrome-teal-ink-strong)}
+.garden-nav-btn:hover,.garden-nav-btn.active{background:var(--chrome-teal-bg);border-color:#0e7c86;color:var(--chrome-teal-ink-strong)}
+/* Night: same chrome, deep teal-slate so it sits on the night sky. */
+.garden-fs[data-night="1"] .garden-topbar{background:var(--chrome-night-bg);color:var(--chrome-night-ink);border-bottom-color:rgba(153,213,208,.35)}
+.garden-fs[data-night="1"] .garden-topbar .btn-secondary,.garden-fs[data-night="1"] .garden-topbar .gt-icon-btn,.garden-fs[data-night="1"] .garden-topbar #arrangeBtn,.garden-fs[data-night="1"] .garden-topbar .help-btn{background:rgba(224,242,241,.14);color:var(--chrome-night-ink);border-color:rgba(153,213,208,.5)}
+.garden-fs[data-night="1"] .garden-topbar .btn-secondary:hover,.garden-fs[data-night="1"] .garden-topbar .gt-icon-btn:hover,.garden-fs[data-night="1"] .garden-topbar #arrangeBtn:hover{background:rgba(224,242,241,.26);color:#fff}
+.garden-fs[data-night="1"] .gt-stats-chip{background:rgba(224,242,241,.12);border-color:rgba(153,213,208,.4);color:var(--chrome-night-ink)}
+.garden-fs[data-night="1"] .gt-sun{color:#ffd97a}
+.garden-fs[data-night="1"] .gt-allgood{color:#8ce8b0}
+.garden-fs[data-night="1"] .garden-tray,.garden-fs[data-night="1"] .garden-itempanel{background:var(--chrome-night-bg);color:var(--chrome-night-ink)}
+.garden-fs[data-night="1"] .tray-hint{color:#c7e8e4}
+.garden-fs[data-night="1"] .tray-chip{background:rgba(224,242,241,.12);border-color:rgba(153,213,208,.4);color:var(--chrome-night-ink)}
+.garden-fs[data-night="1"] .tray-n{color:#a8d8d2}
+.garden-fs[data-night="1"] .garden-nav-pad{background:rgba(15,42,48,.72);border-color:rgba(153,213,208,.35)}
+.garden-fs[data-night="1"] .garden-nav-btn{background:rgba(224,242,241,.14);border-color:rgba(153,213,208,.45);color:var(--chrome-night-ink)}
+.garden-fs[data-night="1"] .garden-nav-btn:hover,.garden-fs[data-night="1"] .garden-nav-btn.active{background:rgba(153,213,208,.32);border-color:#99d5d0;color:#fff}
+
+/* iPad portrait (700–1024px, incl. 768×1024): tabs always visible in one
+   scrollable row — never hidden behind the hamburger (that is <=699px). */
+@media(min-width:700px) and (max-width:1024px){
+  .navbar-container{flex-wrap:nowrap;gap:.5rem}
+  .brand-logo{width:118px;height:36px}
+  .nav-toggle{display:none}
+  .navbar-menu{display:flex;flex:1 1 auto;min-width:0;flex-direction:row;overflow-x:auto;scrollbar-width:none;border-top:none;padding:0;gap:.15rem}
+  .navbar-menu::-webkit-scrollbar{display:none}
+  .navbar-menu .nav-link{flex:0 0 auto;width:auto;padding:.45rem .5rem;border-bottom:2px solid transparent;white-space:nowrap}
+  .navbar-user{flex:0 0 auto;margin-left:0}
+}
+
+/* Leaderboard badge count (own card links to Awards). */
+.leaderboard-badge-count{display:inline-flex;align-items:center;min-height:44px;padding:.2rem .7rem;border-radius:999px;background:#fff7e0;border:1px solid #f3d98b;color:#7a5a00;font-weight:700;font-size:.85rem;text-decoration:none}
+a.leaderboard-badge-count:hover{background:#ffefc2;text-decoration:none}
+
+/* Shared loading skeleton/spinner (js/lib/loading.js). */
+.loading-skeleton{max-width:640px;margin:1.5rem auto;padding:0 1rem;width:100%;box-sizing:border-box}
+.loading-skeleton-garden{margin:auto}
+.loading-skeleton-head{display:flex;align-items:center;gap:.7rem;justify-content:center;color:#3f5f5c;font-weight:600;margin-bottom:1rem}
+.skeleton-spinner{width:26px;height:26px;flex:0 0 auto;border-radius:50%;border:3px solid #cfe8e2;border-top-color:#0e7c86;animation:loading-spin .8s linear infinite}
+@keyframes loading-spin{to{transform:rotate(360deg)}}
+.skeleton-card{background:#fff;border:1px solid #e7f0ec;border-radius:16px;padding:1rem;margin-bottom:.8rem;display:flex;flex-direction:column;gap:.6rem}
+.loading-skeleton-garden .skeleton-card{min-height:220px;justify-content:center}
+.skeleton-line{display:block;height:14px;border-radius:7px;background:linear-gradient(90deg,#eef4f1 25%,#dcebe6 50%,#eef4f1 75%);background-size:200% 100%;animation:skeleton-shimmer 1.4s ease-in-out infinite}
+.skeleton-line-title{height:20px;width:55%}
+.skeleton-line-short{width:40%}
+@keyframes skeleton-shimmer{from{background-position:200% 0}to{background-position:-200% 0}}
+.loading-timeout .loading-retry{margin-top:1rem;min-height:48px}
+@media(prefers-reduced-motion:reduce){.skeleton-spinner,.skeleton-line{animation:none}}
+
+/* Flow/delight (deferred #3a/#4): shop Place-now card, preselected tray
+   chip, mission-complete pulse, streak calendar highlight. */
+.celebrate-action-card{position:fixed;left:50%;bottom:calc(1rem + env(safe-area-inset-bottom,0px));transform:translate(-50%,140%);z-index:9600;display:flex;align-items:center;gap:.7rem;width:min(94vw,560px);box-sizing:border-box;background:#fffdf4;color:#1e3a3a;border:2px solid #f3d98b;border-radius:18px;padding:.7rem .8rem;box-shadow:0 14px 36px rgba(14,124,134,.28);transition:transform .35s cubic-bezier(.2,1.3,.4,1),opacity .3s;opacity:0}
+.celebrate-action-card.show{transform:translate(-50%,0);opacity:1}
+.celebrate-action-icon{font-size:1.9rem;flex:none}
+.celebrate-action-text{display:flex;flex-direction:column;flex:1 1 auto;min-width:150px;line-height:1.3}
+.celebrate-action-sub{font-size:.85rem;color:#52706c}
+.celebrate-action-btns{display:flex;align-items:center;gap:.45rem;flex:none;margin-left:.2rem}
+.celebrate-action-btns .btn{min-height:44px;border-radius:999px;font-weight:800;white-space:nowrap}
+.celebrate-action-close{border:0;background:transparent;color:#52706c;font-size:1rem;min-width:36px;min-height:44px;cursor:pointer}
+@media(max-width:560px){.celebrate-action-card{flex-wrap:wrap}.celebrate-action-btns{margin-left:auto}}
+.tray-chip-selected{border-color:#0e7c86!important;background:#e0f2f1!important;box-shadow:0 0 0 2px #0e7c86,0 4px 12px rgba(14,124,134,.25);color:#084c54!important}
+.garden-fs[data-night="1"] .tray-chip-selected{background:rgba(46,196,182,.25)!important;color:#e6fffa!important}
+.tray-hint-place{font-weight:700;color:#0b5560}
+.garden-fs[data-night="1"] .tray-hint-place{color:#a8e6de}
+.tray-cancel{min-height:36px;margin-left:.5rem;border:1.5px solid #99d5d0;background:#fff;color:#0b5560;border-radius:999px;padding:.2rem .7rem;font:inherit;font-size:.8rem;font-weight:700;cursor:pointer}
+.garden-fs[data-night="1"] .tray-cancel{background:rgba(224,242,241,.14);color:#e6fffa}
+.delight-pulse{animation:delightPulse 1.15s ease-in-out 3}
+@keyframes delightPulse{0%,100%{transform:scale(1);box-shadow:0 0 0 0 rgba(82,196,26,.0)}50%{transform:scale(1.06);box-shadow:0 0 0 8px rgba(82,196,26,.28)}}
+.ghcal-cell.ghcal-streak{outline:1.5px solid #f5a623;outline-offset:-1px}
+.ghcal-cell.ghcal-milestone{outline:2.5px solid #e8590c;outline-offset:-1px;box-shadow:0 0 0 2px #ffe8cc}
+.streak-chip-milestone{background:#fff3e0;border:1.5px solid #f5a623;border-radius:999px;padding:.15rem .55rem}
+@media(prefers-reduced-motion:reduce){.celebrate-action-card{transition:none}.delight-pulse{animation:none}.celebrate-toast,.celebrate-combo,.celebrate-card{transition:none}.celebrate-medal{animation:none}}
+
+/* Weekly retention — parent dashboard (deferred #5a, measure-first).
+   Teal bars on pastel chips; small-n (n<10) is faded/striped so a noisy
+   week never looks as solid as a well-sampled one. */
+.retention-card{margin-top:1rem}
+.retention-intro{color:#3f5f5c;font-size:.9rem;margin:0 0 .5rem}
+.retention-collect{background:#fffaf0;border:1px solid #f3d98b;border-radius:12px;color:#5c4a12;font-size:.88rem;line-height:1.55;margin:0 0 1rem;padding:.7rem .85rem}
+.retention-learner{border-top:1px solid #e7f0ec;padding:1rem 0 .25rem}
+.retention-learner:first-of-type{border-top:0;padding-top:.25rem}
+.retention-learner-head{display:flex;align-items:center;gap:.6rem;margin-bottom:.65rem}
+.retention-target-note{color:#64748b;font-size:.8rem;margin-left:auto}
+.retention-chips{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:.6rem;margin-bottom:.8rem}
+.retention-chip{background:#e0f2f1;border:1px solid #99d5d0;border-radius:12px;padding:.55rem .7rem;text-align:center}
+.retention-chip-bonus{background:#fff7e0;border-color:#f3d98b}
+.retention-chip-label{color:#3f5f5c;font-size:.72rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
+.retention-chip-value{color:#084c54;font-size:1.15rem;font-weight:800;line-height:1.25}
+.retention-chip-bonus .retention-chip-value{color:#7a5a00}
+.retention-small-n .retention-chip-value{color:#64748b}
+.retention-weeks{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:.45rem;align-items:end}
+.retention-week{display:flex;flex-direction:column;align-items:center;gap:.15rem;min-width:0;text-align:center}
+.retention-week-pct{color:#084c54;font-size:.85rem;font-weight:800}
+.retention-muted{color:#94a3b8}
+.retention-bar-track{display:flex;align-items:flex-end;width:100%;max-width:52px;height:72px;background:#eef4f1;border:1px solid #dcebe6;border-radius:8px;overflow:hidden}
+.retention-bar{width:100%;background:linear-gradient(180deg,#2ec4b6,#0e7c86);border-radius:6px 6px 0 0;min-height:0}
+.retention-bar-small-n{background:repeating-linear-gradient(45deg,#b9d8d3 0 6px,#dcebe6 6px 12px)}
+.retention-week-current .retention-bar-track{border-color:#0e7c86;box-shadow:0 0 0 2px rgba(14,124,134,.25)}
+.retention-week-current .retention-week-date{color:#084c54;font-weight:800}
+.retention-week-date{color:#3f5f5c;font-size:.78rem}
+.retention-week-n{color:#64748b;font-size:.72rem}
+.retention-week-30{color:#64748b;font-size:.68rem;line-height:1.35;border-top:1px dashed #dcebe6;padding-top:.2rem;width:100%}
+.retention-note{color:#64748b;font-size:.8rem;line-height:1.55;margin:.65rem 0 .5rem}
+@media(max-width:560px){
+  .retention-weeks{gap:.25rem}
+  .retention-bar-track{height:56px}
+  .retention-week-pct{font-size:.72rem}
+  .retention-week-date{font-size:.68rem}
+  .retention-week-30{font-size:.6rem}
+}
+
+/* Shop compact fix: opaque sticky head + one-row controls.
+   Root cause of bleed-through: the sheet had top padding, so cards
+   scrolled into the gap above the sticky head, and both sheet and
+   head were translucent (rgba .94/.96). Now: no top padding, solid
+   sheet + solid sticky head with a divider shadow — nothing shows
+   through or above it. */
+.garden-shop{background:#fffaf0;-webkit-backdrop-filter:none;backdrop-filter:none;padding-top:0}
+.shop-head{position:sticky;top:0;z-index:5;background:#fffaf0;padding-top:.7rem;padding-bottom:.55rem;box-shadow:0 1px 0 #ead9c2,0 10px 18px rgba(120,90,60,.14)}
+/* Card: thumbnail takes the space the price row + tall buttons used. */
+.shop-item{aspect-ratio:auto;padding:.4rem;gap:.3rem}
+.shop-thumb{aspect-ratio:1/1;flex:1 1 auto;min-height:0}
+.shop-name{font-size:.82rem;line-height:1.15;white-space:nowrap;text-overflow:ellipsis;display:block;-webkit-line-clamp:unset}
+.shop-price-pill{position:absolute;top:.3rem;right:.3rem;display:inline-flex;align-items:center;gap:.2rem;background:rgba(255,248,220,.94);border:1px solid #ecd9a0;color:#7a5a00;font-size:.72rem;font-weight:800;border-radius:999px;padding:1px 7px;line-height:1.5}
+.shop-buy-row{flex-wrap:nowrap;gap:.3rem;width:100%}
+.shop-stepper{width:auto;flex:0 0 auto;gap:0;background:#fff;border:1.5px solid #ead9c2;border-radius:999px;padding:2px}
+.shop-step{width:30px;height:32px;border:0;border-radius:999px;background:transparent;font-size:1rem;padding:0}
+.shop-qty{min-width:1.1rem;font-size:.85rem}
+.shop-item .shop-buy,.shop-item .shop-theme{min-height:38px;width:auto;flex:1 1 auto;padding:.25rem .5rem;font-size:.82rem;border-radius:999px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shop-item>.shop-buy,.shop-item>.shop-theme{width:100%}
+.shop-owned{min-height:38px}
+@media(max-width:600px){
+  .shop-item{min-height:0}
+  .shop-name{font-size:.76rem}
+  .shop-step{width:28px;height:32px}
+  .shop-item .shop-buy{font-size:.76rem;padding:.25rem .35rem}
+}

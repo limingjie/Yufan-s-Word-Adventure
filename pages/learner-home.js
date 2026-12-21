@@ -16,13 +16,15 @@ import { totalStarsEarned, formatRemainingTime } from "../js/lib/tiny-lander.js"
 import { showEarnHelp } from "../js/lib/help.js";
 import { renderLibraryPrompt } from "../js/lib/library-ui.js";
 import { onboardingSeen, showOnboarding } from "../js/lib/onboarding.js";
+import { showLoading } from "../js/lib/loading.js";
+import { missionCompleteCelebration, streakMilestoneCelebration } from "../js/lib/celebrate.js";
 
 // GitHub-contribution green scale, keyed by learning activity that
 // day (words added + tests done — see shadeIndex).
 const CAL_SHADES = ["#ebedf0", "#9be9a8", "#40c463", "#30a14e", "#216e39"];
 
 export async function render(container) {
-    container.innerHTML = `<div class="empty-state"><div class="empty-icon">⏳</div><p>Loading…</p></div>`;
+    showLoading(container, { label: "Loading your missions…", onRetry: () => render(container) });
 
     const [profile, user, sunData, coins, streak, settings, badgeCount, landerProgress] = await Promise.all([
         getCurrentProfile(),
@@ -68,10 +70,13 @@ export async function render(container) {
                     <div class="xp-mini-wrap"><div class="xp-mini-fill" style="width:${progress}%"></div></div>
                 </div>
                 <div class="home-actions">
-                    ${streak >= 2 ? `<span class="streak-chip">🔥 ${streak}</span>` : ""}
+                    ${streak >= 2 ? `<span class="streak-chip${streak >= 7 ? " streak-chip-milestone" : ""}" title="${streak}-day streak">🔥 ${streak}</span>` : ""}
                     <button id="earnHelpBtn" class="help-btn" title="How are Sunlight & Coins earned?">?</button>
                 </div>
             </div>
+
+            <!-- One prioritized task card: next action + compact mission checklist -->
+            ${priorityCardHtml}
 
             <!-- Activity calendar (GitHub contribution graph) -->
             <div class="cal-card">
@@ -88,7 +93,7 @@ export async function render(container) {
                         </div>
                     </div>
                     <div class="cal-legend">
-                        <span style="margin-right:auto">Learning activity · words added + tests per day</span>
+                        <span style="margin-right:auto">Learning activity · words added + tests per day${streak >= 7 ? ` · 🔥 ${streak}-day streak (gold ring, ⭐ milestone day)` : ""}</span>
                         <span>Less</span>
                         ${CAL_SHADES.map((c) => `<span class="cal-swatch" style="background:${c}"></span>`).join("")}
                         <span>More</span>
@@ -96,8 +101,6 @@ export async function render(container) {
                 </div>
             </div>
 
-            <!-- One prioritized task card: next action + compact mission checklist -->
-            ${priorityCardHtml}
         </div>`;
 
     // ---- Mission actions (locked cards are non-interactive divs and skipped) ----
@@ -190,8 +193,51 @@ export async function render(container) {
     });
 
     // ---- First-run onboarding (new learners; son at 15/day skips auto-show) ----
-    if (!onboardingSeen(user?.id) && settings.dailyNewWords <= 10) {
+    const onboardingShown = !onboardingSeen(user?.id) && settings.dailyNewWords <= 10;
+    if (onboardingShown) {
         showOnboarding({ userId: user?.id, name: profile?.display_name, settings });
+    } else {
+        celebrateDelight();
+    }
+
+    // ---- Delight (#4.1/#4.3): mission-complete once/day + streak milestones ----
+    // Both are gated in localStorage per learner so revisiting Home (or
+    // finishing early and coming back) never replays them. A streak
+    // milestone fires for the highest 7/30/100 reached in the CURRENT
+    // streak that hasn't been celebrated during this streak yet, so
+    // opening Home a day late still celebrates, and a fresh streak can
+    // earn the same milestone again.
+    async function celebrateDelight() {
+        const uid = user?.id || "anon";
+        const today = localYMD(new Date());
+        const get = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+        const set = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+
+        const milestone = [100, 30, 7].find((m) => streak >= m);
+        if (milestone) {
+            const streakStart = new Date();
+            streakStart.setDate(streakStart.getDate() - (streak - 1));
+            let last = null;
+            try { last = JSON.parse(get(`streakMilestone:${uid}`) || "null"); } catch {}
+            const celebratedThisStreak =
+                last?.milestone >= milestone && last?.at >= localYMD(streakStart);
+            if (!celebratedThisStreak) {
+                set(`streakMilestone:${uid}`, JSON.stringify({ milestone, at: today }));
+                await streakMilestoneCelebration(milestone);
+            }
+        }
+
+        if (allDone && get(`missionCelebrated:${uid}`) !== today) {
+            set(`missionCelebrated:${uid}`, today);
+            // Let the priority card paint first so confetti/pulse land on it.
+            setTimeout(() => {
+                if (!container.isConnected) return;
+                missionCompleteCelebration(
+                    container.querySelector(".priority-card"),
+                    container.querySelector('[data-priority-action="tinyLander"]'),
+                );
+            }, 350);
+        }
     }
 
     // ---- Calendar (GitHub contribution graph: weeks = columns, days = rows) ----
@@ -251,6 +297,28 @@ export async function render(container) {
         }
 
         const todayYMD = localYMD(end);
+        // Streak highlight: the current streak ends today (or yesterday if
+        // today has no activity yet, matching getUserStreak). Ring those
+        // days gold once the streak reaches 7; the day it hit 7/30/100
+        // gets the stronger milestone ring.
+        const streakDays = new Set();
+        const milestoneDays = new Set();
+        if (streak >= 7) {
+            const active = (ds) => (calAdded[ds] || 0) + (calReviewed[ds] || 0) > 0;
+            const endDay = new Date(end);
+            if (!active(todayYMD)) endDay.setDate(endDay.getDate() - 1);
+            for (let i = 0; i < streak; i++) {
+                const d = new Date(endDay);
+                d.setDate(d.getDate() - i);
+                streakDays.add(localYMD(d));
+            }
+            for (const m of [7, 30, 100]) {
+                if (streak < m) continue;
+                const d = new Date(endDay);
+                d.setDate(d.getDate() - (streak - m));
+                milestoneDays.add(localYMD(d));
+            }
+        }
         const cells = [];
         const months = [];
         let lastMonth = -1;
@@ -264,7 +332,8 @@ export async function render(container) {
                 lastMonth = m;
             }
             const ds = localYMD(cur);
-            cells.push(buildCell(ds, ds === todayYMD, calAdded[ds] || 0, calReviewed[ds] || 0));
+            cells.push(buildCell(ds, ds === todayYMD, calAdded[ds] || 0, calReviewed[ds] || 0,
+                { streak: streakDays.has(ds), milestone: milestoneDays.has(ds) }));
             cur.setDate(cur.getDate() + 1);
         }
 
@@ -291,7 +360,7 @@ function shadeIndex(nActivity) {
     return 4;
 }
 
-function buildCell(ds, isToday, nAdded, nTests) {
+function buildCell(ds, isToday, nAdded, nTests, marks = {}) {
     const bg = CAL_SHADES[shadeIndex(nAdded + nTests)];
     const hasData = nAdded > 0 || nTests > 0;
     const cursor = hasData ? "pointer" : "default";
@@ -303,9 +372,10 @@ function buildCell(ds, isToday, nAdded, nTests) {
     });
     const wordPart = `${nAdded} word${nAdded === 1 ? "" : "s"} added`;
     const testPart = `${nTests} test${nTests === 1 ? "" : "s"}`;
-    const tip = hasData ? `${wordPart} · ${testPart} on ${dateLabel}` : `No activity on ${dateLabel}`;
+    const tip = (hasData ? `${wordPart} · ${testPart} on ${dateLabel}` : `No activity on ${dateLabel}`)
+        + (marks.milestone ? " · ⭐ streak milestone" : marks.streak ? " · 🔥 streak day" : "");
 
-    return `<div class="ghcal-cell${isToday ? " today" : ""}" data-date="${ds}" title="${tip}" style="background:${bg};cursor:${cursor}"></div>`;
+    return `<div class="ghcal-cell${isToday ? " today" : ""}${marks.streak ? " ghcal-streak" : ""}${marks.milestone ? " ghcal-milestone" : ""}" data-date="${ds}" title="${tip}" style="background:${bg};cursor:${cursor}"></div>`;
 }
 
 function localYMD(d) {

@@ -638,6 +638,17 @@ function purr() {
     lfo.stop(t + 1);
 }
 
+/**
+ * Soft "pop" when a bought item lands in the garden (Place now / tray
+ * drop / auto-placed structure or animal). Tap-triggered, so it skips the
+ * ambience gate but still respects the Sounds toggle + volume (sfxReady).
+ */
+export function placementSound() {
+    if (!sfxReady() || !sfxCooldown("placement", 0.12)) return;
+    tone({ f0: 520, f1: 880, dur: 0.16, type: "sine", peak: 0.09, attack: 0.012, filterFreq: 2200 });
+    tone({ f0: 1040, f1: 1320, dur: 0.12, type: "sine", peak: 0.03, attack: 0.01, filterFreq: 3200, when: 0.05 });
+}
+
 export function squishySound(kind) {
     if (!sfxReady()) return;
     if (kind !== "purr" && !sfxCooldown(`squishy-${kind}`, 0.09)) return;

@@ -2,13 +2,13 @@
     <defs>
         <linearGradient id="badge" x1="8" y1="5" x2="58" y2="58" gradientUnits="userSpaceOnUse">
             <stop offset="0" stop-color="#4fb3ff"/>
-            <stop offset="0.55" stop-color="#7d6cff"/>
-            <stop offset="1" stop-color="#ff8fb5"/>
+            <stop offset="0.55" stop-color="#0e7c86"/>
+            <stop offset="1" stop-color="#2ec4b6"/>
         </linearGradient>
         <linearGradient id="word" x1="72" y1="10" x2="260" y2="50" gradientUnits="userSpaceOnUse">
             <stop offset="0" stop-color="#1a73e8"/>
-            <stop offset="0.48" stop-color="#6c3ec5"/>
-            <stop offset="1" stop-color="#f05c93"/>
+            <stop offset="0.48" stop-color="#0e7c86"/>
+            <stop offset="1" stop-color="#0f766e"/>
         </linearGradient>
         <linearGradient id="sprout" x1="18" y1="14" x2="48" y2="46" gradientUnits="userSpaceOnUse">
             <stop offset="0" stop-color="#9be15d"/>

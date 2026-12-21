@@ -2,8 +2,8 @@
     <defs>
         <linearGradient id="sky" x1="10" y1="8" x2="54" y2="58" gradientUnits="userSpaceOnUse">
             <stop offset="0" stop-color="#4fb3ff"/>
-            <stop offset="0.55" stop-color="#7d6cff"/>
-            <stop offset="1" stop-color="#ff8fb5"/>
+            <stop offset="0.55" stop-color="#0e7c86"/>
+            <stop offset="1" stop-color="#2ec4b6"/>
         </linearGradient>
         <linearGradient id="leaf" x1="18" y1="18" x2="48" y2="50" gradientUnits="userSpaceOnUse">
             <stop offset="0" stop-color="#9be15d"/>
@@ -19,6 +19,6 @@
     <path d="M31 20c-1-8 4-13 11-14 1 8-4 13-11 14z" fill="url(#leaf)"/>
     <path d="M32 22c-7-2-11-8-10-16 8 1 12 7 10 16z" fill="#55c779"/>
     <path d="M29 28h6v20h-6z" fill="#8a5a2b"/>
-    <path d="M21 31h7v4h-7zm15 0h7v4h-7zm-15 8h7v4h-7zm15 0h7v4h-7z" fill="#7d6cff" opacity="0.85"/>
+    <path d="M21 31h7v4h-7zm15 0h7v4h-7zm-15 8h7v4h-7zm15 0h7v4h-7z" fill="#0e7c86" opacity="0.85"/>
     <path d="M48 10l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="#ffd24a"/>
 </svg>

@@ -82,10 +82,28 @@ parallel to the road.
 The **Road / Trail / Sidewalk / Highway / Rail / Monorail Track / Monorail Bridge / Level-Crossing / 4-Way Roundabout / Fence / Runway Block / Ocean Block / Beach Block / Parking Lot / Road Bridge / Rail Bridge / Crosswalk Overlay / Transit Station / Monorail Station / Control Tower / Airport Terminal / Gas Station / Restaurant / Supermarket / School with Playground / Ferry Terminal / Basketball Court / City Hall / Church / Museum / Store / Library / Parkade / Street Label / Castle / Apartment Building / Mountain / Slide / Swing Set / Seesaw / Sandbox / Climbing Frame / Merry-Go-Round / Pendulum Ride / Roller Coaster / Car / Bike / Bus / Double-Decker Bus / Ice Cream Truck / Train / Monorail Train / Train Car / Private Jet / Boat / Ferry / Pedestrian** shop items are dragged
 onto chosen blocks:
 - Playground pieces occupy one grass block and use bright, soft rounded pastel models (slide, A-frame swings with swinging seats, rocking seesaw, sandbox, climbing dome, carousel with chubby horses, pendulum gondola, pink oval roller coaster). The pendulum ride is a compact background landmark. The **roller coaster is a big 4×3 ride** (3×4 rotated, 180 coins): station platform with striped canopy, chain lift hill, steep drop, vertical loop and banked turn on instanced ties/supports, with a 3-car train (riders, hands up) running continuously — slow on the lift, fast through the valley/loop, easing into the station — plus night chase lights. New placement/move/rotation needs the whole footprint clear; a coaster placed before the footprint existed is grandfathered (renders and runs even if its new cells hold plants/items, nothing is evicted).
+- **Shop sheet**: solid (non-translucent) sheet with an opaque sticky
+  header (title/coins/search/category chips) — cards never bleed through
+  or above it while scrolling. Cards are compact: price is a pill on the
+  thumbnail and inside the Buy button (`Buy · 🪙 6`, bulk `Buy ×3 · 🪙 18`
+  beside a small stepper pill), one control row, so the 3D thumbnail
+  gets the space.
 - **🛒 Shop → buy** a placeable → it lands in the **tray** (now a **top sheet**,
   sized to its content so it can't be clipped by iOS/iPadOS browser chrome) instead
   of the scene. Roads/rails/crossings/runways are cheap, vehicles/stations/towers pricier; buy
-  as many as you like.
+  as many as you like. After buying, an **Added to tray** card offers **Place now →**
+  / **Keep shopping**: Place now closes the shop, enters Arrange with the bought
+  item preselected (tray chip highlighted, hint “👆 Tap a square to place …”,
+  ✕ Cancel / Esc disarms, dragging a chip or the garden still works — an invalid
+  square keeps it armed with the usual hint). A bulk buy chains tap-to-place
+  through the purchase, remaining count shown in the tray. Placing a squishy
+  prompts afterwards: the Glitter Bun opens its colour/lid/face panel with a
+  customise toast, other squishies offer “✓ Done — tap to squish”. Every newly
+  placed item (tap, drag drop, or auto-placed structure/animal) lands with an
+  **arrival bounce + sparkle + soft pop** (`arrivalDelight` in garden3d.js,
+  `placementSound` in audio.js): squishies reuse their tap spring,
+  buildings/vehicles/decor get a small generic squash, surface tiles sparkle
+  only. Reduced motion skips bounce/sparkle; the pop respects the Sounds toggle.
 - **✋ Arrange** toggles arrange mode: shows the tray, and makes taps **select/move**
   instead of running review. Drag a tray chip onto a block to place it; drag a
   placed item, a **plant**, or a **structure** to move it; tap a placed item to
@@ -431,16 +449,22 @@ Placement prefers the largest empty-grass clearance near centre/quadrant
 targets so heroes are not buried in dense plants. Static meshes merge by
 material, no shadow casters, mesh cap unchanged.
 
-**Border chasing lights.** A perimeter string runs around the land edge
-(posts ~every 8 cells, sagging wire, instanced bulbs in 8 phase groups so
-a chase wave travels around the border in ~8 draw calls). Shape/palette
+**Border chasing lights.** A perimeter string runs around the land edge,
+laid out per side into ~6-cell post spans that land exactly on the corners
+(thicker corner posts, solid instanced wire through exact corners, bulbs
+hanging from the wire on sockets at even ~1.25-cell spacing, cap 240).
+Instanced bulbs in 16 phase groups so
+a chase wave, slow colour wave (warm/cool tint) and per-phase twinkle
+travel around the border in ~16 draw calls; only material colours and
+halo opacity update per frame (no instance uploads), and the halo is
+split by the same phases so the glow chases with the bulbs). Shape/palette
 per holiday: Christmas multicolour bulbs + star post tops, Halloween
 orange/purple pumpkin lanterns (flicker), Lunar red/gold lanterns with
 tassels (warm pulse), Valentine pink/red hearts (heartbeat), Canada
 red/white maple leaves (sparkle), spring pastel eggs (shimmer). Density
-scales with tier (every 3 cells Lv1-2, every 2 cells Lv3-5, hard cap 160
-bulbs — 110 on a 55x55 field), soft halo at night, subtle by day, static
-under reduced motion. Visual overlay on the border edge only; never
+scales with tier (~1.25 cells Lv1-2, ~1.1 cells Lv3-5, hard cap 240
+bulbs — ~180 on a 55x55 field), strong halo glow at night, dimmer but clearly
+visible chase by day, steady static glow under reduced motion. Visual overlay on the border edge only; never
 blocks placement/arrange. `__gardenHoliday.border` reports bulb/post counts.
 
 **Holiday fireworks.** Occasional sky-background bursts (one 2D canvas in

@@ -16,6 +16,7 @@ import { srsLabel, srsBadgeClass } from "../js/lib/srs.js";
 import { runAfterActivity } from "../js/lib/awards.js";
 import { celebrateEvents } from "../js/lib/celebrate.js";
 import { lookupWord, prefetchLookup, speakWord, playPronunciation, pronButtonsHtml, bindPronButtons, ldoceUrl } from "../js/lib/lookup.js";
+import { showLoading } from "../js/lib/loading.js";
 
 const PARTS_OF_SPEECH = [
     "noun",
@@ -82,7 +83,7 @@ export async function render(container) {
                 </div>
                 <div id="calPickGrid" style="display:grid;grid-template-columns:repeat(7,1fr);gap:2px"></div>
             </div>
-            <div id="wordList"><div class="empty-state"><div class="empty-icon">⏳</div><p>Loading…</p></div></div>
+            <div id="wordList"></div>
             <p class="mw-attribution">🔊 Pronunciation recordings: <a href="https://en.wiktionary.org/" target="_blank" rel="noopener noreferrer">Wiktionary / Wikimedia Commons</a> (CC BY / CC BY-SA — author &amp; license in each button's tooltip); Google audio / device voice as fallback.</p>
 
             <div id="trashSection" style="display:none;margin-top:1.5rem;border-top:1px solid #eee;padding-top:0.75rem">
@@ -169,6 +170,7 @@ export async function render(container) {
             </div>
         </div>`;
 
+    showLoading(document.getElementById("wordList"), { label: "Loading your words…", variant: "list", onRetry: () => render(container) });
     let allWords = await getWordsWithSRS();
     const [learnerUser, learnerSettings] = await Promise.all([getCurrentUser(), getLearnerSettings()]).catch(() => [null, { dailyNewWords: 15 }]);
     let learnerDaily = await getDailyProgress(learnerUser?.id, learnerSettings).catch(() => ({ wordsAdded: 0 }));

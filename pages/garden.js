@@ -21,12 +21,13 @@ import { srsLabel } from "../js/lib/srs.js";
 import { createGarden, isRotatableCode } from "../js/lib/garden3d.js";
 import { shopList, SHOP, isPlaceable } from "../js/lib/coins.js";
 import { runAfterActivity } from "../js/lib/awards.js";
-import { toast, celebrateEvents } from "../js/lib/celebrate.js";
+import { toast, celebrateEvents, actionToast } from "../js/lib/celebrate.js";
 import { showEarnHelp, coinIcon } from "../js/lib/help.js";
 import { ensureStarted, stopMusic, audioIcon, mountAudioControls, setAudioTheme } from "../js/lib/audio.js";
 import { BUN_COLORS, BUN_LIDS, BUN_FACES, parseBunVariant, formatBunVariant, bunVariantLabel } from "../js/lib/squishies.js?v=bun1";
 import { pronButtonsHtml, bindPronButtons } from "../js/lib/lookup.js";
 import { loadClimate, saveClimate, resolveSky, localHour, resolveHoliday, HOLIDAY_INFO, holidayTier } from "../js/lib/sky.js";
+import { showLoading } from "../js/lib/loading.js";
 
 /**
  * render(container)          — my own garden (editable)
@@ -38,7 +39,7 @@ import { loadClimate, saveClimate, resolveSky, localHour, resolveHoliday, HOLIDA
  */
 export async function render(container, visitId = null) {
     const readOnly = !!visitId;
-    container.innerHTML = `<div class="empty-state"><div class="empty-icon">🌱</div><p>${readOnly ? "Opening their garden…" : "Growing your garden…"}</p></div>`;
+    showLoading(container, { label: readOnly ? "Opening their garden…" : "Growing your garden…", variant: "garden", onRetry: () => render(container, visitId) });
 
     let visitProfile = null;
     let viewerIsParent = false;
@@ -297,6 +298,7 @@ export async function render(container, visitId = null) {
             onItemRemoved: (id) => { if (!readOnly) onItemRemoved(id); },
             onSelectItem: (id) => { if (!readOnly) showItemPanel(id); },
             onInvalidDrop: (reason) => toast(reason),
+            onItemPlaced: (id, code) => handleItemPlaced(id, code),
             onSetCenterModeChange: (active) => setNavCenterActive(active),
         });
         bindGardenNav();
@@ -429,6 +431,8 @@ export async function render(container, visitId = null) {
         clearInterval(skyTimer);
         document.removeEventListener("visibilitychange", onSkyVisibility);
         document.removeEventListener("keydown", onRotateKey);
+        document.removeEventListener("keydown", onPlaceKey);
+        document.querySelector(".celebrate-action-card")?.remove();
         cleanupClimateControls();
         stopFireworks();
         if (window.__gardenSky) delete window.__gardenSky;
@@ -1006,6 +1010,9 @@ export async function render(container, visitId = null) {
     const panel = document.getElementById("itemPanel");
     let arrangeOn = false;
     let selectedItemId = null;
+    // Place now (#3a): one bought tray item armed for tap-to-place, plus
+    // the rest of a bulk purchase to chain through (remaining stay in tray).
+    let pendingPlace = null; // { id, code, paint, chainIds }
     // Desktop: R rotates the selected building/structure in Arrange mode.
     const onRotateKey = (e) => {
         if (!arrangeOn || !selectedItemId || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -1015,12 +1022,19 @@ export async function render(container, visitId = null) {
         controller?.rotateItem(selectedItemId);
     };
     document.addEventListener("keydown", onRotateKey);
+    const onPlaceKey = (e) => {
+        if (e.key !== "Escape" || !arrangeOn || !pendingPlace) return;
+        disarmPlace();
+        renderTray();
+    };
+    document.addEventListener("keydown", onPlaceKey);
 
     const arrangeBtn = document.getElementById("arrangeBtn");
     arrangeBtn?.addEventListener("click", () => setArrange(!arrangeOn));
 
     function setArrange(on) {
         if (readOnly) return;
+        if (!on) disarmPlace();
         arrangeOn = on && !!controller;
         controller?.setArrangeMode(arrangeOn);
         arrangeBtn.textContent = arrangeOn ? "✓ Done" : "✋ Arrange";
@@ -1029,6 +1043,47 @@ export async function render(container, visitId = null) {
         panel.style.display = "none";
         popup.style.display = "none";
         if (arrangeOn) renderTray();
+    }
+
+    function armPlace(item, chainIds = []) {
+        if (!controller || !item) return false;
+        pendingPlace = { id: item.id, code: item.code, paint: item.paint || null, chainIds };
+        controller.armPlaceFromTray(item.code, item.id, item.paint || null);
+        renderTray();
+        return true;
+    }
+    function disarmPlace() {
+        if (!pendingPlace) return;
+        pendingPlace = null;
+        controller?.cancelPendingPlace();
+    }
+    // A tray item just landed (Place-now tap or drag drop): chain to the
+    // next bulk item if one is queued, refresh the tray, and prompt
+    // squishy customisation (bun panel / tap-to-squish for the rest).
+    function handleItemPlaced(id, code) {
+        if (pendingPlace?.id === id) {
+            const nextId = pendingPlace.chainIds.find((cid) => unplaced.some((u) => u.id === cid));
+            const rest = pendingPlace.chainIds.filter((cid) => cid !== nextId);
+            pendingPlace = null;
+            if (nextId) armPlace(unplaced.find((u) => u.id === nextId), rest);
+        }
+        if (arrangeOn) renderTray();
+        if (!SHOP[code]?.squishy) return;
+        if (code === "squish_bun") {
+            controller?.selectItem(id); // opens the colour/lid/face panel
+            toast("🎨 Customise your Glitter Bun — pick its colour, lid and face below!", 4200);
+        } else {
+            panel.style.display = "none";
+            actionToast({
+                icon: SHOP[code].icon,
+                title: `${SHOP[code].name} placed!`,
+                sub: "Tap it in your garden to squish it 💗",
+                actions: [
+                    { label: "✓ Done — tap to squish", primary: true, onClick: () => setArrange(false) },
+                    { label: "Keep arranging" },
+                ],
+            });
+        }
     }
 
     function renderTray() {
@@ -1040,26 +1095,46 @@ export async function render(container, visitId = null) {
             entry.n += 1;
             byCode.set(key, entry);
         });
+        const isArmed = (code, paint) =>
+            !!pendingPlace && pendingPlace.code === code && (pendingPlace.paint || null) === (paint || null);
         const chips = [...byCode.values()]
             .map(
                 ({ code, paint, n }) =>
-                    `<button class="tray-chip" data-code="${code}" data-paint="${esc(paint || "")}">
+                    `<button class="tray-chip${isArmed(code, paint) ? " tray-chip-selected" : ""}" data-code="${code}" data-paint="${esc(paint || "")}"${isArmed(code, paint) ? ' aria-pressed="true"' : ""}>
                 <span class="tray-ic">${SHOP[code].icon}</span>
                 <span class="tray-name">${esc(SHOP[code].name)}${code === "squish_bun" ? ` · ${esc(bunVariantLabel(paint))}` : ""}</span>
                 <span class="tray-n">×${n}</span>
              </button>`,
             )
             .join("");
+        const armedCount = pendingPlace
+            ? unplaced.filter((u) => u.code === pendingPlace.code && (u.paint || null) === (pendingPlace.paint || null)).length
+            : 0;
         tray.innerHTML = `
             <div class="tray-hint">${
-                unplaced.length
-                    ? "Drag onto a block. Tap a building to rotate (↻ or R) or remove it."
-                    : "Buy roads, rails, fences, runways, vehicles, towers or squishies in the 🛒 Shop, then drag them here."
+                pendingPlace
+                    ? `<span class="tray-hint-place">👆 Tap a square to place ${SHOP[pendingPlace.code].icon} ${esc(SHOP[pendingPlace.code].name)}</span>${armedCount > 1 ? ` · ×${armedCount} in tray` : ""}<button type="button" class="tray-cancel" id="trayCancelPlace">✕ Cancel</button>`
+                    : unplaced.length
+                      ? "Drag onto a block. Tap a building to rotate (↻ or R) or remove it."
+                      : "Buy roads, rails, fences, runways, vehicles, towers or squishies in the 🛒 Shop, then drag them here."
             }</div>
             <div class="tray-row">${chips}</div>`;
+        tray.querySelector("#trayCancelPlace")?.addEventListener("click", () => {
+            disarmPlace();
+            renderTray();
+        });
         tray.querySelectorAll(".tray-chip").forEach((chip) =>
             chip.addEventListener("pointerdown", (e) => {
                 e.preventDefault();
+                if (pendingPlace) {
+                    // Dragging a chip takes manual control: disarm tap-to-place
+                    // (hint/chip highlight cleared in place — rebuilding the
+                    // tray mid-pointerdown would drop the chip being dragged).
+                    disarmPlace();
+                    tray.querySelectorAll(".tray-chip-selected").forEach((c) => c.classList.remove("tray-chip-selected"));
+                    const hint = tray.querySelector(".tray-hint");
+                    if (hint) hint.textContent = "Drag onto a block. Tap a building to rotate (↻ or R) or remove it.";
+                }
                 const code = chip.dataset.code;
                 const paint = chip.dataset.paint || null;
                 const next = unplaced.find((u) => u.code === code && (u.paint || null) === paint);
@@ -1181,7 +1256,7 @@ export async function render(container, visitId = null) {
     document.addEventListener("pointerdown", function shopOutside(e) {
         if (!drawer.isConnected) { document.removeEventListener("pointerdown", shopOutside, true); return; }
         if (drawer.style.display === "none") return;
-        if (e.target.closest("#shopDrawer, #shopBtn")) return;
+        if (e.target.closest("#shopDrawer, #shopBtn, .celebrate-action-card")) return;
         closeShop();
     }, true);
     document.getElementById("shopBtn")?.addEventListener("click", () => {
@@ -1227,7 +1302,7 @@ export async function render(container, visitId = null) {
                         : `<button class="btn btn-secondary btn-sm shop-theme" data-code="${it.code}">Use</button>`
                     : `<span class="shop-owned">Owned ✓</span>`;
         } else if (short > 0) {
-            btn = `<button class="btn btn-secondary btn-sm shop-buy" data-code="${it.code}" disabled>Need ${short} more coins</button>`;
+            btn = `<button class="btn btn-secondary btn-sm shop-buy shop-buy-short" data-code="${it.code}" disabled title="Need ${short} more coins">Need ${short} more</button>`;
         } else if (it.bulkBuy) {
             // Stepper only on bulkBuy goods (connecting tiles, lamps,
             // trees, street labels — see coins.js isBulkBuy): everything
@@ -1235,14 +1310,17 @@ export async function render(container, visitId = null) {
             // pops over the sheet.
             const n = Math.min(shopQty.get(it.code) || 1, Math.max(1, Math.floor(balance / it.cost)));
             shopQty.set(it.code, n);
+            // One compact row: small stepper pill + Buy with the total
+            // price inside it (no separate price row — thumbnail gets
+            // the space instead).
             btn = `<div class="shop-buy-row"><div class="shop-stepper">
                 <button class="shop-step" data-code="${it.code}" data-d="-1" aria-label="Fewer">−</button>
                 <span class="shop-qty" data-code="${it.code}">${n}</span>
                 <button class="shop-step" data-code="${it.code}" data-d="1" aria-label="More">+</button></div>
-                <button class="btn btn-primary btn-sm shop-buy" data-code="${it.code}">Buy ${n > 1 ? `×${n} · ${n * it.cost}` : ""}</button>
+                <button class="btn btn-primary btn-sm shop-buy" data-code="${it.code}" aria-label="Buy ${esc(it.name)}${n > 1 ? ` ×${n}` : ""} for ${n * it.cost} coins">Buy${n > 1 ? ` ×${n}` : ""} · ${coinIcon()} ${n * it.cost}</button>
             </div>`;
         } else {
-            btn = `<button class="btn btn-primary btn-sm shop-buy" data-code="${it.code}">Buy</button>`;
+            btn = `<button class="btn btn-primary btn-sm shop-buy" data-code="${it.code}" aria-label="Buy ${esc(it.name)} for ${it.cost} coins">Buy · ${coinIcon()} ${it.cost}</button>`;
         }
         const tag =
             it.type === "theme"
@@ -1250,17 +1328,15 @@ export async function render(container, visitId = null) {
                 : it.type === "booster"
                   ? ' <span class="shop-tag">booster</span>'
                   : "";
-        const bunPicker = it.code === "squish_bun" ? `<div class="bun-pick-label">🎨 Customise colour & style after placing</div>` : "";
+        const bunPicker = it.code === "squish_bun" ? ` <span class="shop-tag" title="Customise colour & style after placing">🎨 after placing</span>` : "";
         return `
             <div class="shop-item ${qty > 0 ? "owned" : ""}${it.code === "squish_bun" ? " shop-item-bun" : ""}">
                 <div class="shop-thumb shop-ic-${it.type === "theme" ? "theme" : it.type === "booster" ? "booster" : it.cat || "decor"}" data-code="${it.code}"${it.code === "squish_bun" ? ` data-variant="${formatBunVariant(BUN_DEFAULT)}"` : ""}>
                     <span class="shop-thumb-emoji">${it.icon}</span>
                     <span class="shop-badges">${fp}${ownedBadge}</span>
+                    <span class="shop-price-pill">${coinIcon()} ${it.cost}</span>
                 </div>
-                <div class="shop-name">${esc(it.name)}${tag}</div>
-                ${it.desc ? `<div class="shop-desc">${esc(it.desc)}</div>` : ""}
-                <div class="shop-price">${coinIcon()} ${it.cost}</div>
-                ${bunPicker}
+                <div class="shop-name" title="${esc(it.name)}${it.desc ? ` — ${esc(it.desc)}` : ""}">${esc(it.name)}${tag}${bunPicker}</div>
                 ${btn}
             </div>`;
     }
@@ -1332,7 +1408,8 @@ export async function render(container, visitId = null) {
                 const url = controller?.shopThumbnail?.(code, e.target.dataset.variant || null);
                 if (url) e.target.innerHTML =
                     `<img class="shop-thumb-img" src="${url}" alt="">` +
-                    e.target.querySelector(".shop-badges").outerHTML;
+                    e.target.querySelector(".shop-badges").outerHTML +
+                    (e.target.querySelector(".shop-price-pill")?.outerHTML || "");
             }
         }, { root: drawer, rootMargin: "200px" });
         drawer.querySelectorAll(".shop-thumb").forEach((t) => shopThumbObserver.observe(t));
@@ -1361,13 +1438,37 @@ export async function render(container, visitId = null) {
             }
             if (isPlaceable(code)) {
                 // Goes to the tray; the shop STAYS OPEN so the learner can stock
-                // up on roads/rails, then hit ✋ Arrange and drag them on.
+                // up, or hit Place now to jump straight into Arrange with the
+                // bought item preselected (tap a square to place it; a bulk
+                // buy chains through the rest, remaining count in the tray).
                 res.ids.forEach((id) => unplaced.push({ id, code, paint }));
                 if (arrangeOn) renderTray();
-                toast(
-                    `${SHOP[code].icon} ${SHOP[code].name}${code === "squish_bun" ? ` (${bunVariantLabel(paint)})` : ""} ×${quantity} added to your tray — open ✋ Arrange to place them.`,
-                );
                 renderShop();
+                const label = `${SHOP[code].name}${code === "squish_bun" ? ` (${bunVariantLabel(paint)})` : ""}`;
+                if (!controller) {
+                    toast(`${SHOP[code].icon} ${label} ×${quantity} added to your tray — open ✋ Arrange to place them.`);
+                    return;
+                }
+                actionToast({
+                    icon: SHOP[code].icon,
+                    title: "Added to tray",
+                    sub: quantity > 1
+                        ? `${label} ×${quantity} — place the first one now, the rest stay in your tray.`
+                        : `${label} ×1 — ready to place in your garden.`,
+                    actions: [
+                        {
+                            label: "Place now →",
+                            primary: true,
+                            onClick: () => {
+                                closeShop();
+                                setArrange(true);
+                                const at = res.ids.findIndex((id) => unplaced.some((u) => u.id === id));
+                                if (at >= 0) armPlace(unplaced.find((u) => u.id === res.ids[at]), res.ids.slice(at + 1));
+                            },
+                        },
+                        { label: "Keep shopping" },
+                    ],
+                });
                 return;
             }
             if (STRUCTURES.includes(code)) {

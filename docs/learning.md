@@ -151,6 +151,10 @@ cloze→`spelling`, synonym→`meaning`, say-it→`review`, listening native).
   attempt of the day on words created ≥7 days earlier, last 30 days
   (`firstAttemptRetention()`), with sample size; learner home shows it
   subtly once n≥5. This measures remembering later, not same-day cramming.
+  The dashboard also has a **weekly retention** view (last 8 Mon–Sun weeks,
+  7d+/30d+ per learner with n, weekly trend, target- vs bonus-word split;
+  `weeklyRetention()`), measure-first: collect 2–4 weeks before any reward
+  or target change. See [parent.md](parent.md).
 - **SRS ladder unchanged** (flagged, not silently changed): lapse still
   resets to level 0. Softer lapse / graduation remain a separate decision.
 - **Deferred:** microphone pronunciation scoring, AI-generated sentences/

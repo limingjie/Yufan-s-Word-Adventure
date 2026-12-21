@@ -29,3 +29,24 @@ Quick goal presets (2026-12-20): each learner card's Daily goals form
 has fill-only preset buttons — Wife daily-life 8/16/80%, Son 15/30/90%,
 Friend starter 6/12/80%. Nothing changes until the parent presses
 Save goals.
+
+## Weekly retention (measure-first)
+
+Below the learner cards, the dashboard shows **🧠 Weekly retention — last
+8 weeks** (`getWeeklyRetention()` in `js/db.js`, pure `weeklyRetention()` in
+`js/lib/questions.js`): per learner, first attempt of the day on words added
+7+ and 30+ days earlier (30d+ is a subset of 7d+), bucketed into Mon–Sun
+calendar weeks with the current week partial, and **n shown for every
+figure**. Bars are the weekly 7d+ trend; the 30d+ figure sits under each
+week. Faded/striped bars have n<10 and should be read as noise.
+
+The summary chips split 7d+ into **target words** vs **bonus words** (added
+beyond the daily new-word target on their creation day, in creation order).
+Settings are not effective-dated, so classification uses the learner's
+*current* target for all of history — changing a target reclassifies past
+words, the same convention as mission-history re-scoring. Deleted words are
+excluded. Tests are paginated (`fetchAllRows`, stable `tested_at`+`id`
+order) from the Monday starting the window.
+
+This is measurement only (deferred #5a): **collect 2–4 weeks before changing
+rewards or targets**; the view itself changes no rewards, goals, or SRS.

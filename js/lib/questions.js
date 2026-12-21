@@ -235,3 +235,122 @@ export function firstAttemptRetention({ words = [], tests = [], minAgeDays = 7, 
     }
     return { pct: total ? Math.round((correct / total) * 100) : null, correct, total, minAgeDays, windowDays };
 }
+
+/** Local-midnight Monday starting the oldest of the last `weeks` calendar
+ *  weeks (current partial week included). Fetch tests from here so the
+ *  first attempt of the first day is never missed. */
+export function retentionWindowStart({ weeks = 8, now = new Date() } = {}) {
+    const count = Math.max(1, Math.floor(weeks) || 8);
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const sinceMonday = (today.getDay() + 6) % 7; // Mon=0 … Sun=6
+    return new Date(today.getFullYear(), today.getMonth(), today.getDate() - sinceMonday - (count - 1) * 7);
+}
+
+function emptyRetentionStat() {
+    return { pct: null, correct: 0, total: 0 };
+}
+function finishRetentionStat(s) {
+    return { pct: s.total ? Math.round((s.correct / s.total) * 100) : null, correct: s.correct, total: s.total };
+}
+function addRetention(s, correct) {
+    s.total++;
+    if (correct) s.correct++;
+}
+
+/**
+ * Weekly first-attempt retention for the parent dashboard (measure-first,
+ * deferred #5a): same first-attempt-of-the-day definition as
+ * firstAttemptRetention(), bucketed into the last `weeks` Mon–Sun calendar
+ * weeks (current week partial), for words aged 7+ and 30+ days, with n for
+ * every figure. The 30d+ set is a subset of the 7d+ set.
+ *
+ * Bonus vs target: a word is "bonus-origin" when it was added beyond the
+ * daily new-word target on its creation day (creation order), "target"
+ * otherwise. Settings are not effective-dated, so classification uses the
+ * learner's CURRENT target for all of history — changing the target
+ * reclassifies past words (same convention as mission-history re-scoring).
+ * Deleted words are excluded. Pure; no reward/target side effects.
+ */
+export function weeklyRetention({ words = [], tests = [], dailyNewWords = 15, weeks = 8, now = new Date() } = {}) {
+    const count = Math.max(1, Math.floor(weeks) || 8);
+    const target = Math.max(1, Math.floor(dailyNewWords) || 15);
+    const start = retentionWindowStart({ weeks: count, now });
+    const startDay = Date.UTC(start.getFullYear(), start.getMonth(), start.getDate()) / 86400000;
+
+    // Classify each active word once: creation instant + bonus-origin flag.
+    const byId = new Map();
+    const perDay = new Map();
+    const sortedWords = [...words]
+        .filter(w => w && w.id != null && w.created_at && !w.deleted_at)
+        .sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1
+            : String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0));
+    for (const w of sortedWords) {
+        const created = new Date(w.created_at);
+        if (Number.isNaN(created.getTime())) continue;
+        const ymd = localYMD(created);
+        const rank = (perDay.get(ymd) || 0) + 1;
+        perDay.set(ymd, rank);
+        byId.set(w.id, { created, bonus: rank > target });
+    }
+
+    const buckets = Array.from({ length: count }, (_, i) => {
+        const monday = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i * 7);
+        const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+        return {
+            start: localYMD(monday),
+            end: localYMD(sunday),
+            isCurrent: i === count - 1,
+            retention7: emptyRetentionStat(),
+            retention30: emptyRetentionStat(),
+        };
+    });
+    const summary = {
+        retention7: emptyRetentionStat(),
+        retention30: emptyRetentionStat(),
+        target7: emptyRetentionStat(),
+        bonus7: emptyRetentionStat(),
+        target30: emptyRetentionStat(),
+        bonus30: emptyRetentionStat(),
+    };
+
+    const sortedTests = [...tests]
+        .filter(t => t && t.tested_at && byId.has(t.word_id))
+        .sort((a, b) => (a.tested_at < b.tested_at ? -1 : a.tested_at > b.tested_at ? 1
+            : String(a.id ?? '') < String(b.id ?? '') ? -1 : String(a.id ?? '') > String(b.id ?? '') ? 1 : 0));
+    const seenDay = new Set();
+    for (const t of sortedTests) {
+        const at = new Date(t.tested_at);
+        if (Number.isNaN(at.getTime()) || at > now) continue;
+        const key = `${t.word_id}:${localYMD(at)}`;
+        if (seenDay.has(key)) continue; // first attempt of the day only
+        seenDay.add(key);
+        const dayNum = Date.UTC(at.getFullYear(), at.getMonth(), at.getDate()) / 86400000;
+        const idx = Math.floor((dayNum - startDay) / 7);
+        if (idx < 0 || idx >= count) continue;
+        const word = byId.get(t.word_id);
+        const ageDays = Math.floor((at - word.created) / 86400000);
+        if (ageDays < 7) continue;
+        addRetention(buckets[idx].retention7, t.correct);
+        addRetention(summary.retention7, t.correct);
+        addRetention(word.bonus ? summary.bonus7 : summary.target7, t.correct);
+        if (ageDays >= 30) {
+            addRetention(buckets[idx].retention30, t.correct);
+            addRetention(summary.retention30, t.correct);
+            addRetention(word.bonus ? summary.bonus30 : summary.target30, t.correct);
+        }
+    }
+
+    return {
+        weeks: buckets.map(b => ({
+            start: b.start,
+            end: b.end,
+            isCurrent: b.isCurrent,
+            retention7: finishRetentionStat(b.retention7),
+            retention30: finishRetentionStat(b.retention30),
+        })),
+        summary: Object.fromEntries(Object.entries(summary).map(([k, v]) => [k, finishRetentionStat(v)])),
+        dailyNewWords: target,
+        windowStart: localYMD(start),
+        windowEnd: localYMD(now),
+    };
+}

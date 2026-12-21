@@ -9,7 +9,7 @@ import { nextLevel, nextReviewDate, intervalDays } from "./lib/srs.js";
 import { computeSunlight } from "./lib/growth.js";
 import { computeCoins, itemCost, isOneOffItem } from "./lib/coins.js";
 import { computeBonusEarning, BONUS_EFFECTIVE_DATE } from "./lib/bonus.js";
-import { firstAttemptRetention } from "./lib/questions.js";
+import { firstAttemptRetention, weeklyRetention, retentionWindowStart } from "./lib/questions.js";
 import {
     DEFAULT_LEARNER_SETTINGS,
     normalizeLearnerSettings,
@@ -1280,11 +1280,36 @@ export async function getFirstAttemptRetention(userId) {
     if (!userId) return { pct: null, correct: 0, total: 0, minAgeDays: 7, windowDays: 30 };
     const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - 29);
     const [words, tests] = await Promise.all([
-        fetchAllRows(supabase.from("words").select("id, created_at").eq("user_id", userId).is("deleted_at", null)),
-        fetchAllRows(supabase.from("test_results").select("word_id, test_type, correct, tested_at")
-            .eq("user_id", userId).gte("tested_at", cutoff.toISOString())),
+        fetchAllRows(supabase.from("words").select("id, created_at").eq("user_id", userId).is("deleted_at", null)
+            .order("created_at", { ascending: true }).order("id", { ascending: true })),
+        fetchAllRows(supabase.from("test_results").select("id, word_id, test_type, correct, tested_at")
+            .eq("user_id", userId).gte("tested_at", cutoff.toISOString())
+            .order("tested_at", { ascending: true }).order("id", { ascending: true })),
     ]);
     return firstAttemptRetention({ words, tests });
+}
+
+/**
+ * Weekly first-attempt retention for the parent dashboard (deferred #5a,
+ * measure-first): last 8 Mon–Sun weeks, 7d+/30d+ with n, bonus-origin vs
+ * target-word split. Tests are paginated (fetchAllRows, stable order) from
+ * the Monday starting the window, so no first-attempt-of-day is missed and
+ * big learners are not truncated at PostgREST's 1000-row cap. Read-only:
+ * no rewards or targets are changed by this view.
+ */
+export async function getWeeklyRetention(userId, settings) {
+    if (!userId) return null;
+    const learnerSettings = settings || await getLearnerSettings(userId);
+    const cutoff = retentionWindowStart({ weeks: 8 });
+    const [words, tests] = await Promise.all([
+        fetchAllRows(supabase.from("words").select("id, created_at, deleted_at")
+            .eq("user_id", userId).is("deleted_at", null)
+            .order("created_at", { ascending: true }).order("id", { ascending: true })),
+        fetchAllRows(supabase.from("test_results").select("id, word_id, correct, tested_at")
+            .eq("user_id", userId).gte("tested_at", cutoff.toISOString())
+            .order("tested_at", { ascending: true }).order("id", { ascending: true })),
+    ]);
+    return weeklyRetention({ words, tests, dailyNewWords: learnerSettings.dailyNewWords, weeks: 8 });
 }
 
 /**

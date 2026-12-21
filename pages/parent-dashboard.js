@@ -5,6 +5,7 @@ import {
     getMissionHistory,
     getLearnerSettingsMap,
     saveLearnerSettings,
+    getWeeklyRetention,
 } from '../js/db.js';
 import {
     buildMissions,
@@ -13,13 +14,14 @@ import {
     missionThreshold,
 } from '../js/lib/missions.js';
 import { loadLearnersSorted, isInactive } from '../js/lib/parent-stats.js';
+import { showLoading } from '../js/lib/loading.js';
 
 let activityChart = null;
 
 export async function render(container, notice = null) {
     activityChart?.destroy();
     activityChart = null;
-    container.innerHTML = `<div class="empty-state"><div class="empty-icon">⏳</div><p>Loading dashboard…</p></div>`;
+    showLoading(container, { label: 'Loading dashboard…', variant: 'dashboard', onRetry: () => render(container, notice) });
 
     // Learners come back sorted by XP (then words) descending.
     const learners = await loadLearnersSorted();
@@ -36,6 +38,13 @@ export async function render(container, notice = null) {
 
     const settingsById = await getLearnerSettingsMap(learners.map(l => l.id));
     const dailies = await Promise.all(learners.map(l => getDailyProgress(l.id, settingsById.get(l.id))));
+    // Weekly retention is read-only measurement; a failure for one learner
+    // shows "unavailable" there and never blocks the rest of the dashboard.
+    const weekly = await Promise.all(learners.map(l =>
+        getWeeklyRetention(l.id, settingsById.get(l.id)).catch(err => {
+            console.error('Weekly retention failed for', l.display_name, err);
+            return null;
+        })));
 
     const cardsHTML = learners.map((l, i) => {
         const inner = learnerCardInner(l, dailies[i], settingsById.get(l.id), notice);
@@ -69,6 +78,8 @@ export async function render(container, notice = null) {
 
             ${cardsHTML}
 
+            ${retentionWeeklyHTML(learners, weekly)}
+
             ${activeLearners.length ? `
             <div class="card" style="margin-top:1rem">
                 <h3 style="margin:0 0 1rem">Recent Activity (last 7 days)</h3>
@@ -81,6 +92,85 @@ export async function render(container, notice = null) {
     attachHistoryToggles(container, settingsById);
     attachDailyGoalForms(container);
     if (activeLearners.length) loadChart(activeLearners);
+}
+
+// ── Weekly retention (deferred #5a, measure-first) ─────────────────────────
+// First attempt of the day on words added 7+/30+ days earlier, last 8
+// Mon–Sun weeks, per learner, always with n. Interpretation is deliberately
+// conservative: collect 2–4 weeks before changing rewards or targets.
+
+function retentionStatText(stat) {
+    if (!stat || stat.pct == null) return '— (n=0)';
+    return `${stat.pct}% · ${stat.correct}/${stat.total}`;
+}
+
+function retentionChip(label, stat, extraClass = '') {
+    const small = stat && stat.total > 0 && stat.total < 10;
+    return `<div class="retention-chip ${extraClass}${small ? ' retention-small-n' : ''}">
+        <div class="retention-chip-label">${label}</div>
+        <div class="retention-chip-value">${retentionStatText(stat)}</div>
+    </div>`;
+}
+
+function retentionWeekColumn(week) {
+    const r7 = week.retention7;
+    const r30 = week.retention30;
+    const [, m, d] = week.start.split('-').map(Number);
+    const height = r7.pct == null ? 0 : Math.max(4, r7.pct);
+    const small = r7.total > 0 && r7.total < 10;
+    const title = `Week of ${week.start}${week.isCurrent ? ' (current, partial)' : ''}: `
+        + `7d+ ${retentionStatText(r7)} · 30d+ ${retentionStatText(r30)}`;
+    return `<div class="retention-week${week.isCurrent ? ' retention-week-current' : ''}" title="${title}">
+        <div class="retention-week-pct${small || r7.pct == null ? ' retention-muted' : ''}">${r7.pct == null ? '—' : r7.pct + '%'}</div>
+        <div class="retention-bar-track" role="img" aria-label="${title}">
+            <div class="retention-bar${small ? ' retention-bar-small-n' : ''}" style="height:${height}%"></div>
+        </div>
+        <div class="retention-week-date">${m}/${d}${week.isCurrent ? '*' : ''}</div>
+        <div class="retention-week-n">n=${r7.total}</div>
+        <div class="retention-week-30">30d+ ${r30.pct == null ? '—' : r30.pct + '%'}<br>n=${r30.total}</div>
+    </div>`;
+}
+
+function retentionLearnerHTML(l, weekly) {
+    if (!weekly) {
+        return `<div class="retention-learner">
+            <div class="retention-learner-head">${avatarHTML(l, 32)}<strong>${esc(l.display_name)}</strong></div>
+            <p class="retention-note">Weekly retention unavailable right now — the rest of the dashboard is unaffected.</p>
+        </div>`;
+    }
+    const s = weekly.summary;
+    const noData = s.retention7.total === 0;
+    return `<div class="retention-learner">
+        <div class="retention-learner-head">
+            ${avatarHTML(l, 32)}<strong>${esc(l.display_name)}</strong>
+            <span class="retention-target-note">target ${weekly.dailyNewWords}/day</span>
+        </div>
+        <div class="retention-chips">
+            ${retentionChip('🧠 7d+ · 8 weeks', s.retention7)}
+            ${retentionChip('🌳 30d+ · 8 weeks', s.retention30)}
+            ${retentionChip('🎯 Target words · 7d+', s.target7)}
+            ${retentionChip('✨ Bonus words · 7d+', s.bonus7, 'retention-chip-bonus')}
+        </div>
+        ${noData
+            ? '<p class="retention-note">No 7d+ first attempts in the last 8 weeks yet — this fills in as older words get practised.</p>'
+            : `<div class="retention-weeks">${weekly.weeks.map(retentionWeekColumn).join('')}</div>
+               <p class="retention-note">Bars = 7d+ by week (Mon start, * = current partial week); faded bars have n&lt;10. `
+               + `30d+ is the stricter subset shown under each week. `
+               + `Bonus vs target (30d+): target ${retentionStatText(s.target30)} · bonus ${retentionStatText(s.bonus30)}.</p>`}
+    </div>`;
+}
+
+function retentionWeeklyHTML(learners, weekly) {
+    return `<div class="card retention-card">
+        <h3 style="margin:0 0 0.5rem">🧠 Weekly retention — last 8 weeks</h3>
+        <p class="retention-intro">First attempt of the day on words added <strong>7+ days</strong> (or <strong>30+ days</strong>)
+            earlier — remembering later, not same-day practice. Every figure shows its sample size (n).</p>
+        <p class="retention-collect">📏 <strong>Collect 2–4 weeks before changing rewards or targets.</strong>
+            This view changes nothing. Read <strong>n first</strong>: small samples swing a lot, so one week
+            (especially n&lt;10) is noise, not a trend. Bonus words are those added beyond the daily target,
+            classified with the <em>current</em> target — changing a target reclassifies history.</p>
+        ${learners.map((l, i) => retentionLearnerHTML(l, weekly[i])).join('')}
+    </div>`;
 }
 
 // ── Learner card ────────────────────────────────────────────────────────────

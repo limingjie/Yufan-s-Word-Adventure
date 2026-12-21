@@ -112,9 +112,10 @@ Home keeps one compact prompt card (recommended pack + progress).
 The Add mission, My Words, and the Add Word drawer all prompt
 "Pick from Word Library" with the learner's recommended pack; after a
 manual save below today's goal the drawer suggests a Library top-up.
-Nav fit: iPhone collapses to the hamburger menu (<=768px); <=1024px
-tightens link padding and <=900px hides the username so five tabs +
-avatar stay on one row on iPad portrait.
+Nav fit: iPhone collapses to the hamburger menu (<=699px); iPad portrait
+(700–1024px, incl. 768×1024) always shows the five tabs in one
+scrollable row (never hidden behind the hamburger), <=900px hides the
+username, and the avatar stays on the same row.
 Library extend (2026-12-20): My Words header has
 "📚 Add from Library" beside + Add Word. Library tab gains an
 "Extend the library" panel (Create/import + Template), ⭐ My Packs
@@ -184,3 +185,29 @@ their state is the primary CTA or a footer note inside the card.
   `role="switch"`, 52×32, green when on). Rows top-align so a long
   description never pushes its switch to mid-paragraph; volume sliders
   sit outside the switch label so dragging cannot toggle sound.
+
+Flow/delight (deferred #3a/#4): shop purchases of placeables show an
+"Added to tray · Place now → / Keep shopping" card (Place now closes
+the shop into Arrange, bought item preselected, tap a square to place;
+bulk chains with the remaining count in the tray; squishy/bun
+customise prompt after placing; arrival bounce + sparkle + soft pop in
+the garden — see docs/garden.md). On Home, completing all missions
+celebrates **once per day per learner** (localStorage-gated confetti +
+"All done today" toast + Tiny Lander entry pulse), and reaching a
+**7/30/100-day streak** shows a badge-style milestone celebration once
+per streak with the streak days gold-ringed on the activity calendar
+(milestone day stronger-ringed). Confetti/pulse respect
+prefers-reduced-motion; no new currency or badges.
+
+Chrome quick wins (2026-12-20): login background and logo/favicon are
+slate→teal gradients (no purple anywhere in login/logo; the decorative
+confetti sparkle above is the only purple kept). Garden topbar/toolbar,
+arrange tray, item panel and nav pad use pastel cream/teal chrome in
+day mode and deep teal-slate at night, with AA text contrast both ways.
+Home shows the priority/missions card above the activity calendar.
+Awards is also linked from the avatar menu (learner) and from the
+leaderboard badge count on your own card. Main pages (Home, My Words,
+Library, Leaderboard, Garden, Parent dashboard) show a shared
+skeleton/spinner (`js/lib/loading.js` `showLoading`) while loading;
+after 15s still loading it offers plain-language error + Retry instead
+of a blank screen.
