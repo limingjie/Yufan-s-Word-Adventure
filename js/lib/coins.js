@@ -26,6 +26,9 @@ export function computeCoins({
 // layer: where a decoration renders in the 3D scene ('sky' | 'ground' | 'theme').
 // type:  'decoration' (a 3D prop) or 'booster' (cosmetic-only — NO SRS/level effect).
 // cat:   shop-grid grouping ('paths' | 'transit' | 'attractions' | 'waterfront' | 'decor' | 'animals' | 'structures' | 'squishies' | 'themes').
+// decor: true → a soft rounded placeable prop (buildDecor in garden3d.js);
+//   footprint reserved like a building; decorSurfaces lists extra ground
+//   surfaces it may sit on besides grass (e.g. a duck on water).
 // squishy: true → a soft animated placeable (js/lib/squishies.js models);
 //   breathes idly and squash-bounces when tapped in the garden.
 // walk:  true → a ground animal walker (voxel model, stacks).
@@ -47,6 +50,18 @@ export const SHOP = {
         cat: "decor",
         oneOff: true,
     },
+
+    // --- Decor extras (soft rounded placeables; drag from the tray) ---
+    pinkdino: { name: "Pink Dinosaur", icon: "🦕", cost: 80, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], desc: "A cute pink dinosaur for the lawn" },
+    duck: { name: "Duck", icon: "🦆", cost: 30, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], decorSurfaces: ["water", "ocean", "beach"], desc: "Floats on a pond or ocean, or sits on the beach" },
+    lamppost: { name: "Street Lamp", icon: "💡", cost: 25, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], decorSurfaces: ["sidewalk", "trail"], desc: "Glows warm at night" },
+    bench: { name: "Park Bench", icon: "🪑", cost: 30, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], decorSurfaces: ["sidewalk", "trail"], desc: "A cosy bench by the path" },
+    roundtree: { name: "Round Tree", icon: "🌳", cost: 40, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], desc: "A round leafy shade tree" },
+    palmtree: { name: "Palm Tree", icon: "🌴", cost: 40, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], decorSurfaces: ["beach"], desc: "Beach vibes, anywhere" },
+    footbridge: { name: "Stone Footbridge", icon: "🌉", cost: 60, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [2, 1], decorSurfaces: ["trail", "sidewalk", "water", "beach"], desc: "2×1 arched bridge — rotate in Arrange" },
+    windsock: { name: "Windsock", icon: "🎏", cost: 25, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], desc: "Shows the garden breeze" },
+    lifering: { name: "Life Ring Post", icon: "🛟", cost: 20, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], decorSurfaces: ["beach", "sidewalk"], desc: "Safety first by the water" },
+    seagull: { name: "Seagull", icon: "🕊️", cost: 20, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], decorSurfaces: ["beach", "sidewalk"], desc: "Perches and watches the water" },
 
     // --- Ground animals (voxel models that walk freely on the land; stack) ---
     cat: {

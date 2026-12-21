@@ -110,12 +110,14 @@ export function createGarden(canvas, opts = {}) {
     let isWarm = !!opts.warm;
     let arrange = false;
 
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     // iPad Safari loses the WebGL context under GPU memory pressure
-    // (getShaderInfoLog returns null -> Three.js throws). Cap the
-    // drawing buffer harder on touch devices.
+    // (getShaderInfoLog returns null -> Three.js throws). On touch devices
+    // trade MSAA + pixel ratio for a much smaller drawing buffer; the chunky
+    // flat-colour models stay readable. Pixel ratio drops further for very
+    // large fields (see applyQuality in buildLayout).
     const coarse = window.matchMedia?.("(pointer: coarse)").matches;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, coarse ? 1.5 : 2));
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: !coarse, alpha: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, coarse ? 1.25 : 2));
     canvas.addEventListener("webglcontextlost", (e) => {
         e.preventDefault();
         try { cancelAnimationFrame(raf); } catch {}
@@ -126,51 +128,108 @@ export function createGarden(canvas, opts = {}) {
         note.onclick = () => location.reload();
         canvas.parentElement?.appendChild(note);
     });
+    // Soft toy-like shadows (concept art): one shadow-casting sun, PCF-soft.
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = coarse ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    // Static garden: re-render the shadow map only when something that casts
+    // actually changes (layout edit, or a few times a second while vehicles /
+    // walkers / squishies move) instead of doubling every frame's draw calls.
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
 
     // Flat lighting (no gradients). Warmer if "Sunny Day"; dimmer at night.
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.82);
+    const ambientLight = new THREE.AmbientLight(0xfff4e0, 0.7);
     scene.add(ambientLight);
-    const sunLight = new THREE.DirectionalLight(0xffffff, 0.9);
-    sunLight.position.set(6, 14, 8);
+    const sunLight = new THREE.DirectionalLight(0xfff0d0, 1.3);
+    sunLight.position.set(9, 15, 6);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(coarse ? 1024 : 2048, coarse ? 1024 : 2048);
+    sunLight.shadow.camera.left = -22;
+    sunLight.shadow.camera.right = 22;
+    sunLight.shadow.camera.top = 22;
+    sunLight.shadow.camera.bottom = -22;
+    sunLight.shadow.camera.far = 45;
+    sunLight.shadow.bias = -0.0004;
+    sunLight.shadow.radius = 4;
     scene.add(sunLight);
     function setTheme({ night = isNight, warm = isWarm } = {}) {
         isNight = !!night;
         isWarm = !!warm;
-        ambientLight.intensity = isNight ? 0.55 : isWarm ? 0.95 : 0.82;
-        sunLight.color.set(isWarm && !isNight ? 0xfff0c0 : 0xffffff);
-        sunLight.intensity = isNight ? 0.5 : 0.9;
+        ambientLight.intensity = isNight ? 0.55 : isWarm ? 0.85 : 0.7;
+        sunLight.color.set(isNight ? 0xbfd4ff : isWarm ? 0xffe9b0 : 0xfff0d0);
+        sunLight.intensity = isNight ? 0.45 : 1.3;
         updateWalkerSleep();
         updateNightGlow();
     }
 
     // ── Materials & shared geometry ────────────────────────────────────────────
     const dirtMat = new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 1, flatShading: true });
-    const grassMat = new THREE.MeshStandardMaterial({ color: 0x5fae3a, roughness: 1, flatShading: true });
-    const grassMatAlt = new THREE.MeshStandardMaterial({ color: 0x69b943, roughness: 1, flatShading: true });
-    const waterMat = new THREE.MeshStandardMaterial({ color: 0x2f8fe8, roughness: 0.7, flatShading: true });
-    const oceanMat = new THREE.MeshStandardMaterial({ color: 0x1976d2, roughness: 0.55, flatShading: true });
-    const beachMat = new THREE.MeshStandardMaterial({ color: 0xe8c878, roughness: 1, flatShading: true });
-    const parkingMat = new THREE.MeshStandardMaterial({ color: 0x62676d, roughness: 1, flatShading: true });
-    const stoneMat = new THREE.MeshStandardMaterial({ color: 0xb8bec8, roughness: 1, flatShading: true });
-    const roadMat = new THREE.MeshStandardMaterial({ color: 0x4a4a4f, roughness: 1, flatShading: true });
-    const highwayMat = new THREE.MeshStandardMaterial({ color: 0x34383d, roughness: 1, flatShading: true });
-    const trailMat = new THREE.MeshStandardMaterial({ color: 0xa77b48, roughness: 1, flatShading: true });
-    const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0xc3c6c8, roughness: 1, flatShading: true });
-    const sidewalkJointMat = new THREE.MeshStandardMaterial({ color: 0x8e969c, roughness: 1, flatShading: true });
-    const runwayMat = new THREE.MeshStandardMaterial({ color: 0x363a3f, roughness: 1, flatShading: true });
-    const lineMat = new THREE.MeshStandardMaterial({ color: 0xf2c84b, roughness: 1, flatShading: true });
-    const tieMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 1, flatShading: true });
-    const railMat = new THREE.MeshStandardMaterial({ color: 0xc8ccd2, roughness: 0.6, flatShading: true });
+    const grassMat = new THREE.MeshStandardMaterial({ color: 0x71ba44, roughness: 1, flatShading: true });
+    const grassMatAlt = new THREE.MeshStandardMaterial({ color: 0x7cc24a, roughness: 1, flatShading: true });
+    const waterMat = new THREE.MeshStandardMaterial({ color: 0x1fb6f2, roughness: 0.55, flatShading: true });
+    const oceanMat = new THREE.MeshStandardMaterial({ color: 0x0f96e8, roughness: 0.5, flatShading: true });
+    const beachMat = new THREE.MeshStandardMaterial({ color: 0xf9e2a4, roughness: 1, flatShading: true });
+    const parkingMat = new THREE.MeshStandardMaterial({ color: 0xaab0b7, roughness: 1, flatShading: true });
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0xf5e6c2, roughness: 1, flatShading: true });
+    const roadMat = new THREE.MeshStandardMaterial({ color: 0xa9aeb5, roughness: 1, flatShading: true });
+    const highwayMat = new THREE.MeshStandardMaterial({ color: 0x8d939b, roughness: 1, flatShading: true });
+    const trailMat = new THREE.MeshStandardMaterial({ color: 0xecc98f, roughness: 1, flatShading: true });
+    const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0xf8ecd2, roughness: 1, flatShading: true });
+    const sidewalkJointMat = new THREE.MeshStandardMaterial({ color: 0xe9d5ab, roughness: 1, flatShading: true });
+    const runwayMat = new THREE.MeshStandardMaterial({ color: 0x9aa1a9, roughness: 1, flatShading: true });
+    const lineMat = new THREE.MeshStandardMaterial({ color: 0xffc93c, roughness: 1, flatShading: true });
+    const tieMat = new THREE.MeshStandardMaterial({ color: 0x86552c, roughness: 1, flatShading: true });
+    const railMat = new THREE.MeshStandardMaterial({ color: 0xf2f6fb, roughness: 0.25, metalness: 0.7, flatShading: true });
     const okMat = new THREE.MeshStandardMaterial({ color: 0x35c759, transparent: true, opacity: 0.45 });
     const badMat = new THREE.MeshStandardMaterial({ color: 0xff3b30, transparent: true, opacity: 0.45 });
     // BoxGeometry material order: +x,-x,+y(top),-y,+z,-z
-    const blockMats = (top) => [dirtMat, dirtMat, top, dirtMat, dirtMat, dirtMat];
-    const solidMats = (mat) => [mat, mat, mat, mat, mat, mat];
     const blockGeo = new THREE.BoxGeometry(SP, 1, SP);
     const slabGeo = new THREE.BoxGeometry(SP, 0.1, SP);
+    // Shared unit geometries for tile/decor detail (scaled per mesh, never
+    // disposed — see userData.sharedGeometry checks in disposeGroup).
+    const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const unitCylGeo = new THREE.CylinderGeometry(1, 1, 1, 14);
+    const unitCylLowGeo = new THREE.CylinderGeometry(1, 1, 1, 10);
+    const unitBallGeo = new THREE.SphereGeometry(1, 10, 7);
+    const unitConeGeo = new THREE.ConeGeometry(1, 1, 12);
+    const unitPlaneGeo = new THREE.PlaneGeometry(1, 1);
+    function tbox(parent, w, h, d, x, y, z, mat) {
+        const m = new THREE.Mesh(unitBoxGeo, mat);
+        m.scale.set(w, h, d);
+        m.position.set(x, y, z);
+        m.userData.sharedGeometry = true;
+        m.receiveShadow = true;
+        parent.add(m);
+        return m;
+    }
+    function tcyl(parent, r, h, x, y, z, mat) {
+        const m = new THREE.Mesh(unitCylGeo, mat);
+        m.scale.set(r, h, r);
+        m.position.set(x, y, z);
+        m.userData.sharedGeometry = true;
+        m.receiveShadow = true;
+        parent.add(m);
+        return m;
+    }
+    function tball(parent, rx, ry, rz, x, y, z, mat, glow = false) {
+        const m = new THREE.Mesh(unitBallGeo, mat);
+        m.scale.set(rx, ry, rz);
+        m.position.set(x, y, z);
+        m.userData.sharedGeometry = true;
+        m.receiveShadow = true;
+        if (glow) m.userData.glow = true;
+        parent.add(m);
+        return m;
+    }
+    // Deterministic 0..1 hash for seeded tile detail (stable across rebuilds).
+    const tileHash = (c, r, salt = 0) => {
+        let h = (c * 374761393 + r * 668265263 + salt * 2246822519) | 0;
+        h = Math.imul(h ^ (h >> 13), 1274126177);
+        return ((h ^ (h >> 16)) >>> 0) / 4294967295;
+    };
 
     // ── Voxel models (flat-colour boxes, no external assets) ────────────────────
     // Shared materials so rebuilds never dispose them (disposeGroup frees only the
@@ -179,36 +238,36 @@ export function createGarden(canvas, opts = {}) {
     // are swapped to a bright material at night (updateNightGlow).
     const flat = (c, extra) => new THREE.MeshStandardMaterial({ color: c, roughness: 1, flatShading: true, ...extra });
     const PAL = {
-        carBody: flat(0xe23b3b),
-        carRoof: flat(0xb52d2d),
-        carBlue: flat(0x2878d0),
-        carBlueRoof: flat(0x1d5599),
-        carGreen: flat(0x2caa68),
-        carGreenRoof: flat(0x1e7548),
+        carBody: flat(0xff7d8a),
+        carRoof: flat(0xfff3df),
+        carBlue: flat(0x7fc4e8),
+        carBlueRoof: flat(0xfff3df),
+        carGreen: flat(0x8fd694),
+        carGreenRoof: flat(0xfff3df),
         boat: flat(0xf4f6f8),
-        boatHull: flat(0x7a3e2b),
-        boatSail: flat(0xfff4cf, { side: THREE.DoubleSide }),
-        busBody: flat(0x2574d8),
-        busRoof: flat(0x1954a6),
+        boatHull: flat(0x4a90d9),
+        boatSail: flat(0xffd9e8, { side: THREE.DoubleSide }),
+        busBody: flat(0x8ecdf0),
+        busRoof: flat(0xfff3df),
         jetBody: flat(0xf4f6f8),
         jetStripe: flat(0x2f8fe8),
         tyre: flat(0x23282f),
         glass: flat(0x9fd8ff),
         headlight: flat(0xfff2a8),
         taillight: flat(0x8a1414),
-        trainBody: flat(0x2f8f4e),
-        trainRoof: flat(0x256b3c),
-        trainTrim: flat(0xf2c84b),
-        trainCarBody: flat(0xb94848),
-        trainCarRoof: flat(0x7b3030),
-        trainCarTrim: flat(0xf0d68a),
-        monoBody: flat(0x27a5a0),
-        monoRoof: flat(0x176e73),
-        monoTrim: flat(0xffd34e),
-        bikeFrame: flat(0xe34242),
+        trainBody: flat(0x3fb8a6),
+        trainRoof: flat(0xfff3df),
+        trainTrim: flat(0xff8fab),
+        trainCarBody: flat(0xfff3df),
+        trainCarRoof: flat(0xf28bb4),
+        trainCarTrim: flat(0x8ecdf0),
+        monoBody: flat(0xfff3df),
+        monoRoof: flat(0xf28bb4),
+        monoTrim: flat(0x8ecdf0),
+        bikeFrame: flat(0xff7d8a),
         bikeMetal: flat(0x444b52),
         ferryBody: flat(0xf5f4ef),
-        ferryTrim: flat(0xd83e3e),
+        ferryTrim: flat(0xf28bb4),
         buildingRed: flat(0xd9503f),
         buildingBlue: flat(0x2878b8),
         buildingGreen: flat(0x4d9b65),
@@ -224,7 +283,7 @@ export function createGarden(canvas, opts = {}) {
         win: flat(0x9fd8ff),
         winGlow: flat(0xffd24a, { emissive: 0xffb300, emissiveIntensity: 0.9 }),
         stone: flat(0xc2c8d0),
-        fwater: flat(0x3aa0f0, { transparent: true, opacity: 0.92 }),
+        fwater: flat(0x18a8f0, { transparent: true, opacity: 0.92 }),
         pole: flat(0x3a3f45),
         lampRed: flat(0xff3b30, { emissive: 0xd42018, emissiveIntensity: 0.95 }),
         lampYellow: flat(0xffcc00, { emissive: 0xe0a800, emissiveIntensity: 0.95 }),
@@ -245,22 +304,26 @@ export function createGarden(canvas, opts = {}) {
         berry: flat(0xff5252),
         trunk: flat(0x8a5a2b),
         gold: flat(0xffcf3f, { emissive: 0xc99a00, emissiveIntensity: 0.5 }),
-        fencePost: flat(0x8a5a2b),
-        fenceRail: flat(0xc89552),
-        fenceCap: flat(0xe5b86b),
+        tulip: flat(0xff6fa5), tulipDk: flat(0xe84f8a), sunCenter: flat(0x8a5a2b),
+        rose: flat(0xe83a5a), roseDk: flat(0xc22547), sakura: flat(0xffb7d5), sakuraDk: flat(0xff8fbf),
+        pine: flat(0x1e7f6b), pineDk: flat(0x14665a), mushCap: flat(0xff5a5a), mushStem: flat(0xfff3e0),
+        clover: flat(0x35c759), goldRing: flat(0xffd94a, { emissive: 0xd9a400, emissiveIntensity: 0.85 }),
+        fencePost: flat(0xfff8ee),
+        fenceRail: flat(0xfff8ee),
+        fenceCap: flat(0xf28bb4),
         // Animals.
-        cat: flat(0xf0a23b),
-        dog: flat(0xb07a45),
+        cat: flat(0xffb25e),
+        dog: flat(0xd9a066),
         rabbit: flat(0xeeeeee),
         chicken: flat(0xfafafa),
-        pig: flat(0xf3a6c0),
+        pig: flat(0xffb7d5),
         cow: flat(0xf2efe9),
         cowSpot: flat(0x2a2a2a),
         beak: flat(0xf2a23b),
-        deer: flat(0xb47a3c),
+        deer: flat(0xd99a5b),
         deerChest: flat(0xe8c596),
         antler: flat(0xdfc48a),
-        bear: flat(0x6b4423),
+        bear: flat(0xa9744f),
         comb: flat(0xe23b3b),
         snout: flat(0xe07a98),
         hoof: flat(0x3a2f28),
@@ -281,8 +344,8 @@ export function createGarden(canvas, opts = {}) {
         birdChest: flat(0xeaf6ff),
         birdTail: flat(0x2f5f8f),
         // Gnome.
-        gHat: flat(0xd33b3b),
-        gBody: flat(0x3a6fd0),
+        gHat: flat(0xff5a5a),
+        gBody: flat(0x5b8def),
         gFace: flat(0xf2c8a0),
         gBeard: flat(0xf2f2f2),
         // Station + signs.
@@ -313,23 +376,178 @@ export function createGarden(canvas, opts = {}) {
         court: flat(0x287d63),
         courtLine: flat(0xf5f0dc),
         castleStone: flat(0xb6b4a8),
+        // Phase 2 buildings — soft pastel concept palette.
+        bldCream: flat(0xfff3df), bldPeach: flat(0xffd9bd), bldButter: flat(0xffe9a8),
+        bldTerra: flat(0xe8835a), bldTerraDk: flat(0xc95f3d), bldPink: flat(0xf28bb4),
+        bldTeal: flat(0x2fb3a6), bldBlue: flat(0x4a90d9), bldGreen: flat(0x3da653),
+        bldCastle: flat(0xf3e3d3), bldCourt: flat(0xf2995c),
+        bldRock: flat(0xa8b8a4), bldRockDk: flat(0x8a9a8c),
+        // Decor extras (soft rounded, concept-image palette).
+        dinoPink: flat(0xf78fb8),
+        dinoBelly: flat(0xffe3ee),
+        dinoSpike: flat(0xef6fa5),
+        duckWhite: flat(0xfffaf0),
+        duckBill: flat(0xff9f2e),
+        lampPost: flat(0xf28bb4),
+        benchWood: flat(0xb97a42),
+        benchIron: flat(0x7d9b76),
+        treeLeaf: flat(0x35a84b),
+        treeLeafLt: flat(0x5cc75e),
+        palmLeaf: flat(0x35b864),
+        palmTrunk: flat(0xc9a06b),
+        stoneWarm: flat(0xefdcb4),
+        stoneWarmDk: flat(0xd9be8a),
+        sockOrange: flat(0xff8a2a),
+        sockWhite: flat(0xffffff),
+        ringRed: flat(0xf04f4f),
+        gullGrey: flat(0xc9d6e3),
+        foam: flat(0xffffff),
+        waveLt: flat(0xbdf0ff),
+        gravel: flat(0xdccfb0),
+        deckWood: flat(0xc98d4e),
         mountainRock: flat(0x697176),
         mountainRockAlt: flat(0x777e82),
         mountainRockDark: flat(0x535b60),
         mountainSnow: flat(0xe5edf0),
+        cheek: flat(0xffa8c5), cream: flat(0xfff3df), eyeDark: flat(0x333a40),
         tunnelDark: flat(0x1d2226),
     };
-    function vbox(group, w, h, d, x, y, z, mat, glow) {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    // ── Phase 2 building helpers (shared geometry, main-volume shadows) ───────
+    const rboxCache = new Map();
+    function rboxGeo(w, h, d, r) {
+        const key = `${w.toFixed(2)}:${h.toFixed(2)}:${d.toFixed(2)}:${r.toFixed(2)}`;
+        if (!rboxCache.has(key)) {
+            const rr = Math.min(r, w / 2 - 0.001, h / 2 - 0.001, d / 2 - 0.001);
+            const s = new THREE.Shape();
+            const hw = w / 2 - rr, hh = h / 2 - rr;
+            s.moveTo(-hw, -h / 2);
+            s.lineTo(hw, -h / 2);
+            s.quadraticCurveTo(w / 2, -h / 2, w / 2, -hh);
+            s.lineTo(w / 2, hh);
+            s.quadraticCurveTo(w / 2, h / 2, hw, h / 2);
+            s.lineTo(-hw, h / 2);
+            s.quadraticCurveTo(-w / 2, h / 2, -w / 2, hh);
+            s.lineTo(-w / 2, -hh);
+            s.quadraticCurveTo(-w / 2, -h / 2, -hw, -h / 2);
+            const geo = new THREE.ExtrudeGeometry(s, {
+                depth: Math.max(0.01, d - rr * 2),
+                bevelEnabled: true,
+                bevelThickness: rr,
+                bevelSize: rr * 0.9,
+                bevelSegments: 2,
+                curveSegments: 6,
+            });
+            geo.translate(0, 0, -(d - rr * 2) / 2);
+            rboxCache.set(key, geo);
+        }
+        return rboxCache.get(key);
+    }
+    // Rounded box; casts shadow only when cast=true (main volumes).
+    function rbox(g, w, h, d, x, y, z, mat, r = 0.07, cast = true, glow = false) {
+        const m = new THREE.Mesh(rboxGeo(w, h, d, r), mat);
         m.position.set(x, y, z);
+        m.userData.sharedGeometry = true;
+        m.castShadow = cast;
+        m.receiveShadow = true;
+        if (glow) m.userData.glow = true;
+        g.add(m);
+        return m;
+    }
+    // Sharp thin detail (windows, lines, stripes) — shared unit box, no shadow.
+    function bbox(g, w, h, d, x, y, z, mat, glow = false) {
+        const m = tbox(g, w, h, d, x, y, z, mat);
+        if (glow) m.userData.glow = true;
+        return m;
+    }
+    function bcyl(g, r, h, x, y, z, mat, axis = "y", glow = false, cast = false) {
+        const m = new THREE.Mesh(unitCylGeo, mat);
+        m.scale.set(r, h, r);
+        orientAxis(m, axis);
+        m.position.set(x, y, z);
+        m.userData.sharedGeometry = true;
+        m.castShadow = cast;
+        m.receiveShadow = true;
+        if (glow) m.userData.glow = true;
+        g.add(m);
+        return m;
+    }
+    function bball(g, rx, ry, rz, x, y, z, mat, glow = false) {
+        return tball(g, rx, ry, rz, x, y, z, mat, glow);
+    }
+    const bConeGeo = new THREE.ConeGeometry(1, 1, 16);
+    function bcone(g, r, h, x, y, z, mat, _pyr = false, cast = true) {
+        const m = new THREE.Mesh(bConeGeo, mat);
+        m.scale.set(r, h, r);
+        m.position.set(x, y, z);
+        m.userData.sharedGeometry = true;
+        m.castShadow = cast;
+        m.receiveShadow = true;
+        g.add(m);
+        return m;
+    }
+    const bTorusGeo = new THREE.TorusGeometry(1, 0.06, 8, 28);
+    function btorus(g, r, tube, x, y, z, mat) {
+        const m = new THREE.Mesh(bTorusGeo, mat);
+        m.scale.set(r, r, tube / 0.06);
+        m.rotation.x = Math.PI / 2;
+        m.position.set(x, y, z);
+        m.userData.sharedGeometry = true;
+        g.add(m);
+        return m;
+    }
+    // Tube between two points (shared unit cylinder, no shadow).
+    function tube(g, ax, ay, az, bx, by, bz, r, mat) {
+        const a = new THREE.Vector3(ax, ay, az), b = new THREE.Vector3(bx, by, bz);
+        const d = new THREE.Vector3().subVectors(b, a);
+        const m = new THREE.Mesh(unitCylGeo, mat);
+        m.scale.set(r, d.length(), r);
+        m.position.copy(a).add(b).multiplyScalar(0.5);
+        m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+        m.userData.sharedGeometry = true;
+        g.add(m);
+        return m;
+    }
+    // Cute face on a +x front: two eyes + pink cheeks (+ optional smile bar).
+    function cuteFace(g, x, y, spread, s = 1, smile = true) {
+        for (const sz of [spread, -spread]) {
+            bball(g, 0.028 * s, 0.034 * s, 0.028 * s, x, y, sz, PAL.eyeDark);
+            bball(g, 0.02 * s, 0.026 * s, 0.04 * s, x - 0.01, y - 0.055 * s, sz * 1.55, PAL.cheek);
+        }
+        if (smile) bbox(g, 0.02, 0.018 * s, 0.07 * s, x, y - 0.06 * s, 0, PAL.eyeDark);
+    }
+    // Chunky framed window on the +z face; pane glows warm at night.
+    function bwin(g, w, h, x, y, z, mat = PAL.win) {
+        rbox(g, w + 0.07, h + 0.07, 0.05, x, y, z, PAL.sockWhite, 0.05, false);
+        const pane = rbox(g, w, h, 0.06, x, y, z + 0.012, mat, 0.045, false, true);
+        pane.userData.glowDay = mat;
+        return pane;
+    }
+    // Arched door on the +z face with a knob.
+    function bdoor(g, w, h, x, z, mat) {
+        rbox(g, w, h, 0.08, x, h / 2, z, mat, Math.min(0.16, w / 2 - 0.01), false);
+        bball(g, 0.035, 0.035, 0.035, x + w / 2 - 0.09, h / 2, z + 0.06, PAL.buildingYellow);
+    }
+    // Striped shop awning (3 slats) on the +z face.
+    function bawning(g, w, x, y, z, matA, matB) {
+        for (let i = 0; i < 3; i++) {
+            const slat = bbox(g, w / 3 + 0.02, 0.05, 0.42, x - w / 3 + (i * w) / 3, y, z, i % 2 ? matB : matA);
+            slat.rotation.x = 0.5;
+        }
+    }
+    function vbox(group, w, h, d, x, y, z, mat, glow) {
+        const m = new THREE.Mesh(unitBoxGeo, mat);
+        m.scale.set(w, h, d);
+        m.position.set(x, y, z);
+        m.userData.sharedGeometry = true;
         if (glow) m.userData.glow = true;
         group.add(m);
         return m;
     }
     function vellipsoid(group, rx, ry, rz, x, y, z, mat, glow = false) {
-        const m = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), mat);
+        const m = new THREE.Mesh(unitBallGeo, mat);
         m.scale.set(rx, ry, rz);
         m.position.set(x, y, z);
+        m.userData.sharedGeometry = true;
         if (glow) m.userData.glow = true;
         group.add(m);
         return m;
@@ -339,74 +557,49 @@ export function createGarden(canvas, opts = {}) {
         else if (axis === "z") mesh.rotation.x = Math.PI / 2;
     }
     function vcyl(group, radius, depth, x, y, z, mat, axis = "y", segments = 14, glow = false) {
-        const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, depth, segments), mat);
+        const m = new THREE.Mesh(segments <= 10 ? unitCylLowGeo : unitCylGeo, mat);
+        m.scale.set(radius, depth, radius);
         orientAxis(m, axis);
         m.position.set(x, y, z);
+        m.userData.sharedGeometry = true;
         if (glow) m.userData.glow = true;
         group.add(m);
         return m;
     }
     function vcone(group, radius, height, x, y, z, mat, axis = "y", segments = 14) {
-        const m = new THREE.Mesh(new THREE.ConeGeometry(radius, height, segments), mat);
+        const m = new THREE.Mesh(unitConeGeo, mat);
+        m.scale.set(radius, height, radius);
         orientAxis(m, axis);
         m.position.set(x, y, z);
+        m.userData.sharedGeometry = true;
         group.add(m);
         return m;
     }
+    const shapeGeoCache = new Map();
     function vshape(group, points, x, y, z, mat, { scale = 1, rotX = -Math.PI / 2, rotY = 0, rotZ = 0 } = {}) {
-        const s = new THREE.Shape();
-        points.forEach(([px, py], i) => {
-            if (i === 0) s.moveTo(px, py);
-            else s.lineTo(px, py);
-        });
-        s.closePath();
+        const key = points.map((pt) => pt[0].toFixed(3) + "," + pt[1].toFixed(3)).join(";");
+        let geo = shapeGeoCache.get(key);
+        if (!geo) {
+            const s = new THREE.Shape();
+            points.forEach(([px, py], i) => {
+                if (i === 0) s.moveTo(px, py);
+                else s.lineTo(px, py);
+            });
+            s.closePath();
+            geo = new THREE.ShapeGeometry(s);
+            shapeGeoCache.set(key, geo);
+        }
         if (mat.side !== THREE.DoubleSide) {
             mat.side = THREE.DoubleSide;
             mat.needsUpdate = true;
         }
-        const m = new THREE.Mesh(new THREE.ShapeGeometry(s), mat);
+        const m = new THREE.Mesh(geo, mat);
+        m.userData.sharedGeometry = true;
         m.position.set(x, y, z);
         m.rotation.set(rotX, rotY, rotZ);
         m.scale.set(scale, scale, scale);
         group.add(m);
         return m;
-    }
-    function vleaf(group, w, d, x, y, z, mat, rotY = 0, rotZ = 0) {
-        return vshape(
-            group,
-            [
-                [0, d * 0.5],
-                [w * 0.42, d * 0.08],
-                [w * 0.22, -d * 0.38],
-                [0, -d * 0.5],
-                [-w * 0.22, -d * 0.38],
-                [-w * 0.42, d * 0.08],
-            ],
-            x,
-            y,
-            z,
-            mat,
-            { rotY, rotZ },
-        );
-    }
-    function vpetal(group, w, h, x, y, z, mat, rotZ = 0) {
-        const p = vshape(
-            group,
-            [
-                [0, h * 0.5],
-                [w * 0.38, h * 0.12],
-                [w * 0.24, -h * 0.28],
-                [0, -h * 0.42],
-                [-w * 0.24, -h * 0.28],
-                [-w * 0.38, h * 0.12],
-            ],
-            x,
-            y,
-            z,
-            mat,
-            { rotX: 0, rotZ },
-        );
-        return p;
     }
     function wingShape(type) {
         const s = new THREE.Shape();
@@ -443,16 +636,6 @@ export function createGarden(canvas, opts = {}) {
         mesh.scale.set(scale, scale, scale);
         return mesh;
     }
-    function wingVeins(side, segments, scale = 1) {
-        const pts = [];
-        segments.forEach(([a, b]) => {
-            pts.push(new THREE.Vector3(a[0], a[1], 0), new THREE.Vector3(b[0], b[1], 0));
-        });
-        const line = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), PAL.wingVein);
-        orientWingSurface(line, side);
-        line.scale.set(scale, scale, scale);
-        return line;
-    }
     function wingDot(parent, side, x, span, r, mat) {
         const dot = new THREE.Mesh(new THREE.CircleGeometry(r, 12), mat);
         dot.position.set(x, 0.003, side * span);
@@ -469,19 +652,15 @@ export function createGarden(canvas, opts = {}) {
         pivot.rotation.x = base;
         return pivot;
     }
-    function vwheel(group, radius, width, x, y, z, mat = PAL.tyre, hub = PAL.stone) {
-        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, width, 16), mat);
-        wheel.rotation.x = Math.PI / 2;
-        wheel.position.set(x, y, z);
-        group.add(wheel);
+    function vwheel(group, radius, width, x, y, z, mat = PAL.tyre, hub = PAL.cream) {
+        const wheel = bcyl(group, radius, width, x, y, z, mat, "z", false, false);
         const outward = Math.sign(z) || 1;
-        const cap = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.42, radius * 0.42, 0.012, 12), hub);
-        cap.rotation.x = Math.PI / 2;
-        cap.position.set(x, y, z + outward * (width * 0.5 + 0.008));
-        group.add(cap);
+        bball(group, radius * 0.45, radius * 0.45, 0.02, x, y, z + outward * (width * 0.5 + 0.005), hub);
         return wheel;
     }
+    const octagonCache = new Map();
     function octagonGeometry(radius) {
+        if (octagonCache.has(radius)) return octagonCache.get(radius);
         const k = radius * 0.41421356;
         const s = new THREE.Shape();
         s.moveTo(-k, -radius);
@@ -493,7 +672,9 @@ export function createGarden(canvas, opts = {}) {
         s.lineTo(-radius, k);
         s.lineTo(-radius, -k);
         s.closePath();
-        return new THREE.ShapeGeometry(s);
+        const geo = new THREE.ShapeGeometry(s);
+        octagonCache.set(radius, geo);
+        return geo;
     }
     function makeStopTextMaterial() {
         const cnv = document.createElement("canvas");
@@ -519,154 +700,87 @@ export function createGarden(canvas, opts = {}) {
     function buildCar(color = "red") {
         const g = new THREE.Group();
         const body = color === "blue" ? PAL.carBlue : color === "green" ? PAL.carGreen : PAL.carBody;
-        const roof = color === "blue" ? PAL.carBlueRoof : color === "green" ? PAL.carGreenRoof : PAL.carRoof;
-        vellipsoid(g, 0.4, 0.11, 0.23, 0, 0.18, 0, body); // rounded chassis
-        vellipsoid(g, 0.23, 0.12, 0.21, -0.04, 0.34, 0, PAL.glass); // cabin glass
-        vbox(g, 0.34, 0.07, 0.36, -0.04, 0.45, 0, roof); // roof
-        vbox(g, 0.12, 0.1, 0.36, 0.23, 0.34, 0, PAL.glass); // windshield
-        vbox(g, 0.12, 0.08, 0.34, -0.27, 0.32, 0, PAL.glass); // rear window
-        vellipsoid(g, 0.16, 0.045, 0.18, 0.25, 0.27, 0, body); // hood
-        vellipsoid(g, 0.12, 0.04, 0.17, -0.31, 0.26, 0, roof); // trunk
-        vbox(g, 0.05, 0.05, 0.3, 0.42, 0.18, 0, PAL.dark); // grille
-        vbox(g, 0.05, 0.035, 0.18, 0.47, 0.17, 0, PAL.signWhite); // plate
-        for (const sz of [0.13, -0.13]) vellipsoid(g, 0.035, 0.028, 0.03, 0.39, 0.18, sz, PAL.headlight);
-        for (const sz of [0.13, -0.13]) vellipsoid(g, 0.025, 0.026, 0.026, -0.39, 0.18, sz, PAL.taillight);
-        vcyl(g, 0.018, 0.08, 0.15, 0.31, 0.25, PAL.dark, "z", 8); // side mirrors
-        vcyl(g, 0.018, 0.08, 0.15, 0.31, -0.25, PAL.dark, "z", 8);
-        for (const sz of [0.235, -0.235]) {
-            vbox(g, 0.03, 0.13, 0.025, 0.02, 0.25, sz, roof); // door pillar
-            vbox(g, 0.18, 0.035, 0.025, -0.05, 0.2, sz, roof); // door line
-        }
-        vbox(g, 0.08, 0.04, 0.34, -0.43, 0.12, 0, PAL.tyre); // rear bumper
-        for (const sx of [0.22, -0.22]) for (const sz of [0.24, -0.24]) vwheel(g, 0.085, 0.075, sx, 0.08, sz);
+        rbox(g, 0.84, 0.24, 0.48, 0, 0.22, 0, body, 0.11); // chunky rounded body
+        rbox(g, 0.46, 0.24, 0.44, -0.05, 0.42, 0, PAL.glass, 0.1, false); // cabin glass
+        rbox(g, 0.5, 0.09, 0.48, -0.05, 0.56, 0, PAL.cream, 0.045); // cream roof
+        bbox(g, 0.7, 0.05, 0.02, 0, 0.16, 0.245, PAL.cream); // side stripe
+        bbox(g, 0.7, 0.05, 0.02, 0, 0.16, -0.245, PAL.cream);
+        cuteFace(g, 0.43, 0.27, 0.13, 1.15); // eyes/cheeks/smile on the nose
+        for (const sz of [0.17, -0.17]) bball(g, 0.035, 0.04, 0.04, 0.42, 0.17, sz, PAL.headlight, true);
+        for (const sz of [0.16, -0.16]) bball(g, 0.03, 0.035, 0.035, -0.42, 0.24, sz, PAL.taillight);
+        for (const sx of [0.26, -0.26]) for (const sz of [0.25, -0.25]) vwheel(g, 0.115, 0.09, sx, 0.11, sz);
         return g;
     }
     function buildBoat() {
         const g = new THREE.Group();
-        vshape(
-            g,
-            [
-                [-0.48, -0.18],
-                [0.48, -0.18],
-                [0.3, 0.18],
-                [-0.3, 0.18],
-            ],
-            0,
-            0.12,
-            0,
-            PAL.boatHull,
-        );
-        vbox(g, 0.08, 0.58, 0.06, 0, 0.5, 0, PAL.pole);
-        vshape(
-            g,
-            [
-                [0, 0],
-                [0.34, -0.2],
-                [0.34, 0.2],
-            ],
-            0.02,
-            0.72,
-            0,
-            PAL.boatSail,
-            { rotX: -Math.PI / 2 },
-        );
+        rbox(g, 0.78, 0.2, 0.44, -0.04, 0.12, 0, PAL.boatHull, 0.09); // rounded hull
+        const bow = bcone(g, 0.22, 0.3, 0.46, 0.12, 0, PAL.boatHull);
+        bow.rotation.z = -Math.PI / 2; bow.scale.z = 0.22;
+        rbox(g, 0.72, 0.06, 0.38, -0.04, 0.24, 0, PAL.cream, 0.03, false); // deck
+        rbox(g, 0.3, 0.18, 0.3, -0.22, 0.35, 0, PAL.cream, 0.06); // cabin
+        bbox(g, 0.2, 0.09, 0.02, -0.22, 0.38, 0.16, PAL.glass, true);
+        bbox(g, 0.2, 0.09, 0.02, -0.22, 0.38, -0.16, PAL.glass, true);
+        bcyl(g, 0.028, 0.62, 0.08, 0.55, 0, PAL.playWood, "y", false, true); // mast
+        vshape(g, [[0, -0.24], [0.38, -0.2], [0, 0.26]], 0.1, 0.62, 0, PAL.boatSail, { rotX: 0 }); // vertical sail
+        const flag = bbox(g, 0.16, 0.08, 0.015, 0.0, 0.88, 0, PAL.playRed); flag.rotation.z = 0.15;
+        cuteFace(g, 0.4, 0.16, 0.11, 0.9, false);
         return g;
     }
     function buildFerry() {
         const g = new THREE.Group();
-        vshape(
-            g,
-            [
-                [-0.5, -0.24],
-                [0.5, -0.24],
-                [0.38, 0.24],
-                [-0.38, 0.24],
-            ],
-            0,
-            0.16,
-            0,
-            PAL.ferryBody,
-        );
-        vbox(g, 0.56, 0.22, 0.34, -0.03, 0.31, 0, PAL.ferryBody);
-        vbox(g, 0.56, 0.035, 0.36, -0.03, 0.44, 0, PAL.ferryTrim);
-        vbox(g, 0.34, 0.16, 0.04, 0.18, 0.33, 0.18, PAL.glass);
-        vbox(g, 0.34, 0.16, 0.04, 0.18, 0.33, -0.18, PAL.glass);
-        vbox(g, 0.08, 0.36, 0.08, -0.26, 0.55, 0, PAL.pole);
-        vbox(g, 0.2, 0.04, 0.2, -0.26, 0.74, 0, PAL.ferryTrim);
-        for (const x of [-0.28, 0, 0.28]) vellipsoid(g, 0.045, 0.045, 0.045, x, 0.22, 0.27, PAL.headlight);
+        rbox(g, 0.9, 0.22, 0.5, 0, 0.13, 0, PAL.ferryBody, 0.1); // hull
+        bbox(g, 0.86, 0.07, 0.52, 0, 0.06, 0, PAL.ferryTrim); // pink waterline
+        rbox(g, 0.62, 0.26, 0.42, -0.05, 0.37, 0, PAL.cream, 0.08); // cabin
+        bbox(g, 0.5, 0.11, 0.02, -0.05, 0.41, 0.22, PAL.glass, true); // window bands
+        bbox(g, 0.5, 0.11, 0.02, -0.05, 0.41, -0.22, PAL.glass, true);
+        rbox(g, 0.68, 0.07, 0.48, -0.05, 0.53, 0, PAL.ferryTrim, 0.035); // roof
+        bcyl(g, 0.07, 0.22, -0.3, 0.66, 0, PAL.ferryTrim, "y", false, true); // funnel
+        bcyl(g, 0.075, 0.05, -0.3, 0.78, 0, PAL.cream);
+        for (const sz of [0.27, -0.27]) { const ring = btorus(g, 0.07, 0.05, 0.18, 0.32, sz, PAL.ringRed); ring.rotation.x = 0; }
+        cuteFace(g, 0.46, 0.2, 0.13, 1, false);
         return g;
     }
     function buildBike() {
         const g = new THREE.Group();
-        const rearX = -0.34;
-        const frontX = 0.34;
-        const wheelY = 0.18;
-        for (const wheelX of [rearX, frontX]) {
-            const tire = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.025, 8, 20), PAL.tyre);
-            tire.position.set(wheelX, wheelY, 0);
-            g.add(tire);
-            const rim = new THREE.Mesh(new THREE.TorusGeometry(0.112, 0.008, 6, 20), PAL.bikeMetal);
-            rim.position.set(wheelX, wheelY, 0);
-            g.add(rim);
-            vcyl(g, 0.025, 0.28, wheelX, wheelY, 0, PAL.bikeMetal, "z", 8);
-            const spokePoints = [];
-            for (let index = 0; index < 8; index++) {
-                const angle = (index * Math.PI) / 4;
-                for (const side of [-0.035, 0.035]) {
-                    spokePoints.push(
-                        new THREE.Vector3(wheelX, wheelY, side),
-                        new THREE.Vector3(wheelX + Math.cos(angle) * 0.11, wheelY + Math.sin(angle) * 0.11, side),
-                    );
-                }
-            }
-            g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(spokePoints), PAL.bikeMetal));
+        const wheelGeo = bTorusGeo;
+        for (const wx of [-0.34, 0.34]) {
+            const tire = new THREE.Mesh(wheelGeo, PAL.tyre);
+            tire.scale.set(0.16, 0.16, 0.55); tire.position.set(wx, 0.17, 0);
+            tire.userData.sharedGeometry = true; tire.castShadow = true; g.add(tire);
+            bball(g, 0.04, 0.04, 0.04, wx, 0.17, 0, PAL.cream);
         }
-        const frameTube = (start, end, radius, material) => {
-            const direction = new THREE.Vector3().subVectors(end, start);
-            const tube = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, direction.length(), 8), material);
-            tube.position.copy(start).add(end).multiplyScalar(0.5);
-            tube.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
-            g.add(tube);
-        };
-        const rearAxle = new THREE.Vector3(rearX, wheelY, 0);
-        const frontAxle = new THREE.Vector3(frontX, wheelY, 0);
-        const crank = new THREE.Vector3(-0.04, 0.25, 0);
-        const seatJoint = new THREE.Vector3(-0.2, 0.49, 0);
-        const headJoint = new THREE.Vector3(0.22, 0.48, 0);
-        frameTube(rearAxle, crank, 0.022, PAL.bikeFrame);
-        frameTube(crank, seatJoint, 0.022, PAL.bikeFrame);
-        frameTube(seatJoint, headJoint, 0.022, PAL.bikeFrame);
-        frameTube(headJoint, crank, 0.022, PAL.bikeFrame);
-        frameTube(rearAxle, seatJoint, 0.018, PAL.bikeMetal);
-        frameTube(headJoint, frontAxle, 0.02, PAL.bikeMetal);
-        vbox(g, 0.2, 0.045, 0.11, -0.21, 0.55, 0, PAL.dark); // saddle
-        frameTube(seatJoint, new THREE.Vector3(-0.2, 0.55, 0), 0.018, PAL.bikeMetal);
-        frameTube(headJoint, new THREE.Vector3(0.27, 0.63, 0), 0.018, PAL.bikeMetal);
-        vbox(g, 0.05, 0.035, 0.3, 0.27, 0.63, 0, PAL.bikeMetal); // handlebar
-        vcyl(g, 0.03, 0.2, crank.x, crank.y, 0, PAL.bikeMetal, "z", 8);
-        frameTube(crank, new THREE.Vector3(0.04, 0.18, 0.1), 0.016, PAL.bikeMetal);
-        frameTube(crank, new THREE.Vector3(-0.12, 0.31, -0.1), 0.016, PAL.bikeMetal);
-        vbox(g, 0.12, 0.24, 0.12, -0.04, 0.7, 0, PAL.buildingBlue); // seated rider
-        vellipsoid(g, 0.075, 0.085, 0.07, -0.04, 0.87, 0, PAL.gFace);
-        frameTube(new THREE.Vector3(0.01, 0.76, 0), new THREE.Vector3(0.24, 0.63, 0.07), 0.025, PAL.buildingBlue);
-        frameTube(new THREE.Vector3(0.01, 0.76, 0), new THREE.Vector3(0.24, 0.63, -0.07), 0.025, PAL.buildingBlue);
-        frameTube(new THREE.Vector3(-0.08, 0.61, 0.04), new THREE.Vector3(0.03, 0.3, 0.08), 0.035, PAL.dark);
-        frameTube(new THREE.Vector3(-0.08, 0.61, -0.04), new THREE.Vector3(-0.12, 0.34, -0.08), 0.035, PAL.dark);
+        tube(g, -0.34, 0.17, 0, -0.04, 0.26, 0, 0.026, PAL.bikeFrame);
+        tube(g, -0.04, 0.26, 0, -0.2, 0.5, 0, 0.026, PAL.bikeFrame);
+        tube(g, -0.2, 0.5, 0, 0.22, 0.49, 0, 0.026, PAL.bikeFrame);
+        tube(g, 0.22, 0.49, 0, -0.04, 0.26, 0, 0.026, PAL.bikeFrame);
+        tube(g, 0.22, 0.49, 0, 0.34, 0.17, 0, 0.022, PAL.bikeMetal);
+        tube(g, -0.34, 0.17, 0, -0.2, 0.5, 0, 0.02, PAL.bikeMetal);
+        rbox(g, 0.22, 0.06, 0.13, -0.21, 0.55, 0, PAL.playWood, 0.03, false); // saddle
+        tube(g, 0.22, 0.49, 0, 0.27, 0.64, 0, 0.02, PAL.bikeMetal);
+        bcyl(g, 0.022, 0.34, 0.27, 0.64, 0, PAL.bikeMetal, "z");
+        rbox(g, 0.2, 0.16, 0.24, 0.42, 0.5, 0, PAL.playWood, 0.04, false); // front basket
+        bball(g, 0.05, 0.05, 0.05, 0.42, 0.6, 0.06, PAL.bloom);
+        bball(g, 0.045, 0.045, 0.045, 0.42, 0.6, -0.06, PAL.bloomY);
+        rbox(g, 0.16, 0.26, 0.16, -0.05, 0.72, 0, PAL.playBlue, 0.06); // rider
+        bball(g, 0.095, 0.1, 0.09, -0.04, 0.94, 0, PAL.gFace);
+        bball(g, 0.1, 0.05, 0.095, -0.05, 1.0, 0, PAL.playRed); // cap
+        for (const sz of [0.08, -0.08]) {
+            tube(g, 0.0, 0.8, sz * 0.6, 0.25, 0.64, sz, 0.028, PAL.playBlue); // arms
+            tube(g, -0.08, 0.62, sz * 0.6, sz > 0 ? 0.03 : -0.13, sz > 0 ? 0.3 : 0.36, sz, 0.034, PAL.dark); // legs
+        }
         return g;
     }
     function buildMonorailTrain() {
         const g = new THREE.Group();
-        vbox(g, 0.94, 0.28, 0.48, 0, 0.62, 0, PAL.monoBody);
-        vellipsoid(g, 0.42, 0.15, 0.24, 0.02, 0.77, 0, PAL.monoRoof);
-        vbox(g, 0.9, 0.045, 0.5, 0, 0.86, 0, PAL.monoTrim);
-        for (const x of [-0.28, 0, 0.28]) {
-            vbox(g, 0.13, 0.13, 0.035, x, 0.69, 0.245, PAL.glass);
-            vbox(g, 0.13, 0.13, 0.035, x, 0.69, -0.245, PAL.glass);
-        }
-        vbox(g, 0.06, 0.12, 0.28, 0.47, 0.68, 0, PAL.glass);
-        vbox(g, 0.18, 0.05, 0.1, 0, 0.35, 0, PAL.monoRoof);
-        vbox(g, 0.32, 0.08, 0.12, 0, 0.3, 0, PAL.monoTrim);
-        for (const x of [-0.35, 0.35]) vcyl(g, 0.035, 0.12, x, 0.48, 0, PAL.bikeMetal, "y", 8);
+        rbox(g, 0.94, 0.34, 0.5, 0, 0.62, 0, PAL.monoBody, 0.14); // cream capsule body
+        rbox(g, 0.9, 0.1, 0.52, 0, 0.82, 0, PAL.monoRoof, 0.05); // pink roof
+        bbox(g, 0.72, 0.14, 0.02, -0.04, 0.68, 0.26, PAL.glass, true); // window bands
+        bbox(g, 0.72, 0.14, 0.02, -0.04, 0.68, -0.26, PAL.glass, true);
+        bbox(g, 0.8, 0.06, 0.02, 0, 0.5, 0.26, PAL.monoTrim);
+        bbox(g, 0.8, 0.06, 0.02, 0, 0.5, -0.26, PAL.monoTrim);
+        cuteFace(g, 0.48, 0.66, 0.12, 1.1);
+        rbox(g, 0.4, 0.16, 0.24, 0, 0.36, 0, PAL.monoRoof, 0.05, false); // skirt over beam
+        for (const sx of [-0.32, 0.32]) bcyl(g, 0.045, 0.14, sx, 0.46, 0, PAL.bikeMetal);
         return g;
     }
     function buildPedestrian(id) {
@@ -682,23 +796,24 @@ export function createGarden(canvas, opts = {}) {
             if (id) pedestrianOutfits.set(id, outfit);
         }
         const g = new THREE.Group();
-        const legs = [];
-        const arms = [];
-        vellipsoid(g, 0.1, 0.12, 0.1, 0, 0.78, 0, PAL.gFace);
-        vellipsoid(g, 0.1, 0.045, 0.1, 0, 0.87, 0, outfit.hair);
+        const legs = [], arms = [];
+        bball(g, 0.115, 0.125, 0.11, 0, 0.8, 0, PAL.gFace); // round head
+        bball(g, 0.115, 0.055, 0.11, -0.01, 0.89, 0, outfit.hair);
         if (outfit.hat) {
-            vbox(g, 0.22, 0.045, 0.22, 0, 0.9, 0, outfit.hat);
-            vbox(g, 0.14, 0.09, 0.14, 0, 0.96, 0, outfit.hat);
+            bcyl(g, 0.14, 0.035, 0, 0.91, 0, outfit.hat);
+            bball(g, 0.09, 0.07, 0.09, 0, 0.95, 0, outfit.hat);
         }
-        vbox(g, 0.18, 0.3, 0.14, 0, 0.52, 0, outfit.shirt);
-        for (const z of [-0.13, 0.13]) {
-            const arm = vbox(g, 0.055, 0.2, 0.055, 0, 0.51, z, outfit.shirt);
+        for (const sz of [0.05, -0.05]) bball(g, 0.016, 0.02, 0.016, 0.105, 0.82, sz, PAL.eyeDark);
+        for (const sz of [0.085, -0.085]) bball(g, 0.015, 0.02, 0.03, 0.095, 0.76, sz, PAL.cheek);
+        rbox(g, 0.2, 0.32, 0.17, 0, 0.52, 0, outfit.shirt, 0.07); // chubby body
+        for (const z of [-0.14, 0.14]) {
+            const arm = bcyl(g, 0.04, 0.24, 0, 0.51, z, outfit.shirt);
             arm.userData.walkArm = z > 0 ? 1 : -1;
             arms.push(arm);
-            vellipsoid(g, 0.035, 0.035, 0.035, 0, 0.39, z, PAL.gFace);
+            bball(g, 0.04, 0.04, 0.04, 0, 0.38, z, PAL.gFace);
         }
-        for (const z of [-0.06, 0.06]) {
-            const leg = vbox(g, 0.06, 0.28, 0.06, 0, 0.22, z, outfit.pants);
+        for (const z of [-0.065, 0.065]) {
+            const leg = bcyl(g, 0.045, 0.3, 0, 0.21, z, outfit.pants);
             leg.userData.walkLeg = z > 0 ? 1 : -1;
             legs.push(leg);
         }
@@ -708,80 +823,55 @@ export function createGarden(canvas, opts = {}) {
     }
     function buildBus(doubleDeck = false) {
         const g = new THREE.Group();
-        vbox(g, 0.94, 0.28, 0.44, 0, 0.22, 0, PAL.busBody); // long blue body
-        vellipsoid(g, 0.43, 0.07, 0.23, -0.02, 0.4, 0, PAL.busRoof);
-        for (const sx of [-0.26, -0.06, 0.14]) {
-            vbox(g, 0.12, 0.11, 0.04, sx, 0.33, 0.24, PAL.glass);
-            vbox(g, 0.12, 0.11, 0.04, sx, 0.33, -0.24, PAL.glass);
-        }
-        vbox(g, 0.12, 0.18, 0.04, 0.35, 0.25, 0.24, PAL.glass); // front door/window
-        vbox(g, 0.12, 0.18, 0.04, 0.35, 0.25, -0.24, PAL.glass);
-        vbox(g, 0.04, 0.2, 0.04, 0.23, 0.23, 0.25, PAL.dark); // door split
-        vbox(g, 0.04, 0.2, 0.04, 0.23, 0.23, -0.25, PAL.dark);
-        vbox(g, 0.04, 0.08, 0.3, 0.49, 0.28, 0, PAL.glass); // front windshield
-        vbox(g, 0.18, 0.05, 0.26, 0.49, 0.39, 0, PAL.trainTrim); // route sign
-        for (const sz of [0.13, -0.13]) vellipsoid(g, 0.028, 0.028, 0.03, 0.49, 0.22, sz, PAL.headlight);
-        for (const sz of [0.13, -0.13]) vellipsoid(g, 0.024, 0.025, 0.028, -0.49, 0.2, sz, PAL.taillight);
-        vbox(g, 0.2, 0.05, 0.46, 0.02, 0.11, 0, PAL.busRoof);
-        vcyl(g, 0.025, 0.42, -0.18, 0.47, 0, PAL.busRoof, "z", 10);
-        vcyl(g, 0.025, 0.42, 0.18, 0.47, 0, PAL.busRoof, "z", 10);
+        const bodyMat = doubleDeck ? PAL.ferryTrim : PAL.busBody;
+        rbox(g, 0.94, 0.36, 0.48, 0, 0.3, 0, bodyMat, 0.12); // chunky body
+        bbox(g, 0.68, 0.14, 0.02, -0.06, 0.4, 0.25, PAL.glass, true); // window bands
+        bbox(g, 0.68, 0.14, 0.02, -0.06, 0.4, -0.25, PAL.glass, true);
+        bbox(g, 0.8, 0.06, 0.02, 0, 0.2, 0.25, PAL.cream);
+        bbox(g, 0.8, 0.06, 0.02, 0, 0.2, -0.25, PAL.cream);
         if (doubleDeck) {
-            vbox(g, 0.9, 0.24, 0.42, 0, 0.62, 0, PAL.busBody);
-            for (const sx of [-0.26, -0.06, 0.14]) {
-                vbox(g, 0.12, 0.1, 0.04, sx, 0.65, 0.23, PAL.glass);
-                vbox(g, 0.12, 0.1, 0.04, sx, 0.65, -0.23, PAL.glass);
-            }
-            vbox(g, 0.94, 0.04, 0.44, 0, 0.49, 0, PAL.busRoof);
+            rbox(g, 0.9, 0.3, 0.46, 0, 0.63, 0, PAL.cream, 0.11);
+            bbox(g, 0.66, 0.13, 0.02, -0.04, 0.68, 0.24, PAL.glass, true);
+            bbox(g, 0.66, 0.13, 0.02, -0.04, 0.68, -0.24, PAL.glass, true);
+            rbox(g, 0.94, 0.08, 0.5, 0, 0.82, 0, bodyMat, 0.04);
+        } else {
+            rbox(g, 0.9, 0.09, 0.5, 0, 0.52, 0, PAL.busRoof, 0.045);
         }
-        vbox(g, 0.72, 0.035, 0.035, -0.05, 0.18, 0.255, PAL.headlight);
-        vbox(g, 0.72, 0.035, 0.035, -0.05, 0.18, -0.255, PAL.headlight);
-        for (const sx of [0.3, -0.3]) for (const sz of [0.25, -0.25]) vwheel(g, 0.09, 0.08, sx, 0.08, sz);
+        cuteFace(g, 0.48, 0.38, 0.13, 1.1);
+        for (const sz of [0.17, -0.17]) bball(g, 0.035, 0.04, 0.04, 0.47, 0.22, sz, PAL.headlight, true);
+        for (const sx of [0.3, -0.3]) for (const sz of [0.25, -0.25]) vwheel(g, 0.115, 0.09, sx, 0.11, sz);
         return g;
     }
     function buildTrain() {
         const g = new THREE.Group();
-        vcyl(g, 0.2, 0.72, 0.02, 0.28, 0, PAL.trainBody, "x", 16); // boiler
-        vbox(g, 0.78, 0.08, 0.44, 0.02, 0.11, 0, PAL.trainBody); // running board
-        vbox(g, 0.28, 0.24, 0.42, -0.26, 0.48, 0, PAL.trainBody); // cab
-        vbox(g, 0.3, 0.06, 0.44, -0.26, 0.62, 0, PAL.trainRoof); // cab roof
-        vbox(g, 0.06, 0.1, 0.3, -0.12, 0.5, 0, PAL.glass); // cab window
-        vbox(g, 0.07, 0.22, 0.44, 0.4, 0.22, 0, PAL.trainTrim); // front buffer (+x)
-        vcyl(g, 0.055, 0.22, 0.22, 0.5, 0, PAL.stack, "y", 14); // smokestack
-        vcyl(g, 0.08, 0.04, 0.22, 0.63, 0, PAL.stack, "y", 14);
-        vellipsoid(g, 0.08, 0.055, 0.08, 0.02, 0.5, 0, PAL.trainTrim); // steam dome
-        vbox(g, 0.58, 0.06, 0.04, 0.03, 0.37, 0.24, PAL.trainTrim); // side stripe
-        vbox(g, 0.58, 0.06, 0.04, 0.03, 0.37, -0.24, PAL.trainTrim);
-        vellipsoid(g, 0.07, 0.06, 0.055, 0.45, 0.36, 0, PAL.headlight); // front lamp
-        vbox(g, 0.12, 0.1, 0.34, 0.47, 0.18, 0, PAL.stack); // cowcatcher/bumper
-        vbox(g, 0.18, 0.04, 0.5, -0.43, 0.56, 0, PAL.trainRoof); // cab eave
-        vbox(g, 0.04, 0.12, 0.34, -0.4, 0.46, 0, PAL.glass); // rear cab window
-        vbox(g, 0.16, 0.06, 0.5, 0.45, 0.16, 0, PAL.trainTrim); // pilot face
-        for (const sz of [0.26, -0.26]) {
-            vbox(g, 0.18, 0.04, 0.035, 0.22, 0.43, sz, PAL.stack); // side handrail
-            vbox(g, 0.18, 0.04, 0.035, -0.18, 0.43, sz, PAL.stack);
-        }
-        for (const sx of [-0.3, -0.08, 0.16, 0.34])
-            for (const sz of [0.25, -0.25]) vwheel(g, 0.07, 0.065, sx, 0.07, sz);
-        for (const sz of [0.285, -0.285]) vbox(g, 0.62, 0.025, 0.025, 0.02, 0.09, sz, PAL.trainTrim); // wheel rod
-        vbox(g, 0.12, 0.035, 0.08, -0.54, 0.16, 0, PAL.stack); // rear coupler
+        bcyl(g, 0.21, 0.66, 0.08, 0.34, 0, PAL.trainBody, "x", false, true); // boiler
+        bball(g, 0.1, 0.21, 0.21, 0.42, 0.34, 0, PAL.cream); // round face plate
+        cuteFace(g, 0.5, 0.4, 0.1, 1.05);
+        rbox(g, 0.84, 0.09, 0.46, 0, 0.15, 0, PAL.trainTrim, 0.04, false); // running board
+        rbox(g, 0.32, 0.38, 0.46, -0.28, 0.42, 0, PAL.trainBody, 0.08); // cab
+        bbox(g, 0.2, 0.16, 0.02, -0.28, 0.5, 0.24, PAL.glass, true);
+        bbox(g, 0.2, 0.16, 0.02, -0.28, 0.5, -0.24, PAL.glass, true);
+        rbox(g, 0.4, 0.08, 0.54, -0.28, 0.65, 0, PAL.trainTrim, 0.04); // cab roof
+        bcyl(g, 0.06, 0.24, 0.26, 0.62, 0, PAL.stack, "y", false, true); // smokestack
+        bcyl(g, 0.095, 0.06, 0.26, 0.76, 0, PAL.trainTrim);
+        bball(g, 0.09, 0.07, 0.09, 0.02, 0.56, 0, PAL.trainTrim); // steam dome
+        bball(g, 0.055, 0.06, 0.055, 0.48, 0.58, 0, PAL.headlight, true); // lamp
+        for (const sx of [-0.3, -0.02, 0.28])
+            for (const sz of [0.25, -0.25]) vwheel(g, sx === -0.3 ? 0.11 : 0.085, 0.07, sx, sx === -0.3 ? 0.11 : 0.085, sz, PAL.trainTrim, PAL.cream);
+        bbox(g, 0.12, 0.035, 0.08, -0.5, 0.16, 0, PAL.stack); // rear coupler
         return g;
     }
     function buildTrainCar() {
         const g = new THREE.Group();
-        vbox(g, 0.82, 0.28, 0.44, 0, 0.24, 0, PAL.trainCarBody);
-        vellipsoid(g, 0.38, 0.07, 0.22, 0, 0.43, 0, PAL.trainCarRoof);
-        vbox(g, 0.88, 0.06, 0.48, 0, 0.52, 0, PAL.trainCarRoof);
-        vbox(g, 0.74, 0.045, 0.04, 0, 0.33, 0.245, PAL.trainCarTrim);
-        vbox(g, 0.74, 0.045, 0.04, 0, 0.33, -0.245, PAL.trainCarTrim);
-        for (const sx of [-0.24, 0, 0.24]) {
-            vbox(g, 0.13, 0.12, 0.04, sx, 0.36, 0.245, PAL.glass, true);
-            vbox(g, 0.13, 0.12, 0.04, sx, 0.36, -0.245, PAL.glass, true);
-        }
-        for (const sx of [-0.38, 0.38]) vbox(g, 0.055, 0.2, 0.36, sx, 0.25, 0, PAL.trainCarRoof);
-        for (const sx of [-0.27, 0.27]) for (const sz of [0.25, -0.25]) vwheel(g, 0.075, 0.065, sx, 0.075, sz);
-        for (const sz of [0.285, -0.285]) vbox(g, 0.55, 0.025, 0.025, 0, 0.095, sz, PAL.trainCarTrim);
-        vbox(g, 0.1, 0.035, 0.08, 0.49, 0.16, 0, PAL.stack); // front coupler
-        vbox(g, 0.1, 0.035, 0.08, -0.49, 0.16, 0, PAL.stack); // rear coupler
+        rbox(g, 0.86, 0.34, 0.48, 0, 0.32, 0, PAL.trainCarBody, 0.1); // cream coach
+        bbox(g, 0.66, 0.14, 0.02, 0, 0.4, 0.25, PAL.glass, true);
+        bbox(g, 0.66, 0.14, 0.02, 0, 0.4, -0.25, PAL.glass, true);
+        bbox(g, 0.8, 0.07, 0.02, 0, 0.22, 0.25, PAL.trainCarTrim);
+        bbox(g, 0.8, 0.07, 0.02, 0, 0.22, -0.25, PAL.trainCarTrim);
+        rbox(g, 0.92, 0.1, 0.54, 0, 0.54, 0, PAL.trainCarRoof, 0.05); // pink roof
+        for (const sx of [-0.28, 0.28]) for (const sz of [0.25, -0.25]) vwheel(g, 0.09, 0.07, sx, 0.09, sz, PAL.stack, PAL.cream);
+        bbox(g, 0.1, 0.035, 0.08, 0.48, 0.16, 0, PAL.stack);
+        bbox(g, 0.1, 0.035, 0.08, -0.48, 0.16, 0, PAL.stack);
         return g;
     }
     function airlineBrand(airline) {
@@ -795,7 +885,16 @@ export function createGarden(canvas, opts = {}) {
             }[airline] || { icon: "✦", color: "#d71920" }
         );
     }
+    const decalMatCache = new Map();
     function buildAirlineDecal(airline, z) {
+        if (decalMatCache.has(airline)) {
+            const cached = new THREE.Mesh(unitPlaneGeo, decalMatCache.get(airline));
+            cached.scale.set(0.22, 0.2, 1);
+            cached.userData.sharedGeometry = true;
+            cached.position.set(0.26, 0.31, z);
+            if (z < 0) cached.rotation.y = Math.PI;
+            return cached;
+        }
         const brand = airlineBrand(airline);
         const canvas = document.createElement("canvas");
         canvas.width = 512;
@@ -813,556 +912,757 @@ export function createGarden(canvas, opts = {}) {
         const texture = new THREE.CanvasTexture(canvas);
         texture.colorSpace = THREE.SRGBColorSpace;
         const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, side: THREE.DoubleSide });
-        const decal = new THREE.Mesh(new THREE.PlaneGeometry(0.25, 0.24), material);
-        decal.position.set(-0.45, 0.52, z);
+        decalMatCache.set(airline, material);
+        const decal = new THREE.Mesh(unitPlaneGeo, material);
+        decal.scale.set(0.22, 0.2, 1);
+        decal.userData.sharedGeometry = true;
+        decal.position.set(0.26, 0.31, z);
         if (z < 0) decal.rotation.y = Math.PI;
         return decal;
     }
     function buildPrivateJet(airline = "Air Canada", coating = "Gloss") {
         const g = new THREE.Group();
         const airlineColors = {
-            "Air Canada": [0xf4f6f8, 0xd71920],
-            Westjet: [0xf4f6f8, 0x087e8b],
-            Flair: [0xfff4e6, 0xf26b38],
-            "China Eastern": [0xf4f6f8, 0x1f5aa6],
-            "Air China": [0xf4f6f8, 0xd71920],
+            "Air Canada": [0xf8fafc, 0xd71920],
+            Westjet: [0xf8fafc, 0x087e8b],
+            Flair: [0xfff8ee, 0xf26b38],
+            "China Eastern": [0xf8fafc, 0x1f5aa6],
+            "Air China": [0xf8fafc, 0xd71920],
         };
         const [bodyColor, stripeColor] = airlineColors[airline] || airlineColors["Air Canada"];
-        let finish = { roughness: 0.45 };
-        if (coating === "Metallic") finish = { metalness: 0.65, roughness: 0.28 };
-        if (coating === "Matte") finish = { roughness: 1 };
+        // Smooth shading (not the voxel flat facets) so the round fuselage
+        // reads as a clean airliner skin instead of a ribbed tube.
+        let finish = { roughness: 0.45, flatShading: false };
+        if (coating === "Metallic") finish = { metalness: 0.65, roughness: 0.28, flatShading: false };
+        if (coating === "Matte") finish = { roughness: 1, flatShading: false };
         const bodyMat = flat(bodyColor, finish);
         const stripeMat = flat(stripeColor, finish);
-        vcyl(g, 0.1, 0.82, 0, 0.22, 0, bodyMat, "x", 16); // fuselage faces +x
-        vellipsoid(g, 0.16, 0.09, 0.09, 0.38, 0.25, 0, PAL.glass); // cockpit
-        vellipsoid(g, 0.13, 0.095, 0.095, 0.48, 0.22, 0, bodyMat); // rounded nose
-        vbox(g, 0.42, 0.035, 0.08, -0.05, 0.21, 0.12, bodyMat); // wing root fairings
-        vbox(g, 0.42, 0.035, 0.08, -0.05, 0.21, -0.12, bodyMat);
-        vshape(
+        // Fuselage: straight cabin tube + tapered nose + upswept tail cone.
+        // Nose tip x=0.56, tail tip x=-0.56, centreline y=0.30, radius 0.145.
+        bcyl(g, 0.145, 0.62, 0.02, 0.3, 0, bodyMat, "x", false, true); // cabin tube
+        bball(g, 0.21, 0.145, 0.145, 0.35, 0.3, 0, bodyMat); // tapered nose
+        const tailCone = bball(g, 0.25, 0.135, 0.13, -0.31, 0.32, 0, bodyMat); // upswept tail
+        tailCone.rotation.z = -0.17;
+        // Cockpit glazing: a dark cap just proud of the upper nose, wrapping
+        // the front — flush visor band, no bubble.
+        bball(g, 0.09, 0.075, 0.115, 0.39, 0.385, 0, PAL.buildingDark);
+        for (const sgn of [1, -1]) {
+            // Swept, tapered low wing with slight dihedral (rotX past -90°
+            // lifts the tip). Shape py maps to -z, so py carries -sgn.
+            const wing = vshape(
+                g,
+                [
+                    [0.16, -0.05 * sgn],
+                    [-0.1, -0.58 * sgn],
+                    [-0.24, -0.58 * sgn],
+                    [-0.2, -0.05 * sgn],
+                ],
+                0,
+                0.24,
+                0,
+                bodyMat,
+                { rotX: -Math.PI / 2 - 0.1 * sgn },
+            );
+            wing.castShadow = true;
+            // Small swept winglet finlet at the tip (airline colour).
+            vshape(
+                g,
+                [
+                    [-0.1, 0],
+                    [-0.16, 0.11],
+                    [-0.23, 0.11],
+                    [-0.24, 0],
+                ],
+                0,
+                0.29,
+                0.575 * sgn,
+                stripeMat,
+                { rotX: 0 },
+            );
+            // Underwing engine: white nacelle, dark intake disc set in its
+            // front face (white rim left around it), white pylon to the wing.
+            bcyl(g, 0.062, 0.26, 0.02, 0.18, 0.34 * sgn, bodyMat, "x", false, true); // nacelle
+            bcyl(g, 0.05, 0.02, 0.145, 0.18, 0.34 * sgn, PAL.eyeDark, "x"); // intake
+            const pylon = bbox(g, 0.16, 0.055, 0.025, -0.01, 0.235, 0.34 * sgn, bodyMat);
+            pylon.rotation.z = 0.08;
+            // Passenger window band, proud of the cabin tube (no z-fight).
+            const winBand = bbox(g, 0.52, 0.042, 0.02, -0.02, 0.358, 0.138 * sgn, PAL.buildingDark, true);
+            winBand.userData.glowDay = PAL.buildingDark; // dark by day, lit at night
+        }
+        // Swept tail fin in the airline colour, proportioned to the fuselage.
+        const fin = vshape(
             g,
             [
-                [0.22, 0.1],
-                [-0.06, 0.62],
-                [-0.34, 0.56],
-                [-0.1, 0.11],
-            ],
-            -0.04,
-            0.21,
-            0,
-            bodyMat,
-        );
-        vshape(
-            g,
-            [
-                [0.22, -0.1],
-                [-0.06, -0.62],
-                [-0.34, -0.56],
-                [-0.1, -0.11],
-            ],
-            -0.04,
-            0.21,
-            0,
-            bodyMat,
-        );
-        vcone(g, 0.055, 0.13, -0.06, 0.25, 0.49, bodyMat, "y", 3); // winglets
-        vcone(g, 0.055, 0.13, -0.06, 0.25, -0.49, bodyMat, "y", 3);
-        vcyl(g, 0.055, 0.14, -0.04, 0.12, 0.38, PAL.stack, "x", 12); // engine pods
-        vcyl(g, 0.055, 0.14, -0.04, 0.12, -0.38, PAL.stack, "x", 12);
-        vshape(
-            g,
-            [
-                [-0.58, 0.29],
-                [-0.31, 0.3],
-                [-0.34, 0.48],
-                [-0.28, 0.74],
-                [-0.48, 0.66],
+                [-0.3, 0.38],
+                [-0.44, 0.66],
+                [-0.56, 0.66],
+                [-0.58, 0.36],
             ],
             0,
             0,
-            0.035,
-            bodyMat,
+            0,
+            stripeMat,
             { rotX: 0 },
         );
+        fin.castShadow = true;
+        // Horizontal stabilizers: one swept planform across the tail cone.
         vshape(
             g,
             [
-                [-0.58, 0.29],
-                [-0.31, 0.3],
-                [-0.34, 0.48],
-                [-0.28, 0.74],
-                [-0.48, 0.66],
+                [-0.4, -0.3],
+                [-0.52, -0.3],
+                [-0.56, 0],
+                [-0.52, 0.3],
+                [-0.4, 0.3],
+                [-0.34, 0],
             ],
             0,
-            0,
-            -0.035,
-            bodyMat,
-            { rotX: 0 },
-        );
-        g.add(buildAirlineDecal(airline, 0.052));
-        g.add(buildAirlineDecal(airline, -0.052));
-        vbox(g, 0.08, 0.16, 0.075, -0.52, 0.45, 0, stripeMat); // tail colour
-        vbox(g, 0.24, 0.025, 0.05, -0.47, 0.29, 0.1, bodyMat); // tailplane roots
-        vbox(g, 0.24, 0.025, 0.05, -0.47, 0.29, -0.1, bodyMat);
-        vshape(
-            g,
-            [
-                [0.1, 0.09],
-                [-0.13, 0.34],
-                [-0.25, 0.29],
-                [-0.03, 0.11],
-            ],
-            -0.42,
-            0.29,
+            0.38,
             0,
             bodyMat,
         );
-        vshape(
-            g,
-            [
-                [0.1, -0.09],
-                [-0.13, -0.34],
-                [-0.25, -0.29],
-                [-0.03, -0.11],
-            ],
-            -0.42,
-            0.29,
-            0,
-            bodyMat,
-        );
-        vcyl(g, 0.018, 0.64, -0.06, 0.34, 0, stripeMat, "x", 10); // side stripe
-        for (const sx of [0.2, 0.04, -0.12, -0.28]) vbox(g, 0.045, 0.035, 0.035, sx, 0.29, 0.095, PAL.glass);
-        for (const sx of [0.2, 0.04, -0.12, -0.28]) vbox(g, 0.045, 0.035, 0.035, sx, 0.29, -0.095, PAL.glass);
-        vbox(g, 0.12, 0.05, 0.12, 0.5, 0.22, 0, PAL.headlight); // nose light
-        vbox(g, 0.025, 0.08, 0.025, 0.31, 0.08, 0, PAL.pole);
-        vwheel(g, 0.04, 0.045, 0.31, 0.035, 0);
+        // Airline decal on the forward fuselage sides, outside the skin
+        // (radius 0.145) so the logo + name actually show.
+        g.add(buildAirlineDecal(airline, 0.152));
+        g.add(buildAirlineDecal(airline, -0.152));
+        // Landing gear: nose strut + wheel, main struts up to the wing.
+        // Wheel bottoms sit on local y=0, as before.
+        bcyl(g, 0.016, 0.14, 0.36, 0.09, 0, PAL.pole); // nose strut
+        bcyl(g, 0.045, 0.04, 0.36, 0.045, 0, PAL.tyre, "z"); // nose wheel
         for (const sz of [0.17, -0.17]) {
-            vbox(g, 0.025, 0.07, 0.025, -0.12, 0.08, sz, PAL.pole);
-            vwheel(g, 0.045, 0.045, -0.12, 0.035, sz);
+            bcyl(g, 0.016, 0.22, -0.08, 0.14, sz, PAL.pole); // main strut
+            bcyl(g, 0.055, 0.045, -0.08, 0.055, sz, PAL.tyre, "z"); // main wheel
         }
         g.scale.setScalar(1.5);
         return g;
     }
+    // ── Phase 2 buildings: chunky soft pastel (concept-art style) ─────────────
+    // Same footprints/front (+z) as before; geometry + palette only. Shared
+    // geometries/materials only: rounded boxes are cached by size, everything
+    // else scales a unit geometry. castShadow only on main volumes (walls,
+    // roofs, towers) — windows/small parts never cast (iPad draw-call budget).
     function buildHouse() {
         const g = new THREE.Group();
-        vbox(g, 0.72, 0.52, 0.62, 0, 0.26, 0, PAL.wall); // walls
-        const roof = vcone(g, 0.62, 0.36, 0, 0.7, 0, PAL.roof, "y", 4);
-        roof.rotation.y = Math.PI / 4;
-        vcyl(g, 0.055, 0.3, 0.24, 0.74, -0.1, PAL.chimney, "y", 12); // chimney
-        vcyl(g, 0.075, 0.04, 0.24, 0.9, -0.1, PAL.chimney, "y", 12);
-        vbox(g, 0.18, 0.28, 0.05, 0, 0.16, 0.31, PAL.door); // door (front +z)
-        vellipsoid(g, 0.025, 0.025, 0.018, 0.07, 0.27, 0.35, PAL.signRed); // doorknob
-        vbox(g, 0.34, 0.06, 0.16, 0, 0.04, 0.4, PAL.stone); // front step
-        vbox(g, 0.48, 0.04, 0.06, 0, 0.34, 0.37, PAL.roof); // tiny awning
-        vbox(g, 0.36, 0.07, 0.07, 0, 0.2, 0.36, PAL.leaf); // flowerbox
-        vellipsoid(g, 0.045, 0.045, 0.04, -0.12, 0.26, 0.39, PAL.bloom);
-        vellipsoid(g, 0.045, 0.045, 0.04, 0.13, 0.26, 0.39, PAL.bloomY);
-        vbox(g, 0.16, 0.16, 0.05, 0.22, 0.34, 0.31, PAL.win, true); // glowing windows
-        vbox(g, 0.16, 0.16, 0.05, -0.22, 0.34, 0.31, PAL.win, true);
-        vbox(g, 0.05, 0.16, 0.16, 0.36, 0.34, 0, PAL.win, true);
+        rbox(g, 0.76, 0.52, 0.64, 0, 0.26, 0, PAL.bldCream, 0.09); // walls
+        for (const sx of [-1, 1]) {
+            const slab = rbox(g, 0.58, 0.11, 0.8, sx * 0.24, 0.66, 0, PAL.bldTerra, 0.05); // gable roof
+            slab.rotation.z = -sx * 0.62;
+            const gable = bbox(g, 0.46, 0.46, 0.06, 0, 0.56, sx * 0.29, PAL.bldCream);
+            gable.rotation.z = Math.PI / 4;
+        }
+        bcyl(g, 0.055, 0.8, 0, 0.82, 0, PAL.bldTerraDk, "z"); // ridge roll
+        rbox(g, 0.16, 0.34, 0.16, 0.26, 0.78, -0.12, PAL.bldPink, 0.04); // chimney
+        bdoor(g, 0.2, 0.34, 0, 0.33, PAL.bldTeal);
+        bwin(g, 0.17, 0.17, -0.24, 0.36, 0.33);
+        bwin(g, 0.17, 0.17, 0.24, 0.36, 0.33);
+        bbox(g, 0.05, 0.17, 0.17, 0.39, 0.36, 0, PAL.win, true); // side window
+        bbox(g, 0.4, 0.08, 0.1, 0, 0.13, 0.38, PAL.leaf); // flowerbox
+        bball(g, 0.05, 0.05, 0.045, -0.13, 0.2, 0.4, PAL.bloom);
+        bball(g, 0.05, 0.05, 0.045, 0.13, 0.2, 0.4, PAL.bloomY);
+        rbox(g, 0.36, 0.07, 0.18, 0, 0.035, 0.42, PAL.stoneWarm, 0.03, false); // step
         return g;
     }
     function buildFountain() {
         const g = new THREE.Group();
-        vcyl(g, 0.42, 0.14, 0, 0.07, 0, PAL.stone, "y", 16); // base
-        vcyl(g, 0.34, 0.06, 0, 0.16, 0, PAL.fwater, "y", 16); // lower pool
-        vcyl(g, 0.42, 0.055, 0, 0.19, 0, PAL.stone, "y", 16);
-        vcyl(g, 0.08, 0.42, 0, 0.36, 0, PAL.stone, "y", 14); // pillar
-        vcyl(g, 0.22, 0.08, 0, 0.58, 0, PAL.stone, "y", 16); // upper basin
-        vcyl(g, 0.17, 0.045, 0, 0.63, 0, PAL.fwater, "y", 16); // upper water
-        vcone(g, 0.035, 0.34, 0, 0.82, 0, PAL.fwater, "y", 12); // water jet
-        for (const [x, z] of [
-            [0.14, 0],
-            [-0.14, 0],
-            [0, 0.14],
-            [0, -0.14],
-        ])
-            vellipsoid(g, 0.025, 0.045, 0.025, x, 0.78, z, PAL.fwater);
-        for (const [x, z] of [
-            [0.26, 0.26],
-            [-0.26, 0.26],
-            [0.26, -0.26],
-            [-0.26, -0.26],
-        ])
-            vellipsoid(g, 0.055, 0.04, 0.055, x, 0.24, z, PAL.stone);
+        bcyl(g, 0.45, 0.17, 0, 0.085, 0, PAL.stoneWarm, "y", false, true); // basin
+        bcyl(g, 0.37, 0.05, 0, 0.18, 0, PAL.fwater); // pool
+        bcyl(g, 0.09, 0.4, 0, 0.37, 0, PAL.stoneWarm, "y", false, true); // pillar
+        bcyl(g, 0.24, 0.09, 0, 0.6, 0, PAL.stoneWarmDk); // upper basin
+        bcyl(g, 0.18, 0.04, 0, 0.66, 0, PAL.fwater);
+        bcone(g, 0.045, 0.36, 0, 0.86, 0, PAL.fwater, false, false); // jet
+        bball(g, 0.055, 0.055, 0.055, 0, 1.06, 0, PAL.bldPink);
+        for (const [x, z] of [[0.15, 0], [-0.15, 0], [0, 0.15], [0, -0.15]])
+            bball(g, 0.028, 0.05, 0.028, x, 0.8, z, PAL.fwater); // falling drops
+        for (const [x, z] of [[0.31, 0.31], [-0.31, 0.31], [0.31, -0.31], [-0.31, -0.31]])
+            bball(g, 0.06, 0.045, 0.06, x, 0.2, z, PAL.bldPink); // rim ornaments
         return g;
     }
     function buildControlTower() {
         const g = new THREE.Group();
-        vbox(g, 0.46, 0.16, 0.46, 0, 0.08, 0, PAL.stone); // base pad
-        vcyl(g, 0.14, 1.2, 0, 0.72, 0, PAL.stnPlat, "y", 14); // tall shaft
-        for (const [x, z] of [
-            [0.17, 0],
-            [-0.17, 0],
-            [0, 0.17],
-            [0, -0.17],
-        ])
-            vcyl(g, 0.024, 1.02, x, 0.68, z, PAL.pole, "y", 10);
-        vbox(g, 0.66, 0.26, 0.66, 0, 1.36, 0, PAL.wall); // glass cabin
-        vbox(g, 0.58, 0.16, 0.06, 0, 1.38, 0.34, PAL.win, true);
-        vbox(g, 0.58, 0.16, 0.06, 0, 1.38, -0.34, PAL.win, true);
-        vbox(g, 0.06, 0.16, 0.58, 0.34, 1.38, 0, PAL.win, true);
-        vbox(g, 0.06, 0.16, 0.58, -0.34, 1.38, 0, PAL.win, true);
-        vbox(g, 0.78, 0.1, 0.78, 0, 1.56, 0, PAL.stnRoof);
-        vcyl(g, 0.035, 0.28, 0, 1.74, 0, PAL.pole, "y", 10);
-        vellipsoid(g, 0.09, 0.06, 0.09, 0, 1.9, 0, PAL.runwayLight, true);
+        rbox(g, 0.5, 0.16, 0.5, 0, 0.08, 0, PAL.stoneWarm, 0.06); // base pad
+        bcyl(g, 0.16, 1.15, 0, 0.72, 0, PAL.bldCream, "y", false, true); // shaft
+        bcyl(g, 0.185, 0.09, 0, 0.42, 0, PAL.bldPink); // bands
+        bcyl(g, 0.185, 0.09, 0, 1.02, 0, PAL.bldPink);
+        rbox(g, 0.68, 0.3, 0.68, 0, 1.42, 0, PAL.bldCream, 0.09); // cabin
+        bbox(g, 0.6, 0.18, 0.05, 0, 1.45, 0.35, PAL.win, true); // glass band
+        bbox(g, 0.6, 0.18, 0.05, 0, 1.45, -0.35, PAL.win, true);
+        bbox(g, 0.05, 0.18, 0.6, 0.35, 1.45, 0, PAL.win, true);
+        bbox(g, 0.05, 0.18, 0.6, -0.35, 1.45, 0, PAL.win, true);
+        bcyl(g, 0.44, 0.11, 0, 1.63, 0, PAL.bldTeal, "y", false, true); // roof disc
+        bcyl(g, 0.03, 0.26, 0, 1.8, 0, PAL.pole);
+        bball(g, 0.085, 0.06, 0.085, 0, 1.96, 0, PAL.runwayLight, true); // beacon
         return g;
     }
     function buildAirportTerminal(hasGate = false) {
         const g = new THREE.Group();
-        vbox(g, 0.82, 0.42, 0.62, 0, 0.23, 0, PAL.terminal);
-        vbox(g, 0.9, 0.08, 0.7, 0, 0.48, 0, PAL.terminalRoof);
-        vbox(g, 0.68, 0.2, 0.04, 0, 0.28, 0.33, PAL.terminalGlass, true);
-        vbox(g, 0.12, 0.28, 0.08, -0.28, 0.18, 0.36, PAL.door);
-        vbox(g, 0.12, 0.28, 0.08, 0.28, 0.18, 0.36, PAL.door);
+        rbox(g, 0.84, 0.42, 0.62, 0, 0.21, 0, PAL.bldCream, 0.09); // walls
+        const roof = bball(g, 0.5, 0.17, 0.38, 0, 0.44, 0, PAL.bldBlue); // curved roof
+        roof.castShadow = true;
+        bbox(g, 0.68, 0.2, 0.05, 0, 0.28, 0.32, PAL.terminalGlass, true); // glass front
+        bbox(g, 0.13, 0.28, 0.06, -0.28, 0.16, 0.33, PAL.bldTeal); // doors
+        bbox(g, 0.13, 0.28, 0.06, 0.28, 0.16, 0.33, PAL.bldTeal);
+        rbox(g, 0.44, 0.13, 0.06, 0, 0.52, 0.34, PAL.bldPink, 0.05, false); // sign
+        bball(g, 0.05, 0.05, 0.03, 0, 0.52, 0.39, PAL.sockWhite);
         if (hasGate) {
-            vbox(g, 0.38, 0.08, 0.12, 0, 0.14, -0.42, PAL.stnPlat);
-            vbox(g, 0.06, 0.24, 0.06, -0.14, 0.28, -0.42, PAL.stnPost);
-            vbox(g, 0.06, 0.24, 0.06, 0.14, 0.28, -0.42, PAL.stnPost);
-            vbox(g, 0.38, 0.06, 0.04, 0, 0.43, -0.46, PAL.gateR);
+            bbox(g, 0.38, 0.08, 0.12, 0, 0.14, -0.42, PAL.stnPlat);
+            bbox(g, 0.06, 0.24, 0.06, -0.14, 0.28, -0.42, PAL.stnPost);
+            bbox(g, 0.06, 0.24, 0.06, 0.14, 0.28, -0.42, PAL.stnPost);
+            bbox(g, 0.38, 0.06, 0.04, 0, 0.43, -0.46, PAL.gateR);
         }
         return g;
     }
     function buildBuilding(code, customLabel = "", mountainEntrances = []) {
         const g = new THREE.Group();
         if (code === "basketballcourt") {
-            vbox(g, 2.85, 0.08, 5.85, 0, 0.04, 0, PAL.court);
-            vbox(g, 2.72, 0.035, 0.035, 0, 0.1, 0, PAL.courtLine);
-            for (const z of [-2.82, 2.82]) vbox(g, 2.72, 0.035, 0.035, 0, 0.1, z, PAL.courtLine);
-            for (const x of [-1.38, 1.38]) vbox(g, 0.035, 0.035, 5.65, x, 0.1, 0, PAL.courtLine);
-            vbox(g, 2.7, 0.035, 0.035, 0, 0.1, -1.92, PAL.courtLine);
-            vbox(g, 2.7, 0.035, 0.035, 0, 0.1, 1.92, PAL.courtLine);
-            const centerCircle = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.035, 6, 24), PAL.courtLine);
-            centerCircle.rotation.x = Math.PI / 2;
-            centerCircle.position.y = 0.1;
-            g.add(centerCircle);
+            rbox(g, 2.88, 0.09, 5.88, 0, 0.045, 0, PAL.bldCourt, 0.04); // orange court
+            bbox(g, 2.72, 0.03, 0.06, 0, 0.1, 0, PAL.courtLine);
+            for (const z of [-2.8, 2.8, -1.92, 1.92]) bbox(g, 2.72, 0.03, 0.06, 0, 0.1, z, PAL.courtLine);
+            for (const x of [-1.36, 1.36]) bbox(g, 0.06, 0.03, 5.62, x, 0.1, 0, PAL.courtLine);
+            btorus(g, 0.55, 0.035, 0, 0.1, 0, PAL.courtLine);
             for (const z of [-2.58, 2.58]) {
-                vbox(g, 0.08, 0.85, 0.08, 0, 0.48, z, PAL.buildingDark);
-                vbox(g, 0.68, 0.46, 0.08, 0, 0.88, z, PAL.buildingWhite);
-                const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.035, 5, 16), PAL.buildingRed);
-                hoop.rotation.x = Math.PI / 2;
-                hoop.position.set(0, 0.67, z + (z < 0 ? 0.14 : -0.14));
-                g.add(hoop);
+                bcyl(g, 0.055, 0.9, 0, 0.5, z, PAL.bldBlue, "y", false, true); // post
+                rbox(g, 0.7, 0.48, 0.07, 0, 0.95, z, PAL.sockWhite, 0.05, false); // backboard
+                bbox(g, 0.34, 0.26, 0.03, 0, 0.92, z + (z < 0 ? 0.05 : -0.05), PAL.bldTerra); // target square
+                btorus(g, 0.17, 0.032, 0, 0.72, z + (z < 0 ? 0.2 : -0.2), PAL.bldTerraDk); // hoop
             }
+            bball(g, 0.14, 0.14, 0.14, 0.55, 0.14, 0.7, PAL.bldTerra); // ball
         } else if (code === "cityhall") {
-            vbox(g, 1.82, 0.82, 1.82, 0, 0.42, 0, PAL.buildingWhite);
-            vbox(g, 1.94, 0.12, 1.94, 0, 0.88, 0, PAL.buildingBlue);
-            vbox(g, 0.72, 0.35, 0.06, 0, 0.52, 0.94, PAL.glass);
-            vbox(g, 0.28, 0.55, 0.08, 0, 0.28, 0.98, PAL.door);
-            for (const x of [-0.68, -0.34, 0.34, 0.68]) vcyl(g, 0.055, 0.68, x, 0.43, 0.84, PAL.stone, "y", 10);
-            vbox(g, 1.25, 0.08, 1.25, 0, 1.05, 0, PAL.buildingRed);
-            vbox(g, 0.16, 0.38, 0.16, 0, 1.26, 0, PAL.buildingBlue);
+            rbox(g, 1.84, 0.84, 1.84, 0, 0.42, 0, PAL.bldCream, 0.1); // walls
+            rbox(g, 1.98, 0.14, 1.98, 0, 0.9, 0, PAL.bldBlue, 0.06); // roof slab
+            const dome = bball(g, 0.52, 0.42, 0.52, 0, 1.12, -0.1, PAL.bldBlue); // dome
+            dome.castShadow = true;
+            bball(g, 0.09, 0.09, 0.09, 0, 1.58, -0.1, PAL.buildingYellow); // finial
+            const ped = bbox(g, 0.85, 0.85, 0.1, 0, 0.92, 0.88, PAL.bldCream); // pediment
+            ped.rotation.z = Math.PI / 4;
+            bcyl(g, 0.17, 0.06, 0, 1.02, 0.95, PAL.sockWhite, "z"); // clock
+            bbox(g, 0.035, 0.13, 0.03, 0, 1.06, 0.99, PAL.dark);
+            bbox(g, 0.11, 0.035, 0.03, 0.04, 1.02, 0.99, PAL.dark);
+            for (const x of [-0.68, -0.34, 0.34, 0.68])
+                bcyl(g, 0.06, 0.72, x, 0.42, 0.88, PAL.sockWhite, "y", false, true); // columns
+            bdoor(g, 0.3, 0.56, 0, 0.94, PAL.bldTerraDk);
+            bbox(g, 0.26, 0.34, 0.05, -0.62, 0.52, 0.93, PAL.win, true);
+            bbox(g, 0.26, 0.34, 0.05, 0.62, 0.52, 0.93, PAL.win, true);
         } else if (code === "apartmentbuilding") {
-            vbox(g, 4.25, 3.45, 4.25, 0, 1.73, 0, PAL.buildingWhite);
-            vbox(g, 4.42, 0.16, 4.42, 0, 3.47, 0, PAL.buildingBlue);
-            for (const y of [0.72, 1.42, 2.12, 2.82]) {
+            rbox(g, 4.25, 3.45, 4.25, 0, 1.73, 0, PAL.bldCream, 0.14); // tower
+            for (const y of [0.95, 1.65, 2.35, 3.05])
+                rbox(g, 4.38, 0.13, 4.38, 0, y, 0, PAL.bldPink, 0.05, false); // floor bands
+            rbox(g, 4.45, 0.18, 4.45, 0, 3.52, 0, PAL.bldTeal, 0.07); // roof slab
+            for (const [x, z] of [[-1.5, -1.2], [0.2, -1.6], [1.6, -0.6]])
+                bball(g, 0.42, 0.34, 0.42, x, 3.85, z, PAL.treeLeaf); // roof garden
+            for (const y of [0.62, 1.32, 2.02, 2.72]) {
                 for (const x of [-1.4, 0, 1.4]) {
-                    vbox(g, 0.48, 0.38, 0.055, x, y, 2.15, PAL.win, true);
-                    vbox(g, 0.48, 0.38, 0.055, x, y, -2.15, PAL.win, true);
-                    vbox(g, 0.055, 0.38, 0.48, 2.15, y, x, PAL.win, true);
-                    vbox(g, 0.055, 0.38, 0.48, -2.15, y, x, PAL.win, true);
-                }
-                for (const x of [-1.4, 0, 1.4]) {
-                    vbox(g, 0.62, 0.07, 0.4, x, y - 0.25, 2.35, PAL.buildingDark);
-                    vbox(g, 0.4, 0.07, 0.62, 2.35, y - 0.25, x, PAL.buildingDark);
+                    rbox(g, 0.52, 0.42, 0.07, x, y, 2.14, PAL.win, 0.06, false, true);
+                    rbox(g, 0.52, 0.42, 0.07, x, y, -2.14, PAL.win, 0.06, false, true);
+                    rbox(g, 0.07, 0.42, 0.52, 2.14, y, x, PAL.win, 0.06, false, true);
+                    rbox(g, 0.07, 0.42, 0.52, -2.14, y, x, PAL.win, 0.06, false, true);
+                    rbox(g, 0.62, 0.08, 0.38, x, y - 0.28, 2.34, PAL.bldPink, 0.03, false); // balconies
                 }
             }
-            vbox(g, 0.72, 0.7, 0.08, 0, 0.4, 2.16, PAL.door);
-            vbox(g, 1.2, 0.14, 0.12, 0, 0.83, 2.21, PAL.buildingRed);
-            vbox(g, 4.42, 0.16, 0.16, 0, 3.62, 2.13, PAL.buildingDark);
-            vbox(g, 4.42, 0.16, 0.16, 0, 3.62, -2.13, PAL.buildingDark);
-            vbox(g, 0.16, 0.16, 4.42, 2.13, 3.62, 0, PAL.buildingDark);
-            vbox(g, 0.16, 0.16, 4.42, -2.13, 3.62, 0, PAL.buildingDark);
+            bdoor(g, 0.72, 0.78, 0, 2.16, PAL.bldTeal);
+            bawning(g, 1.3, 0, 0.95, 2.3, PAL.bldPink, PAL.sockWhite);
         } else if (code === "mountain") {
-            for (let ix = 0; ix < 8; ix++) {
-                for (let iz = 0; iz < 8; iz++) {
-                    const material = (ix + iz) % 4 === 0 ? PAL.mountainRockAlt : PAL.mountainRock;
-                    vbox(g, 0.98, 1.5, 0.98, ix - 3.5, 0.75, iz - 3.5, material);
-                }
-            }
-            for (let ix = 1; ix < 7; ix++)
-                for (let iz = 1; iz < 7; iz++)
-                    vbox(g, 0.98, 1.1, 0.98, ix - 3.5, 2.05, iz - 3.5, (ix + iz) % 3 ? PAL.mountainRock : PAL.mountainRockDark);
-            for (let ix = 2; ix < 6; ix++)
-                for (let iz = 2; iz < 6; iz++)
-                    vbox(g, 0.98, 1, 0.98, ix - 3.5, 3.1, iz - 3.5, (ix * iz) % 3 ? PAL.mountainRockAlt : PAL.mountainRock);
-            for (let ix = 3; ix < 5; ix++)
-                for (let iz = 3; iz < 5; iz++)
-                    vbox(g, 0.98, 0.9, 0.98, ix - 3.5, 4.05, iz - 3.5, PAL.mountainSnow);
-            vbox(g, 1.55, 0.25, 1.55, 0, 4.62, 0, PAL.mountainSnow);
-
+            // Stepped soft slabs (was 121 voxel boxes) — base still fills the
+            // full 8×8 footprint so tunnel roads/rails stay hidden.
+            rbox(g, 7.9, 1.5, 7.9, 0, 0.75, 0, PAL.bldRock, 0.35);
+            rbox(g, 6.1, 1.15, 6.1, 0, 2.05, 0, PAL.bldRockDk, 0.32);
+            rbox(g, 4.3, 1.05, 4.3, 0, 3.1, 0, PAL.bldRock, 0.3);
+            rbox(g, 2.6, 0.95, 2.6, 0, 4.05, 0, PAL.mountainSnow, 0.28);
+            const cap = bball(g, 0.95, 0.42, 0.95, 0, 4.55, 0, PAL.mountainSnow);
+            cap.castShadow = true;
+            for (const [x, y, z, r] of [[-3.2, 1.55, 2.6, 0.55], [3.3, 1.5, -2.2, 0.65], [-2.4, 2.65, -2.3, 0.5],
+                [2.5, 2.6, 2.4, 0.45], [-1.6, 3.65, 1.7, 0.4], [3.4, 1.45, 3.2, 0.5]])
+                bball(g, r, r * 0.7, r, x, y, z, PAL.bldRockDk); // rock bumps
+            for (const [x, y, z] of [[-3.3, 1.5, -1.4], [2.9, 1.5, 0.8], [-2.2, 2.62, 2.5], [1.9, 3.62, -1.8], [-3.4, 1.5, 3.4]])
+                bcone(g, 0.42, 1.05, x, y + 0.52, z, PAL.pine, false, false); // pines
+            bbox(g, 0.58, 2.6, 0.1, 2.75, 1.65, 3.7, PAL.fwater); // waterfall (south face)
+            bball(g, 0.5, 0.16, 0.4, 2.75, 0.18, 3.8, PAL.fwater); // splash pool
             for (const entrance of mountainEntrances) {
                 const { x, z, side, surface } = entrance;
                 const northSouth = side === "north" || side === "south";
                 const face = side === "north" ? -3.98 : side === "south" ? 3.98 : side === "west" ? -3.98 : 3.98;
                 const px = side === "west" || side === "east" ? face : x;
                 const pz = northSouth ? face : z;
-                const opening = northSouth
-                    ? [0.78, 0.78, 0.08]
-                    : [0.08, 0.78, 0.78];
-                vbox(g, ...opening, px, 0.42, pz, PAL.tunnelDark);
+                const opening = northSouth ? [0.82, 0.82, 0.1] : [0.1, 0.82, 0.82];
+                rbox(g, ...opening, px, 0.44, pz, PAL.tunnelDark, 0.18, false); // arched portal
                 if (northSouth) {
-                    for (const dx of [-0.48, 0.48]) vbox(g, 0.16, 1.02, 0.18, x + dx, 0.51, pz, PAL.mountainRockDark);
-                    vbox(g, 1.1, 0.16, 0.18, x, 0.98, pz, PAL.mountainRockAlt);
-                    if (surface === "road") vbox(g, 0.1, 0.04, 0.12, x, 0.22, pz + (side === "north" ? 0.05 : -0.05), PAL.buildingYellow);
-                    else for (const dx of [-0.14, 0.14]) vbox(g, 0.035, 0.05, 0.12, x + dx, 0.22, pz, railMat);
+                    for (const dx of [-0.5, 0.5]) bbox(g, 0.17, 1.05, 0.2, x + dx, 0.52, pz, PAL.stoneWarmDk);
+                    bbox(g, 1.18, 0.18, 0.2, x, 1.02, pz, PAL.stoneWarm);
+                    if (surface === "road") bbox(g, 0.1, 0.04, 0.12, x, 0.22, pz + (side === "north" ? 0.05 : -0.05), PAL.buildingYellow);
+                    else for (const dx of [-0.14, 0.14]) bbox(g, 0.035, 0.05, 0.12, x + dx, 0.22, pz, railMat);
                 } else {
-                    for (const dz of [-0.48, 0.48]) vbox(g, 0.18, 1.02, 0.16, px, 0.51, z + dz, PAL.mountainRockDark);
-                    vbox(g, 0.18, 0.16, 1.1, px, 0.98, z, PAL.mountainRockAlt);
-                    if (surface === "road") vbox(g, 0.12, 0.04, 0.1, px + (side === "west" ? 0.05 : -0.05), 0.22, z, PAL.buildingYellow);
-                    else for (const dz of [-0.14, 0.14]) vbox(g, 0.12, 0.05, 0.035, px, 0.22, z + dz, railMat);
+                    for (const dz of [-0.5, 0.5]) bbox(g, 0.2, 1.05, 0.17, px, 0.52, z + dz, PAL.stoneWarmDk);
+                    bbox(g, 0.2, 0.18, 1.18, px, 1.02, z, PAL.stoneWarm);
+                    if (surface === "road") bbox(g, 0.12, 0.04, 0.1, px + (side === "west" ? 0.05 : -0.05), 0.22, z, PAL.buildingYellow);
+                    else for (const dz of [-0.14, 0.14]) bbox(g, 0.12, 0.05, 0.035, px, 0.22, z + dz, railMat);
                 }
             }
         } else if (code === "church") {
-            vbox(g, 1.72, 1.15, 1.72, 0, 0.58, 0, PAL.buildingWhite);
-            vbox(g, 1.82, 0.14, 1.82, 0, 1.18, 0, PAL.buildingRed);
-            vbox(g, 0.48, 0.68, 0.08, 0, 0.34, 0.9, PAL.door);
-            for (const x of [-0.58, 0.58]) vbox(g, 0.24, 0.48, 0.07, x, 0.78, 0.89, PAL.glass);
-            vbox(g, 0.42, 0.66, 0.42, 0, 1.48, -0.32, PAL.buildingWhite);
-            vcone(g, 0.38, 0.62, 0, 2.12, -0.32, PAL.buildingRed, "y", 4);
-            vbox(g, 0.08, 0.38, 0.08, 0, 2.62, -0.32, PAL.buildingYellow);
-            vbox(g, 0.27, 0.07, 0.08, 0, 2.65, -0.32, PAL.buildingYellow);
+            rbox(g, 1.72, 1.12, 1.72, 0, 0.56, 0, PAL.bldCream, 0.1); // nave
+            for (const sx of [-1, 1]) {
+                const slab = rbox(g, 1.05, 0.13, 1.9, sx * 0.44, 1.32, 0, PAL.bldPink, 0.05);
+                slab.rotation.z = -sx * 0.6;
+            }
+            bcyl(g, 0.07, 1.9, 0, 1.62, 0, PAL.dinoSpike, "z"); // ridge
+            rbox(g, 0.5, 1.5, 0.5, 0, 1.55, -0.42, PAL.bldCream, 0.08); // tower
+            bcone(g, 0.44, 0.78, 0, 2.68, -0.42, PAL.bldPink); // spire
+            bbox(g, 0.07, 0.4, 0.07, 0, 3.28, -0.42, PAL.buildingYellow); // cross
+            bbox(g, 0.28, 0.07, 0.07, 0, 3.32, -0.42, PAL.buildingYellow);
+            bdoor(g, 0.42, 0.72, 0, 0.88, PAL.bldTerraDk);
+            bwin(g, 0.26, 0.52, -0.58, 0.72, 0.88, PAL.bloomP);
+            bwin(g, 0.26, 0.52, 0.58, 0.72, 0.88, PAL.terminalGlass);
+            bball(g, 0.16, 0.16, 0.06, 0, 1.08, 0.88, PAL.bloomY, true); // rose window
         } else if (code === "museum") {
-            vbox(g, 5.55, 0.82, 4.55, 0, 0.42, 0, PAL.buildingWhite);
-            vbox(g, 5.7, 0.14, 4.7, 0, 0.9, 0, PAL.buildingBlue);
-            vbox(g, 5.05, 0.28, 0.07, 0, 0.66, 2.3, PAL.buildingYellow);
-            vbox(g, 0.86, 0.56, 0.08, 0, 0.32, 2.36, PAL.door);
-            for (const x of [-2.15, -1.3, -0.45, 0.45, 1.3, 2.15]) {
-                vcyl(g, 0.075, 0.84, x, 0.42, 2.08, PAL.stone, "y", 12);
-                vbox(g, 0.4, 0.28, 0.06, x, 0.7, 2.36, PAL.glass);
-            }
-            vbox(g, 5.0, 0.12, 0.9, 0, 1.12, -1.35, PAL.buildingRed);
-            for (const x of [-2.2, 0, 2.2]) vbox(g, 0.12, 0.14, 4.2, x, 0.98, 0, PAL.buildingYellow);
+            rbox(g, 5.55, 0.85, 4.55, 0, 0.43, 0, PAL.bldCream, 0.12); // walls
+            rbox(g, 5.75, 0.16, 4.75, 0, 0.93, 0, PAL.bldTeal, 0.07); // roof slab
+            const dome = bball(g, 0.85, 0.55, 0.85, 0, 1.18, -0.6, PAL.bldBlue);
+            dome.castShadow = true;
+            bball(g, 0.13, 0.13, 0.13, 0, 1.8, -0.6, PAL.buildingYellow);
+            bbox(g, 5.3, 0.2, 0.24, 0, 1.02, 2.2, PAL.stoneWarm); // entablature
+            for (const x of [-2.15, -1.3, -0.45, 0.45, 1.3, 2.15])
+                bcyl(g, 0.09, 0.9, x, 0.45, 2.18, PAL.sockWhite, "y", false, true); // columns
+            bdoor(g, 0.85, 0.68, 0, 2.3, PAL.bldTerraDk);
+            for (const x of [-1.72, -0.87, 0.87, 1.72])
+                bbox(g, 0.44, 0.36, 0.06, x, 0.58, 2.3, PAL.win, true); // windows
+            rbox(g, 2.2, 0.12, 0.5, 0, 0.06, 2.45, PAL.stoneWarm, 0.04, false); // steps
+            bbox(g, 0.3, 0.55, 0.05, -2.45, 0.62, 2.32, PAL.bldPink); // banners
+            bbox(g, 0.3, 0.55, 0.05, 2.45, 0.62, 2.32, PAL.bldTeal);
         } else if (code === "store") {
-            vbox(g, 0.88, 0.92, 1.8, 0, 0.46, 0, PAL.buildingWhite);
-            vbox(g, 0.96, 0.14, 1.9, 0, 0.98, 0, PAL.buildingRed);
-            vbox(g, 0.72, 0.24, 0.08, 0, 0.62, 0.93, PAL.glass);
-            vbox(g, 0.22, 0.46, 0.08, 0, 0.25, 0.96, PAL.door);
-            vbox(g, 0.94, 0.2, 0.22, 0, 1.15, 0.92, PAL.buildingGreen);
+            rbox(g, 0.9, 0.92, 1.82, 0, 0.46, 0, PAL.bldPeach, 0.1); // walls
+            rbox(g, 1.0, 0.15, 1.94, 0, 0.99, 0, PAL.bldTeal, 0.06); // roof slab
+            rbox(g, 0.94, 0.3, 0.14, 0, 1.22, 0.86, PAL.bldPink, 0.08, false); // sign
+            bball(g, 0.11, 0.12, 0.06, 0, 1.22, 0.95, PAL.berry); // strawberry icon
+            bball(g, 0.07, 0.05, 0.04, 0, 1.35, 0.95, PAL.leaf);
+            bawning(g, 0.86, 0, 0.74, 0.98, PAL.bldPink, PAL.sockWhite);
+            bbox(g, 0.66, 0.42, 0.06, -0.08, 0.42, 0.93, PAL.win, true); // shopfront glass
+            bbox(g, 0.2, 0.52, 0.07, 0.32, 0.28, 0.94, PAL.bldTeal); // door
         } else if (code === "library") {
-            vbox(g, 4.45, 1.22, 4.45, 0, 0.61, 0, PAL.buildingRed);
-            vbox(g, 4.58, 0.14, 4.58, 0, 1.28, 0, PAL.buildingYellow);
-            vbox(g, 3.55, 0.38, 0.08, 0, 0.78, 2.28, PAL.glass);
-            vbox(g, 0.72, 0.62, 0.1, 0, 0.38, 2.3, PAL.door);
-            for (const x of [-1.65, -0.85, 0.85, 1.65]) {
-                vcyl(g, 0.075, 1.05, x, 0.58, 2.08, PAL.buildingWhite, "y", 12);
-                vbox(g, 0.12, 0.12, 0.14, x, 1.18, 2.08, PAL.buildingBlue);
-            }
-            vbox(g, 2.25, 0.2, 0.08, 0, 1.55, 2.31, PAL.buildingBlue);
-            for (const x of [-1.6, -0.8, 0, 0.8, 1.6]) vbox(g, 0.52, 0.42, 0.08, x, 0.55, -2.28, PAL.buildingYellow);
+            rbox(g, 4.45, 1.25, 4.45, 0, 0.63, 0, PAL.bldCream, 0.14); // walls
+            rbox(g, 4.62, 0.16, 4.62, 0, 1.33, 0, PAL.bldBlue, 0.07); // roof slab
+            const dome = bball(g, 0.95, 0.6, 0.95, 0, 1.58, -0.5, PAL.bldBlue);
+            dome.castShadow = true;
+            for (const x of [-1.65, -0.85, 0.85, 1.65])
+                bcyl(g, 0.09, 1.12, x, 0.58, 2.12, PAL.sockWhite, "y", false, true); // columns
+            bdoor(g, 0.72, 0.78, 0, 2.26, PAL.bldTerraDk);
+            for (const x of [-1.25, 1.25]) bwin(g, 0.5, 0.55, x, 0.72, 2.26);
+            for (const [x, mat] of [[-0.42, PAL.bldPink], [0, PAL.bldTeal], [0.42, PAL.buildingYellow]])
+                rbox(g, 0.34, 0.52, 0.12, x, 1.68, 2.05, mat, 0.04, false); // book sign
+            rbox(g, 2.0, 0.12, 0.5, 0, 0.06, 2.45, PAL.stoneWarm, 0.04, false); // steps
+            bbox(g, 0.06, 0.5, 0.6, 2.26, 0.72, 0, PAL.win, true); // side windows
+            bbox(g, 0.06, 0.5, 0.6, -2.26, 0.72, 0, PAL.win, true);
         } else if (code === "parkade") {
-            for (const y of [0.38, 0.98, 1.58]) {
-                vbox(g, 4.65, 0.12, 4.65, 0, y, 0, PAL.buildingDark);
-                vbox(g, 4.75, 0.12, 0.12, 0, y + 0.2, 2.32, PAL.buildingYellow);
-                for (const x of [-2.12, -1.28, -0.42, 0.42, 1.28, 2.12]) {
-                    vbox(g, 0.12, 0.48, 0.12, x, y - 0.3, 2.2, PAL.buildingWhite);
-                    vbox(g, 0.48, 0.055, 0.72, x, y + 0.09, 0.7, PAL.buildingBlue);
-                }
+            for (const x of [-2.05, 0, 2.05]) for (const z of [-2.05, 2.05])
+                bcyl(g, 0.13, 2.2, x, 1.1, z, PAL.bldPink, "y", false, true); // columns
+            for (const y of [0.45, 1.12, 1.79]) {
+                rbox(g, 4.65, 0.14, 4.65, 0, y, 0, PAL.bldCream, 0.06); // decks
+                bbox(g, 4.65, 0.16, 0.09, 0, y + 0.22, 2.3, PAL.bldTeal); // railings
+                bbox(g, 0.09, 0.16, 4.65, 2.3, y + 0.22, 0, PAL.bldTeal);
             }
-            vbox(g, 4.65, 0.18, 4.65, 0, 1.92, 0, PAL.buildingBlue);
-            vbox(g, 0.08, 0.1, 1.25, 0, 2.07, 0, PAL.buildingYellow);
+            rbox(g, 4.8, 0.16, 4.8, 0, 2.28, 0, PAL.bldBlue, 0.07); // roof
+            const ramp = bbox(g, 1.5, 0.1, 3.6, -1.2, 0.72, 0, PAL.stoneWarm);
+            ramp.rotation.x = 0.32;
+            for (const [x, y, z, mat] of [[-1.5, 0.66, 1.5, PAL.carBody], [0.6, 0.66, 1.5, PAL.carBlue],
+                [1.6, 1.33, -1.2, PAL.carGreen], [-0.8, 1.33, 1.5, PAL.bldPink], [0.9, 2.0, 1.4, PAL.buildingYellow]]) {
+                rbox(g, 0.72, 0.24, 0.4, x, y, z, mat, 0.09, false); // parked cars
+                rbox(g, 0.4, 0.2, 0.36, x, y + 0.2, z, PAL.win, 0.08, false);
+            }
+            bcyl(g, 0.05, 0.7, 2.05, 2.68, 2.05, PAL.pole); // P sign
+            rbox(g, 0.52, 0.52, 0.1, 2.05, 3.2, 2.05, PAL.bldBlue, 0.12, false);
+            bbox(g, 0.2, 0.34, 0.04, 2.05, 3.2, 2.12, PAL.sockWhite);
         } else if (code === "streetlabel") {
-            vcyl(g, 0.055, 0.9, 0, 0.45, 0, PAL.pole, "y", 10);
-            vbox(g, 0.94, 0.38, 0.1, 0, 0.9, 0.04, PAL.buildingGreen);
+            bcyl(g, 0.14, 0.1, 0, 0.05, 0, PAL.bldGreen, "y", false, true); // base
+            bcyl(g, 0.05, 0.92, 0, 0.5, 0, PAL.bldGreen, "y", false, true); // post
+            rbox(g, 0.98, 0.4, 0.1, 0, 0.94, 0, PAL.bldGreen, 0.09, false); // sign board
+            bball(g, 0.07, 0.07, 0.07, 0, 1.2, 0, PAL.bldPink); // finial
             const sign = new THREE.Mesh(
-                new THREE.PlaneGeometry(0.88, 0.22),
+                unitPlaneGeo,
                 new THREE.MeshBasicMaterial({ map: streetLabelTexture(customLabel), side: THREE.DoubleSide }),
             );
-            sign.position.set(0, 0.9, 0.105);
+            sign.scale.set(0.9, 0.24, 1);
+            sign.position.set(0, 0.94, 0.085);
             sign.userData.labelMaterial = true;
+            sign.userData.sharedGeometry = true;
             g.add(sign);
             const reverseSign = new THREE.Mesh(
-                new THREE.PlaneGeometry(0.88, 0.22),
+                unitPlaneGeo,
                 new THREE.MeshBasicMaterial({ map: streetLabelTexture(customLabel), side: THREE.DoubleSide }),
             );
-            reverseSign.position.set(0, 0.9, -0.025);
+            reverseSign.scale.set(0.9, 0.24, 1);
+            reverseSign.position.set(0, 0.94, -0.085);
             reverseSign.rotation.y = Math.PI;
             reverseSign.userData.labelMaterial = true;
+            reverseSign.userData.sharedGeometry = true;
             g.add(reverseSign);
         } else if (code === "castle") {
-            vbox(g, 4.5, 1.42, 4.5, 0, 0.71, 0, PAL.castleStone);
-            vbox(g, 1.2, 0.92, 0.12, 0, 0.46, 2.31, PAL.door);
-            vbox(g, 0.44, 0.38, 0.08, 0, 1.08, 2.32, PAL.buildingBlue);
-            for (const [x, z] of [
-                [-2, -2],
-                [2, -2],
-                [-2, 2],
-                [2, 2],
-            ]) {
-                vbox(g, 1.12, 2.12, 1.12, x, 1.06, z, PAL.castleStone);
-                vbox(g, 1.24, 0.18, 1.24, x, 2.2, z, PAL.buildingRed);
-                for (const dx of [-0.38, 0, 0.38]) vbox(g, 0.18, 0.28, 0.18, x + dx, 2.42, z, PAL.castleStone);
-                vcone(g, 0.72, 1.05, x, 3.02, z, PAL.buildingRed, "y", 4);
+            rbox(g, 4.5, 1.45, 4.5, 0, 0.73, 0, PAL.bldCastle, 0.16); // walls
+            rbox(g, 1.7, 1.1, 1.7, 0, 1.95, -0.6, PAL.bldCastle, 0.14); // keep
+            bcone(g, 1.35, 1.15, 0, 3.05, -0.6, PAL.bldBlue); // keep roof
+            for (const [i, [x, z]] of [[-2, -2], [2, -2], [-2, 2], [2, 2]].entries()) {
+                bcyl(g, 0.62, 2.2, x, 1.1, z, PAL.bldCastle, "y", false, true); // towers
+                bcone(g, 0.82, 1.15, x, 2.78, z, i % 2 ? PAL.bldBlue : PAL.bldPink); // cone roofs
+                bbox(g, 0.34, 0.2, 0.04, x + 0.18, 3.5, z, i % 2 ? PAL.bldPink : PAL.bldBlue); // flags
             }
-            vbox(g, 1.2, 0.18, 4.5, 0, 1.55, 0, PAL.buildingYellow);
+            for (const x of [-1.35, -0.68, 0, 0.68, 1.35])
+                bbox(g, 0.34, 0.34, 0.3, x, 1.62, 2.12, PAL.bldCastle); // battlements
+            bdoor(g, 1.15, 1.05, 0, 2.28, PAL.door); // gate
+            for (const x of [-1.45, 1.45]) bbox(g, 0.3, 0.44, 0.06, x, 0.95, 2.27, PAL.win, true);
+            bbox(g, 0.34, 0.44, 0.06, 0, 2.05, 0.28, PAL.win, true); // keep window
         } else if (code === "gasstation") {
-            vbox(g, 1.75, 0.48, 1.05, -0.2, 0.24, -0.3, PAL.buildingWhite);
-            vbox(g, 1.8, 0.12, 1.12, -0.2, 0.54, -0.3, PAL.buildingRed);
-            vbox(g, 0.58, 0.23, 0.04, 0.42, 0.3, 0.24, PAL.glass);
-            vbox(g, 0.24, 0.4, 0.06, -0.6, 0.2, 0.24, PAL.door);
-            vbox(g, 1.85, 0.1, 0.68, 0.02, 0.93, 0.53, PAL.buildingBlue);
+            rbox(g, 1.78, 0.52, 1.08, -0.18, 0.26, -0.34, PAL.bldCream, 0.09); // shop
+            rbox(g, 1.88, 0.13, 1.18, -0.18, 0.58, -0.34, PAL.bldPink, 0.05); // shop roof
+            bbox(g, 0.62, 0.26, 0.05, 0.38, 0.32, 0.21, PAL.win, true); // glass
+            bbox(g, 0.26, 0.42, 0.06, -0.62, 0.22, 0.21, PAL.bldTeal); // door
+            rbox(g, 1.92, 0.14, 0.85, 0, 1.0, 0.62, PAL.sockWhite, 0.06); // canopy
+            bbox(g, 1.92, 0.1, 0.08, 0, 0.94, 1.04, PAL.bldPink); // canopy stripe
+            for (const x of [-0.8, 0.8]) bcyl(g, 0.06, 0.95, x, 0.48, 0.95, PAL.bldPink, "y", false, true);
             for (const x of [-0.52, 0.02, 0.56]) {
-                vbox(g, 0.16, 0.5, 0.16, x, 0.25, 0.86, PAL.buildingWhite);
-                vbox(g, 0.1, 0.27, 0.18, x, 0.31, 0.96, PAL.buildingRed);
-                vbox(g, 0.12, 0.08, 0.19, x, 0.55, 0.96, PAL.buildingYellow);
-                vcyl(g, 0.025, 0.19, x + 0.09, 0.3, 0.91, PAL.buildingDark, "z", 8);
+                rbox(g, 0.2, 0.52, 0.2, x, 0.26, 0.72, PAL.bldTerra, 0.05, false); // pumps
+                bbox(g, 0.14, 0.2, 0.04, x, 0.38, 0.83, PAL.bldTeal, true); // pump screens
             }
+            bcyl(g, 0.045, 1.35, 0.92, 0.68, -0.85, PAL.pole); // price sign
+            rbox(g, 0.44, 0.44, 0.09, 0.92, 1.55, -0.85, PAL.bldTeal, 0.1, false);
+            bball(g, 0.1, 0.13, 0.04, 0.92, 1.55, -0.79, PAL.sockWhite); // droplet
         } else if (code === "restaurant") {
-            vbox(g, 2.45, 0.78, 1.65, 0, 0.39, -0.2, PAL.buildingYellow);
-            vbox(g, 2.55, 0.12, 1.78, 0, 0.84, -0.2, PAL.buildingRed);
-            vbox(g, 1.8, 0.08, 1.22, 0, 0.93, -0.2, PAL.buildingDark);
-            vbox(g, 0.62, 0.3, 0.05, 0, 0.47, 0.64, PAL.glass);
-            vbox(g, 0.26, 0.48, 0.08, -0.87, 0.24, 0.66, PAL.door);
-            for (const x of [-0.82, -0.4, 0.02, 0.44, 0.86])
-                vbox(g, 0.2, 0.15, 0.07, x, 0.61, 0.7, x % 0.5 ? PAL.buildingRed : PAL.buildingWhite);
-            vbox(g, 0.12, 0.38, 0.12, 0.86, 1.05, -0.78, PAL.buildingDark);
+            rbox(g, 2.45, 0.8, 1.65, 0, 0.4, -0.25, PAL.bldButter, 0.11); // walls
+            rbox(g, 2.58, 0.14, 1.8, 0, 0.87, -0.25, PAL.bldTerra, 0.06); // roof slab
+            rbox(g, 1.15, 0.34, 0.12, 0, 1.12, 0.55, PAL.sockWhite, 0.08, false); // sign
+            bball(g, 0.17, 0.15, 0.08, -0.14, 1.14, 0.63, PAL.sockWhite); // chef hat
+            bball(g, 0.13, 0.12, 0.08, 0.16, 1.1, 0.63, PAL.bldTerra);
+            bawning(g, 2.1, 0, 0.68, 0.72, PAL.bldTerra, PAL.sockWhite);
+            bbox(g, 1.15, 0.4, 0.06, 0.35, 0.42, 0.59, PAL.win, true); // glass front
+            bbox(g, 0.28, 0.56, 0.07, -0.88, 0.29, 0.6, PAL.bldTerraDk); // door
+            for (const x of [-0.55, 0.55]) {
+                bcyl(g, 0.24, 0.05, x, 0.42, 1.15, PAL.sockWhite); // patio tables
+                bcyl(g, 0.04, 0.42, x, 0.21, 1.15, PAL.pole);
+                bcone(g, 0.36, 0.2, x, 0.78, 1.15, x < 0 ? PAL.bldPink : PAL.bldTeal, false, false); // umbrellas
+            }
         } else if (code === "supermarket") {
-            vbox(g, 4.35, 1.18, 3.55, 0, 0.59, 0, PAL.buildingWhite);
-            vbox(g, 4.5, 0.14, 3.7, 0, 1.19, 0, PAL.buildingBlue);
-            vbox(g, 3.45, 0.28, 0.06, 0, 0.82, 1.8, PAL.glass);
-            vbox(g, 0.42, 0.48, 0.08, 0, 0.32, 1.83, PAL.door);
-            vbox(g, 2.3, 0.24, 0.1, 0, 1.35, 1.86, PAL.buildingYellow);
-            for (const x of [-1.65, -1.1, -0.55, 0, 0.55, 1.1, 1.65])
-                vbox(g, 0.06, 0.42, 0.07, x, 0.83, 1.84, PAL.buildingBlue);
-            for (const z of [-1.15, 0, 1.15]) vbox(g, 4.4, 0.06, 0.12, 0, 1.28, z, PAL.buildingDark);
+            rbox(g, 4.35, 1.2, 3.55, 0, 0.6, 0, PAL.bldCream, 0.13); // walls
+            rbox(g, 4.52, 0.16, 3.72, 0, 1.27, 0, PAL.bldTeal, 0.07); // roof slab
+            rbox(g, 2.5, 0.42, 0.14, 0, 1.58, 1.72, PAL.bldTeal, 0.1, false); // sign
+            bball(g, 0.16, 0.17, 0.07, -0.95, 1.58, 1.82, PAL.berry); // strawberry icon
+            bball(g, 0.1, 0.07, 0.05, -0.95, 1.76, 1.82, PAL.leaf);
+            bbox(g, 3.5, 0.52, 0.06, 0, 0.55, 1.8, PAL.win, true); // glass front
+            for (const x of [-1.17, 0, 1.17]) bbox(g, 0.09, 0.56, 0.08, x, 0.55, 1.82, PAL.bldTeal); // mullions
+            bbox(g, 0.5, 0.62, 0.08, -0.3, 0.33, 1.84, PAL.bldTeal); // doors
+            bbox(g, 0.5, 0.62, 0.08, 0.3, 0.33, 1.84, PAL.bldTeal);
+            bawning(g, 3.7, 0, 0.98, 1.95, PAL.bldPink, PAL.sockWhite);
+            rbox(g, 1.1, 0.3, 0.8, -1.3, 1.5, -0.8, PAL.stone, 0.08, false); // roof unit
         } else if (code === "school") {
-            vbox(g, 3.55, 1.38, 2.1, 0, 0.69, -0.8, PAL.buildingYellow);
-            vbox(g, 3.72, 0.14, 2.25, 0, 1.4, -0.8, PAL.buildingRed);
-            vbox(g, 0.62, 0.72, 0.1, 0, 0.38, 0.28, PAL.door);
-            vbox(g, 1.1, 0.16, 0.06, 0, 1.63, -0.8, PAL.buildingBlue);
-            for (const x of [-1.35, -0.72, 0.72, 1.35]) vbox(g, 0.36, 0.42, 0.06, x, 0.92, 0.29, PAL.glass);
-            vbox(g, 1.5, 0.08, 1.0, 0, 0.05, 1.42, PAL.playWood);
-            vbox(g, 1.25, 0.05, 0.78, 0, 0.12, 1.42, PAL.playSand);
-            for (const x of [-0.52, 0.52]) {
-                vcyl(g, 0.035, 0.66, x, 0.46, 1.38, PAL.playBlue, "y", 10);
-                vbox(g, 0.42, 0.06, 0.1, x, 0.78, 1.38, PAL.playRed);
+            rbox(g, 3.55, 1.35, 2.1, 0, 0.68, -0.85, PAL.bldCream, 0.12); // walls
+            for (const sx of [-1, 1]) {
+                const slab = rbox(g, 3.85, 0.14, 1.35, 0, 1.58, -0.85 + sx * 0.52, PAL.bldTerra, 0.06);
+                slab.rotation.x = sx * 0.55; // gable roof (ridge along x)
             }
-            vbox(g, 0.72, 0.07, 0.14, 0.72, 0.31, 1.42, PAL.playGreen);
+            rbox(g, 0.66, 1.05, 0.66, 0, 1.85, -0.85, PAL.bldCream, 0.09); // clock tower
+            bcone(g, 0.58, 0.66, 0, 2.7, -0.85, PAL.bldTerra);
+            bcyl(g, 0.19, 0.06, 0, 2.02, -0.5, PAL.sockWhite, "z"); // clock
+            bbox(g, 0.04, 0.14, 0.03, 0, 2.06, -0.46, PAL.dark);
+            bdoor(g, 0.62, 0.8, 0, 0.22, PAL.bldTeal);
+            for (const x of [-1.35, -0.72, 0.72, 1.35])
+                rbox(g, 0.42, 0.48, 0.07, x, 0.88, 0.22, PAL.win, 0.07, false, true); // windows
+            bcyl(g, 0.035, 1.5, 1.95, 0.75, 0.6, PAL.pole); // flag pole
+            bbox(g, 0.44, 0.28, 0.04, 2.18, 1.34, 0.6, PAL.bldPink); // flag
+            rbox(g, 1.6, 0.14, 1.05, -0.9, 0.07, 1.45, PAL.playWood, 0.05, false); // sandbox
+            bbox(g, 1.4, 0.06, 0.85, -0.9, 0.16, 1.45, PAL.playSand);
+            const slide = bbox(g, 0.42, 0.07, 1.15, 0.75, 0.42, 1.5, PAL.playOrange);
+            slide.rotation.x = 0.62;
+            bbox(g, 0.42, 0.72, 0.08, 0.75, 0.36, 1.02, PAL.playBlue); // slide ladder
+            bcyl(g, 0.04, 0.95, 1.75, 0.85, 1.45, PAL.playRed, "x"); // swing bar
+            for (const x of [1.5, 2.0]) bbox(g, 0.3, 0.06, 0.24, x, 0.38, 1.45, PAL.playGreen); // swing seats
         } else if (code === "ferryterminal") {
-            vbox(g, 4.4, 0.12, 3.9, 0, 0.08, -0.15, PAL.dock);
-            vbox(g, 3.2, 0.62, 1.55, 0, 0.42, -1.0, PAL.buildingWhite);
-            vbox(g, 3.35, 0.12, 1.7, 0, 0.78, -1.0, PAL.buildingBlue);
-            vbox(g, 2.2, 0.26, 0.06, 0, 0.48, -0.2, PAL.glass);
-            vbox(g, 0.72, 0.3, 0.14, 0, 0.31, -0.12, PAL.buildingRed);
+            rbox(g, 4.4, 0.14, 3.9, 0, 0.07, -0.15, PAL.deckWood, 0.05); // dock deck
+            rbox(g, 3.2, 0.66, 1.55, 0, 0.46, -1.05, PAL.bldCream, 0.11); // terminal
+            const roof = bball(g, 1.75, 0.34, 0.92, 0, 0.82, -1.05, PAL.bldBlue); // curved roof
+            roof.castShadow = true;
+            bbox(g, 2.3, 0.3, 0.06, 0, 0.52, -0.26, PAL.win, true); // glass front
+            bbox(g, 0.4, 0.52, 0.07, -0.45, 0.34, -0.25, PAL.bldTeal); // doors
+            bbox(g, 0.4, 0.52, 0.07, 0.45, 0.34, -0.25, PAL.bldTeal);
+            rbox(g, 0.85, 0.3, 0.1, 0, 0.98, -0.28, PAL.bldPink, 0.08, false); // sign
+            bball(g, 0.09, 0.11, 0.05, 0, 0.98, -0.21, PAL.sockWhite);
             for (const x of [-1.25, 0, 1.25]) {
-                vbox(g, 0.38, 0.12, 2.35, x, 0.1, 1.45, PAL.dock);
-                for (const z of [0.45, 1.35, 2.35]) vcyl(g, 0.07, 0.52, x, -0.18, z, PAL.dock, "y", 8);
-                vbox(g, 0.34, 0.1, 0.18, x, 0.2, 2.48, PAL.buildingYellow);
-                vbox(g, 0.38, 0.07, 0.08, x, 0.32, 0.86, PAL.buildingWhite);
+                rbox(g, 0.42, 0.12, 2.4, x, 0.12, 1.45, PAL.deckWood, 0.04, false); // piers
+                for (const z of [0.6, 2.35]) bcyl(g, 0.075, 0.55, x, -0.15, z, PAL.dock);
+                bbox(g, 0.36, 0.12, 0.2, x, 0.24, 2.5, PAL.buildingYellow); // pier ends
+                bball(g, 0.09, 0.09, 0.09, x, 0.3, 0.55, PAL.bldPink); // bollards
             }
-            vbox(g, 4.2, 0.08, 0.18, 0, 0.23, 0.2, PAL.buildingDark);
         }
         return g;
     }
     function buildPond() {
         const g = new THREE.Group();
-        vleaf(g, 0.34, 0.3, 0.1, 0.035, -0.1, PAL.leaf, 0.3);
-        dot(g, 0.1, 0.08, -0.1, 0.09, PAL.bloom);
-        vleaf(g, 0.26, 0.22, -0.16, 0.035, 0.14, PAL.leafDk, -0.4);
-        dot(g, -0.16, 0.07, 0.14, 0.08, PAL.bloomY);
-        vellipsoid(g, 0.08, 0.04, 0.05, 0.22, 0.04, 0.18, PAL.leafDk);
-        for (const [x, z] of [
-            [0.28, 0.1],
-            [-0.28, -0.08],
-            [0.02, 0.28],
-        ])
-            vellipsoid(g, 0.06, 0.03, 0.045, x, 0.03, z, PAL.stone);
+        for (const [x, z, r] of [[0.12, -0.1, 0.17], [-0.18, 0.15, 0.14], [0.24, 0.2, 0.11]])
+            bcyl(g, r, 0.03, x, 0.03, z, PAL.leaf); // lily pads
+        bball(g, 0.075, 0.09, 0.075, 0.12, 0.1, -0.1, PAL.bloom); // lotus
+        bball(g, 0.06, 0.07, 0.06, -0.18, 0.09, 0.15, PAL.bloomY);
+        for (const [x, z] of [[0.32, 0.05], [-0.32, -0.12], [0.02, 0.34]])
+            bball(g, 0.09, 0.05, 0.07, x, 0.03, z, PAL.stoneWarm); // rim stones
+        for (const x of [-0.34, -0.27]) {
+            bcyl(g, 0.018, 0.42, x, 0.21, -0.3, PAL.leafDk); // reeds
+            bball(g, 0.035, 0.09, 0.035, x, 0.46, -0.3, PAL.trunk); // cattails
+        }
         return g;
     }
     function buildAttraction(code) {
         const g = new THREE.Group();
-        const post = (x, z, h = 0.58, mat = PAL.playBlue) => vcyl(g, 0.035, h, x, h / 2, z, mat, "y", 10);
-        const bar = (x, y, z, w, d, mat = PAL.playRed) => vbox(g, w, 0.06, d, x, y, z, mat);
+        const post = (x, z, h = 0.58, mat = PAL.playBlue) => bcyl(g, 0.04, h, x, h / 2, z, mat, "y", false, true);
         if (code === "slide") {
-            post(-0.28, -0.16, 0.62, PAL.playRed);
-            post(0.03, -0.16, 0.62, PAL.playBlue);
-            bar(-0.12, 0.62, -0.16, 0.38, 0.07, PAL.playYellow);
-            vbox(g, 0.38, 0.08, 0.16, 0.18, 0.38, 0.06, PAL.playOrange);
-            vbox(g, 0.38, 0.06, 0.22, 0.34, 0.22, 0.16, PAL.playOrange);
-            vbox(g, 0.38, 0.05, 0.25, 0.48, 0.08, 0.24, PAL.playOrange);
+            rbox(g, 0.34, 0.07, 0.4, -0.26, 0.62, 0, PAL.playYellow, 0.03); // platform
+            for (const [x, z] of [[-0.4, -0.16], [-0.4, 0.16], [-0.12, -0.16], [-0.12, 0.16]]) post(x, z, 0.62, PAL.playBlue);
+            for (let i = 0; i < 2; i++) bbox(g, 0.2, 0.04, 0.3, -0.46, 0.2 + i * 0.2, 0, PAL.playGreen); // ladder steps
+            const chute = rbox(g, 0.78, 0.06, 0.3, 0.14, 0.34, 0, PAL.playOrange, 0.03);
+            chute.rotation.z = -0.62;
+            for (const sz of [0.16, -0.16]) tube(g, -0.18, 0.72, sz, 0.48, 0.16, sz, 0.025, PAL.playRed); // rails
+            bball(g, 0.07, 0.07, 0.07, -0.26, 0.76, 0, PAL.playRed); // topper ball
         } else if (code === "swings") {
-            post(-0.34, 0, 0.7, PAL.playRed);
-            post(0.34, 0, 0.7, PAL.playRed);
-            bar(0, 0.7, 0, 0.78, 0.08, PAL.playYellow);
-            for (const x of [-0.18, 0.18]) {
-                const chain = vcyl(g, 0.012, 0.42, x, 0.48, 0, PAL.playBlue, "y", 8);
-                chain.userData.swingChain = x;
-                vbox(g, 0.18, 0.05, 0.16, x, 0.25, 0, PAL.playGreen);
+            for (const sx of [-0.38, 0.38]) for (const sz of [0.18, -0.18])
+                tube(g, sx, 0, sz, sx * 0.82, 0.74, 0, 0.032, PAL.playRed); // A-frame legs
+            bcyl(g, 0.035, 0.86, 0, 0.74, 0, PAL.playYellow, "x", false, true); // top bar
+            for (const x of [-0.19, 0.19]) {
+                const pivot = new THREE.Group();
+                pivot.position.set(x, 0.74, 0);
+                pivot.userData.swingChain = x; // tick() swings the whole seat
+                tube(pivot, 0, 0, 0, 0, -0.42, 0, 0.016, PAL.bikeMetal);
+                rbox(pivot, 0.2, 0.05, 0.24, 0, -0.45, 0, x < 0 ? PAL.playGreen : PAL.playPurple, 0.02, false);
+                g.add(pivot);
             }
         } else if (code === "seesaw") {
-            vcone(g, 0.16, 0.3, 0, 0.15, 0, PAL.playBlue, "y", 4);
-            const beam = vbox(g, 0.82, 0.07, 0.12, 0, 0.42, 0, PAL.playRed);
-            beam.userData.seesawBeam = true;
+            bcone(g, 0.2, 0.34, 0, 0.17, 0, PAL.playBlue, false, true); // fulcrum
+            bball(g, 0.07, 0.07, 0.07, 0, 0.36, 0, PAL.playYellow);
+            const beam = new THREE.Group();
+            beam.position.set(0, 0.42, 0);
+            beam.userData.seesawBeam = true; // tick() rocks beam + seats together
+            rbox(beam, 0.88, 0.07, 0.14, 0, 0, 0, PAL.playRed, 0.03);
             for (const x of [-0.36, 0.36]) {
-                vbox(g, 0.13, 0.12, 0.2, x, 0.49, 0, PAL.playYellow);
-                vbox(g, 0.04, 0.25, 0.04, x, 0.61, 0, PAL.playBlue);
+                rbox(beam, 0.16, 0.06, 0.22, x, 0.06, 0, PAL.playYellow, 0.025, false);
+                tube(beam, x * 0.82, 0.03, 0, x * 0.82, 0.2, 0, 0.018, PAL.playBlue); // handle
             }
+            g.add(beam);
         } else if (code === "sandbox") {
-            vbox(g, 0.84, 0.08, 0.68, 0, 0.04, 0, PAL.playWood);
-            vbox(g, 0.68, 0.035, 0.52, 0, 0.1, 0, PAL.playSand);
-            for (const [x, z] of [
-                [-0.34, -0.26],
-                [0.34, -0.26],
-                [-0.34, 0.26],
-                [0.34, 0.26],
-            ])
-                vellipsoid(g, 0.08, 0.08, 0.08, x, 0.13, z, PAL.playRed);
+            rbox(g, 0.88, 0.14, 0.72, 0, 0.07, 0, PAL.playWood, 0.05); // wooden frame
+            rbox(g, 0.72, 0.08, 0.56, 0, 0.13, 0, PAL.playSand, 0.04, false);
+            for (const [x, z] of [[-0.38, -0.3], [0.38, -0.3], [-0.38, 0.3], [0.38, 0.3]])
+                bball(g, 0.075, 0.075, 0.075, x, 0.16, z, PAL.playRed);
+            bball(g, 0.14, 0.07, 0.14, -0.12, 0.18, 0.05, PAL.playSand); // sand mound
+            bcone(g, 0.09, 0.14, 0.18, 0.22, -0.08, PAL.playBlue, false, false); // bucket
+            tube(g, 0.05, 0.18, 0.16, 0.22, 0.24, 0.22, 0.016, PAL.playGreen); // spade
         } else if (code === "climbingframe") {
-            for (const [x, z] of [
-                [-0.3, -0.2],
-                [0.3, -0.2],
-                [-0.3, 0.2],
-                [0.3, 0.2],
-            ])
-                post(x, z, 0.62, PAL.playGreen);
-            bar(0, 0.62, -0.2, 0.68, 0.06, PAL.playYellow);
-            bar(0, 0.62, 0.2, 0.68, 0.06, PAL.playBlue);
-            for (const x of [-0.2, 0, 0.2]) bar(x, 0.43, 0, 0.05, 0.46, PAL.playRed);
+            for (const [x, z] of [[-0.34, -0.26], [0.34, -0.26], [-0.34, 0.26], [0.34, 0.26]])
+                tube(g, x, 0, z, x * 0.35, 0.66, z * 0.35, 0.032, PAL.playGreen); // dome legs
+            const ring = btorus(g, 0.3, 0.05, 0, 0.34, 0, PAL.playYellow); ring.scale.z = 0.85;
+            tube(g, -0.3, 0.34, 0, 0, 0.68, 0, 0.026, PAL.playRed);
+            tube(g, 0.3, 0.34, 0, 0, 0.68, 0, 0.026, PAL.playBlue);
+            bball(g, 0.07, 0.07, 0.07, 0, 0.7, 0, PAL.playOrange);
         } else if (code === "merrygoRound") {
-            vcyl(g, 0.28, 0.08, 0, 0.04, 0, PAL.playBlue, "y", 16);
-            vcyl(g, 0.045, 0.62, 0, 0.35, 0, PAL.playRed, "y", 12);
-            vcone(g, 0.46, 0.16, 0, 0.7, 0, PAL.playYellow, "y", 12);
-            for (const [x, z, mat] of [
-                [0.27, 0, PAL.playRed],
-                [-0.27, 0, PAL.playGreen],
-                [0, 0.27, PAL.playOrange],
-                [0, -0.27, PAL.playPurple],
-            ]) {
-                vcyl(g, 0.018, 0.38, x, 0.48, z, mat, "y", 8);
-                vellipsoid(g, 0.07, 0.06, 0.07, x, 0.27, z, mat);
-            }
+            bcyl(g, 0.42, 0.09, 0, 0.05, 0, PAL.playBlue, "y", false, true); // round base
+            bcyl(g, 0.05, 0.66, 0, 0.4, 0, PAL.playRed, "y", false, true);
+            bcone(g, 0.52, 0.24, 0, 0.84, 0, PAL.ferryTrim, false, true); // pink canopy
+            bball(g, 0.07, 0.07, 0.07, 0, 1.0, 0, PAL.playYellow);
+            const horseMats = [PAL.cream, PAL.playPurple, PAL.playOrange, PAL.playGreen];
+            [[0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]].forEach(([x, z], i) => {
+                bcyl(g, 0.016, 0.5, x, 0.42, z, PAL.playYellow);
+                const horse = bball(g, 0.13, 0.09, 0.07, x, 0.36, z, horseMats[i]); // chubby horse
+                horse.rotation.y = Math.atan2(x, z);
+            });
             g.userData.carousel = true;
         } else if (code === "pendulumride") {
             g.scale.setScalar(0.72);
-            post(-0.34, 0, 1.05, PAL.playBlue);
-            post(0.34, 0, 1.05, PAL.playBlue);
-            bar(0, 1.05, 0, 0.76, 0.08, PAL.playYellow);
+            for (const sx of [-0.4, 0.4]) for (const sz of [0.16, -0.16])
+                tube(g, sx, 0, sz, sx * 0.8, 1.08, 0, 0.04, PAL.playBlue);
+            bcyl(g, 0.045, 0.8, 0, 1.08, 0, PAL.playYellow, "x", false, true);
             const arm = new THREE.Group();
-            arm.position.set(0, 1.02, 0);
-            vcyl(arm, 0.035, 0.72, 0, -0.34, 0, PAL.playRed, "y", 10);
-            vbox(arm, 0.34, 0.12, 0.24, 0, -0.76, 0, PAL.playGreen);
+            arm.position.set(0, 1.05, 0);
             arm.userData.pendulumArm = true;
+            tube(arm, 0, 0, 0, 0, -0.68, 0, 0.04, PAL.playRed);
+            rbox(arm, 0.44, 0.16, 0.3, 0, -0.78, 0, PAL.playGreen, 0.06); // gondola
+            bball(arm, 0.09, 0.09, 0.09, 0, 0.08, 0, PAL.playPurple); // counterweight
             g.add(arm);
         } else {
             g.scale.setScalar(0.78);
-            const track = (x, z, w, d, mat) => vbox(g, w, 0.045, d, x, 0.35, z, mat);
-            for (const [x, z] of [
-                [-0.42, -0.35],
-                [0.42, -0.35],
-                [-0.42, 0.35],
-                [0.42, 0.35],
-            ])
-                post(x, z, 0.34, PAL.playBlue);
-            track(0, -0.35, 0.92, 0.06, PAL.coasterRail);
-            track(0, 0.35, 0.92, 0.06, PAL.coasterRail);
-            track(-0.3, 0, 0.06, 0.7, PAL.coasterRail);
-            track(0.3, 0.12, 0.06, 0.46, PAL.coasterRail);
-            vbox(g, 0.24, 0.12, 0.18, -0.18, 0.48, -0.35, PAL.playRed);
-            vbox(g, 0.24, 0.12, 0.18, 0.08, 0.48, -0.35, PAL.playYellow);
+            for (const [x, z] of [[-0.42, -0.35], [0.42, -0.35], [-0.42, 0.35], [0.42, 0.35]])
+                post(x, z, 0.42, PAL.playYellow);
+            const track = btorus(g, 0.44, 0.07, 0, 0.48, 0, PAL.ferryTrim); // pink oval track
+            track.scale.set(1.05, 0.82, 0.9);
+            // Cars stay direct children: tick() finds the playRed car and slides it.
+            rbox(g, 0.26, 0.13, 0.2, -0.18, 0.58, -0.35, PAL.playRed, 0.05);
+            rbox(g, 0.26, 0.13, 0.2, 0.12, 0.58, -0.35, PAL.playYellow, 0.05);
             g.userData.coaster = true;
         }
         return g;
     }
     const isAttraction = (code) => ATTRACTION_CODES.has(code);
+    // ── Decor extras: soft rounded placeable props (concept-image style) ──────
+    // Base sits on y = 0 (caller puts the group on the block top, TOP), front
+    // faces +z, rotation comes from the item. Shared unit geometries only.
+    function buildDecor(code) {
+        const g = new THREE.Group();
+        if (code === "pinkdino") {
+            // BIG cute dinosaur filling its 1×1 tile (concept art).
+            tball(g, 0.37, 0.43, 0.32, 0, 0.45, -0.03, PAL.dinoPink); // round body
+            tball(g, 0.25, 0.33, 0.13, 0, 0.4, 0.21, PAL.dinoBelly); // belly
+            tball(g, 0.27, 0.25, 0.25, 0, 0.99, 0.07, PAL.dinoPink); // head
+            tball(g, 0.17, 0.12, 0.13, 0, 0.9, 0.28, PAL.dinoBelly); // snout
+            for (const sx of [-1, 1]) {
+                tball(g, 0.04, 0.055, 0.03, sx * 0.12, 1.06, 0.28, PAL.dark); // eyes
+                tball(g, 0.015, 0.02, 0.012, sx * 0.12 + 0.015, 1.085, 0.305, PAL.sockWhite); // sparkle
+                tball(g, 0.06, 0.04, 0.025, sx * 0.21, 0.94, 0.24, PAL.dinoSpike); // cheeks
+                tball(g, 0.02, 0.015, 0.015, sx * 0.06, 0.95, 0.4, PAL.dinoSpike); // nostrils
+                const arm = tball(g, 0.09, 0.2, 0.09, sx * 0.38, 0.56, 0.12, PAL.dinoPink);
+                arm.rotation.z = sx * 0.35;
+                tball(g, 0.14, 0.11, 0.2, sx * 0.21, 0.08, 0.15, PAL.dinoPink); // feet
+                for (const tx of [-0.06, 0, 0.06])
+                    tball(g, 0.04, 0.035, 0.045, sx * 0.21 + tx, 0.05, 0.34, PAL.dinoBelly); // toes
+            }
+            const tail = tball(g, 0.16, 0.16, 0.38, 0, 0.26, -0.42, PAL.dinoPink);
+            tail.rotation.x = 0.5;
+            for (const [y, z, r] of [[1.22, -0.03, 0.075], [1.0, -0.2, 0.09], [0.74, -0.33, 0.085], [0.48, -0.48, 0.07]]) {
+                const spike = new THREE.Mesh(new THREE.ConeGeometry(r, r * 2.6, 10), PAL.dinoSpike);
+                spike.position.set(0, y, z);
+                spike.rotation.x = -0.35;
+                spike.castShadow = true;
+                g.add(spike);
+            }
+        } else if (code === "duck") {
+            tball(g, 0.31, 0.23, 0.38, 0, 0.21, -0.03, PAL.duckWhite); // body
+            const tail = tball(g, 0.15, 0.11, 0.2, 0, 0.34, -0.38, PAL.duckWhite);
+            tail.rotation.x = -0.6;
+            for (const sx of [-1, 1]) {
+                const wing = tball(g, 0.07, 0.15, 0.26, sx * 0.29, 0.26, -0.06, PAL.stoneWarm);
+                wing.rotation.z = sx * 0.25;
+                tball(g, 0.035, 0.05, 0.028, sx * 0.13, 0.62, 0.31, PAL.dark); // eyes
+                tball(g, 0.055, 0.04, 0.025, sx * 0.19, 0.53, 0.29, PAL.pink); // cheeks
+            }
+            tball(g, 0.21, 0.2, 0.21, 0, 0.58, 0.2, PAL.duckWhite); // head
+            tball(g, 0.12, 0.06, 0.14, 0, 0.51, 0.42, PAL.duckBill); // bill
+            tball(g, 0.07, 0.1, 0.07, 0, 0.8, 0.15, PAL.duckWhite); // crest tuft
+        } else if (code === "lamppost") {
+            tcyl(g, 0.15, 0.1, 0, 0.05, 0, PAL.lampPost); // base
+            tcyl(g, 0.05, 1.05, 0, 0.6, 0, PAL.lampPost); // tall pink post
+            tcyl(g, 0.085, 0.07, 0, 1.12, 0, PAL.lampPost); // collar
+            const globe = tball(g, 0.16, 0.18, 0.16, 0, 1.34, 0, PAL.sockWhite, true); // white globe, glows at night
+            globe.userData.glowDay = PAL.sockWhite;
+            const cap = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.15, 14), PAL.lampPost);
+            cap.position.set(0, 1.55, 0);
+            cap.castShadow = true;
+            g.add(cap);
+            tball(g, 0.05, 0.05, 0.05, 0, 1.66, 0, PAL.lampPost); // finial
+        } else if (code === "bench") {
+            for (const sx of [-0.4, 0.4]) {
+                tbox(g, 0.1, 0.36, 0.1, sx, 0.18, 0.2, PAL.benchIron); // front legs
+                tbox(g, 0.1, 0.78, 0.1, sx, 0.39, -0.22, PAL.benchIron); // back posts
+                tbox(g, 0.1, 0.08, 0.56, sx, 0.56, -0.01, PAL.benchWood); // armrests
+            }
+            for (const oz of [-0.15, 0.02, 0.19]) tbox(g, 0.98, 0.07, 0.14, 0, 0.39, oz, PAL.benchWood); // seat slats
+            for (const oy of [0.64, 0.82]) {
+                const slat = tbox(g, 0.98, 0.14, 0.06, 0, oy, -0.25, PAL.benchWood); // back slats
+                slat.rotation.x = -0.12;
+            }
+        } else if (code === "roundtree") {
+            // Big lollipop canopy on a visible trunk.
+            tcyl(g, 0.13, 0.58, 0, 0.29, 0, PAL.trunk);
+            tcyl(g, 0.19, 0.1, 0, 0.05, 0, PAL.trunk); // root flare
+            tball(g, 0.47, 0.44, 0.47, 0, 1.0, 0, PAL.treeLeaf);
+            tball(g, 0.32, 0.29, 0.32, -0.28, 0.76, 0.13, PAL.treeLeafLt);
+            tball(g, 0.3, 0.27, 0.3, 0.29, 0.8, -0.1, PAL.treeLeafLt);
+            tball(g, 0.27, 0.24, 0.27, 0.06, 1.3, 0.1, PAL.treeLeafLt);
+            for (const [x, y, z] of [[-0.33, 1.0, 0.32], [0.36, 1.1, 0.24], [0.02, 0.76, 0.42], [-0.42, 0.7, -0.06], [0.2, 1.34, 0.3], [-0.14, 1.28, -0.3]])
+                tball(g, 0.055, 0.055, 0.055, x, y, z, PAL.bloom); // blossom dots
+        } else if (code === "palmtree") {
+            for (let i = 0; i < 5; i++)
+                tcyl(g, 0.1 - i * 0.01, 0.28, i * i * 0.016, 0.14 + i * 0.25, 0, PAL.palmTrunk); // leaning trunk
+            const topX = 0.26, topY = 1.32;
+            for (let i = 0; i < 8; i++) {
+                const a = (i / 8) * Math.PI * 2;
+                const frond = tball(g, 0.62, 0.05, 0.13, topX + Math.cos(a) * 0.44, topY + 0.06, Math.sin(a) * 0.44, PAL.palmLeaf);
+                frond.rotation.y = -a;
+                frond.rotation.z = Math.cos(a) * -0.45;
+                frond.rotation.x = Math.sin(a) * 0.45;
+            }
+            for (const [ox, oz] of [[-0.09, 0.07], [0.1, -0.05], [0, 0.13]])
+                tball(g, 0.08, 0.08, 0.08, topX + ox, topY - 0.12, oz, PAL.trunk); // coconuts
+        } else if (code === "footbridge") {
+            // 2×1 arched stone bridge; deck spans x, walkers cross along x.
+            for (let i = 0; i < 7; i++) {
+                const t = i / 6, x = -0.84 + t * 1.68;
+                const y = 0.12 + Math.sin(t * Math.PI) * 0.34;
+                const seg = tbox(g, 0.32, 0.13, 0.86, x, y, 0, i % 2 ? PAL.stoneWarm : PAL.stoneWarmDk);
+                seg.rotation.z = Math.cos(t * Math.PI) * 0.48;
+                for (const sz of [-0.4, 0.4]) {
+                    const skirt = tbox(g, 0.32, 0.22, 0.08, x, y - 0.14, sz, PAL.stoneWarmDk); // arch side
+                    skirt.rotation.z = seg.rotation.z;
+                    const rail = tbox(g, 0.32, 0.1, 0.1, x, y + 0.34, sz, PAL.stoneWarm);
+                    rail.rotation.z = seg.rotation.z;
+                    tcyl(g, 0.055, 0.34, x, y + 0.17, sz, PAL.stoneWarmDk); // balusters
+                }
+            }
+            for (const sx of [-0.92, 0.92]) {
+                tbox(g, 0.3, 0.22, 0.95, sx, 0.08, 0, PAL.stoneWarmDk); // abutments
+                tball(g, 0.09, 0.09, 0.09, sx, 0.52, -0.4, PAL.stoneWarm); // finial balls
+                tball(g, 0.09, 0.09, 0.09, sx, 0.52, 0.4, PAL.stoneWarm);
+            }
+        } else if (code === "windsock") {
+            tcyl(g, 0.13, 0.09, 0, 0.045, 0, PAL.pole);
+            tcyl(g, 0.04, 1.2, 0, 0.64, 0, PAL.signWhite);
+            tball(g, 0.06, 0.06, 0, 0, 1.28, 0, PAL.sockOrange);
+            const sock = new THREE.Group();
+            sock.position.set(0, 1.2, 0);
+            sock.rotation.z = 0.14; // gentle droop in the breeze
+            const ring = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.025, 8, 18), PAL.pole);
+            ring.rotation.y = Math.PI / 2;
+            ring.position.x = 0.06;
+            ring.castShadow = true;
+            sock.add(ring);
+            let x = 0.06;
+            for (const [len, r, mat] of [[0.26, 0.145, PAL.sockOrange], [0.23, 0.122, PAL.sockWhite], [0.2, 0.098, PAL.sockOrange], [0.17, 0.074, PAL.sockWhite]]) {
+                const seg = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.82, r, len, 14, 1, true), mat);
+                seg.rotation.z = Math.PI / 2;
+                seg.position.x = x + len / 2;
+                seg.castShadow = true;
+                sock.add(seg);
+                x += len;
+            }
+            g.add(sock);
+        } else if (code === "lifering") {
+            tcyl(g, 0.13, 0.09, 0, 0.045, 0, PAL.deckWood);
+            tcyl(g, 0.05, 0.82, 0, 0.45, 0, PAL.deckWood);
+            const ring = new THREE.Group();
+            ring.position.set(0, 0.68, 0.09);
+            const torus = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.09, 12, 24), PAL.sockWhite);
+            torus.castShadow = true;
+            ring.add(torus);
+            for (let i = 0; i < 4; i++) {
+                const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+                const patch = tball(ring, 0.1, 0.1, 0.095, Math.cos(a) * 0.26, Math.sin(a) * 0.26, 0, PAL.ringRed);
+                patch.rotation.z = a;
+            }
+            g.add(ring);
+        } else if (code === "seagull") {
+            tcyl(g, 0.12, 0.42, 0, 0.21, 0, PAL.deckWood); // perch post
+            tcyl(g, 0.17, 0.07, 0, 0.45, 0, PAL.deckWood); // perch cap
+            tball(g, 0.2, 0.18, 0.28, 0, 0.64, -0.03, PAL.duckWhite); // body
+            for (const sx of [-1, 1]) {
+                const wing = tball(g, 0.06, 0.13, 0.23, sx * 0.19, 0.66, -0.07, PAL.gullGrey);
+                wing.rotation.z = sx * 0.2;
+                tball(g, 0.03, 0.04, 0.025, sx * 0.09, 0.92, 0.22, PAL.dark); // eyes
+                tcyl(g, 0.02, 0.12, sx * 0.07, 0.5, 0.04, PAL.duckBill); // legs
+            }
+            const tail = tball(g, 0.12, 0.06, 0.19, 0, 0.7, -0.33, PAL.gullGrey);
+            tail.rotation.x = -0.35;
+            tball(g, 0.145, 0.14, 0.145, 0, 0.9, 0.14, PAL.duckWhite); // head
+            const beak = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.2, 10), PAL.duckBill);
+            beak.rotation.x = Math.PI / 2;
+            beak.position.set(0, 0.87, 0.36);
+            beak.castShadow = true;
+            g.add(beak);
+        }
+        g.traverse((o) => {
+            if (o.isMesh) {
+                o.castShadow = true;
+                o.receiveShadow = true;
+            }
+        });
+        return g;
+    }
+
     function buildStructure(code) {
         if (code === "cottage") return buildHouse();
         if (code === "pond") return buildPond();
@@ -1371,442 +1671,361 @@ export function createGarden(canvas, opts = {}) {
         return buildFountain();
     }
 
-    // Plants — 6 voxel growth stages mapped to mastery (review_level 0–5). Each
-    // stage carries vivid bloom dots / colourful leaves so it stands out on grass.
-    const BLOOMS = [PAL.bloom, PAL.bloomY, PAL.bloomR, PAL.bloomP, PAL.bloomO, PAL.bloomW];
-    function dot(g, x, y, z, s, col) {
-        vellipsoid(g, s * 0.55, s * 0.55, s * 0.55, x, y, z, col);
+    // Plants — 6 growth stages mapped to mastery (review_level 0–5), 6 species
+    // chosen deterministically per word so the garden is a varied flower field.
+    // All meshes use shared unit geometries/materials (iPad Safari safety):
+    // a plant is <=13 meshes and allocates no unique geometry.
+    const unitTorusGeo = new THREE.TorusGeometry(1, 0.07, 6, 20);
+    const leafGeo = (() => {
+        const sh = new THREE.Shape();
+        sh.moveTo(0, 0.5); sh.quadraticCurveTo(0.42, 0.1, 0, -0.5); sh.quadraticCurveTo(-0.42, 0.1, 0, 0.5);
+        return new THREE.ShapeGeometry(sh);
+    })();
+    const SPECIES = [
+        { name: "tulip", main: PAL.tulip, dark: PAL.tulipDk, leaf: PAL.leaf },
+        { name: "sunflower", main: PAL.bloomY, dark: PAL.bloomO, leaf: PAL.leaf },
+        { name: "rose", main: PAL.rose, dark: PAL.roseDk, leaf: PAL.leafDk },
+        { name: "cherry", main: PAL.sakura, dark: PAL.sakuraDk, leaf: PAL.leaf },
+        { name: "pine", main: PAL.pine, dark: PAL.pineDk, leaf: PAL.pine },
+        { name: "mushroom", main: PAL.mushCap, dark: PAL.roseDk, leaf: PAL.clover },
+    ];
+    const plantSpecies = (seed) => {
+        const str = String(seed ?? "");
+        let h = 2166136261;
+        for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+        return SPECIES[(h >>> 0) % SPECIES.length];
+    };
+    function pcone(g, r, h, x, y, z, mat) {
+        const m = new THREE.Mesh(unitConeGeo, mat);
+        m.scale.set(r, h, r); m.position.set(x, y, z);
+        m.userData.sharedGeometry = true; g.add(m); return m;
     }
-    function buildPlant(level) {
+    function pleaf(g, w, d, x, y, z, mat, rotY = 0, rotZ = 0) {
+        const m = new THREE.Mesh(leafGeo, mat);
+        m.scale.set(w, d, 1); m.position.set(x, y, z);
+        m.rotation.set(-Math.PI / 2 + rotZ, rotY, 0);
+        m.userData.sharedGeometry = true; g.add(m); return m;
+    }
+    function buildPlant(level, seed) {
         const g = new THREE.Group();
         const lv = Math.max(0, Math.min(5, level | 0));
+        const sp = plantSpecies(seed);
+        const gold = lv === 5;
+        const main = gold ? PAL.gold : sp.main, dark = gold ? PAL.bloomO : sp.dark;
+        const leaf = gold ? PAL.gold : sp.leaf;
+        const bud = (x, y, z, s, mat = main) => tball(g, s, s * 1.15, s, x, y, z, mat);
+        const flower = (x, y, z, s, petalMat = main, centerMat = PAL.bloomY) => {
+            tball(g, s * 0.42, s * 0.3, s * 0.42, x, y, z, centerMat);
+            for (let k = 0; k < 6; k++) {
+                const a = (k / 6) * Math.PI * 2;
+                const p = tball(g, s * 0.42, s * 0.16, s * 0.3, x + Math.cos(a) * s * 0.62, y - s * 0.05, z + Math.sin(a) * s * 0.62, petalMat);
+                p.rotation.y = -a;
+            }
+        };
         if (lv === 0) {
-            vellipsoid(g, 0.26, 0.07, 0.24, 0, 0.07, 0, PAL.soil);
-            for (const [dx, dz] of [
-                [0.16, 0.12],
-                [-0.14, -0.1],
-                [0.02, -0.18],
-            ])
-                vellipsoid(g, 0.045, 0.025, 0.045, dx, 0.15, dz, PAL.trunk);
-            vcyl(g, 0.032, 0.2, 0, 0.22, 0, PAL.sprout, "y", 10);
-            vleaf(g, 0.18, 0.12, 0.1, 0.29, 0, PAL.leaf, 0, -0.35);
-            vleaf(g, 0.14, 0.1, -0.07, 0.25, -0.02, PAL.leafDk, 0.35, 0.45);
-            vleaf(g, 0.12, 0.09, 0.02, 0.22, 0.08, PAL.leaf, Math.PI / 2, -0.18);
-            vleaf(g, 0.11, 0.08, -0.03, 0.27, -0.08, PAL.leafDk, -Math.PI / 2, 0.22);
-            dot(g, 0, 0.34, 0, 0.1, PAL.bloomY);
+            tball(g, 0.27, 0.08, 0.25, 0, 0.06, 0, PAL.soil);
+            tcyl(g, 0.035, 0.22, 0, 0.2, 0, PAL.sprout);
+            pleaf(g, 0.2, 0.26, 0.1, 0.3, 0, leaf, 0, 0.5);
+            pleaf(g, 0.17, 0.22, -0.09, 0.27, 0.02, sp.leaf, 2.6, 0.5);
+            bud(0, 0.38, 0, 0.075);
         } else if (lv === 1) {
-            vcyl(g, 0.035, 0.34, 0, 0.17, 0, PAL.sprout, "y", 10);
-            vleaf(g, 0.22, 0.12, 0.11, 0.29, 0, PAL.leaf, 0, -0.35);
-            vleaf(g, 0.2, 0.12, -0.1, 0.25, 0, PAL.leaf, 0.15, 0.45);
-            vleaf(g, 0.14, 0.22, 0, 0.33, 0.09, PAL.leafDk, 0.15, 0.12);
-            vleaf(g, 0.16, 0.1, 0.02, 0.21, -0.1, PAL.leafDk, -Math.PI / 2, 0.2);
-            vleaf(g, 0.17, 0.1, -0.03, 0.37, -0.04, PAL.leaf, Math.PI / 2, -0.25);
-            vleaf(g, 0.13, 0.09, 0.12, 0.23, 0.08, PAL.leaf, 0.65, -0.35);
-            dot(g, 0.16, 0.3, 0, 0.1, PAL.bloomR);
-            dot(g, -0.16, 0.26, 0, 0.1, PAL.bloom);
-            dot(g, 0, 0.36, 0, 0.1, PAL.bloomY);
+            tcyl(g, 0.04, 0.36, 0, 0.18, 0, PAL.sprout);
+            pleaf(g, 0.26, 0.34, 0.13, 0.26, 0, leaf, 0, 0.55);
+            pleaf(g, 0.23, 0.3, -0.12, 0.22, 0.03, sp.leaf, 2.8, 0.55);
+            pleaf(g, 0.19, 0.26, 0.02, 0.34, -0.1, leaf, 1.4, 0.4);
+            bud(0, 0.46, 0, 0.11);
+            bud(0.15, 0.34, 0.08, 0.07, dark);
+        } else if (sp.name === "pine" && lv >= 2) {
+            tcyl(g, 0.07, 0.3 + lv * 0.06, 0, 0.18, 0, PAL.trunk);
+            const tiers = lv === 2 ? 2 : 3, base = 0.34 + lv * 0.05;
+            for (let k = 0; k < tiers; k++)
+                pcone(g, 0.34 - k * 0.08, 0.42, 0, base + k * 0.24, 0, k % 2 ? dark : main);
+            bud(0, base + tiers * 0.24 + 0.08, 0, 0.07, gold ? PAL.bloomR : PAL.bloomY);
+            if (lv >= 4) { bud(0.2, base + 0.05, 0.12, 0.055, PAL.berry); bud(-0.19, base + 0.22, -0.1, 0.055, PAL.berry); }
+        } else if (sp.name === "mushroom" && lv >= 2) {
+            const s = 0.75 + lv * 0.14;
+            tcyl(g, 0.11 * s, 0.34 * s, 0, 0.17 * s, 0, PAL.mushStem);
+            tball(g, 0.3 * s, 0.19 * s, 0.3 * s, 0, 0.4 * s, 0, main);
+            tball(g, 0.07, 0.035, 0.07, 0.13 * s, 0.53 * s, 0.08, PAL.bloomW);
+            tball(g, 0.055, 0.03, 0.055, -0.15 * s, 0.5 * s, -0.06, PAL.bloomW);
+            tball(g, 0.05, 0.028, 0.05, 0.02, 0.58 * s, -0.14 * s, PAL.bloomW);
+            for (const [dx, dz] of [[0.3, 0.18], [-0.3, 0.14], [0.05, -0.32]])
+                tball(g, 0.09, 0.045, 0.09, dx, 0.07, dz, gold ? PAL.gold : PAL.clover);
+            if (lv >= 4) { tcyl(g, 0.06, 0.2, 0.34, 0.1, -0.2, PAL.mushStem); tball(g, 0.16, 0.1, 0.16, 0.34, 0.24, -0.2, dark); }
+        } else if ((sp.name === "cherry" || sp.name === "rose") && lv >= 3) {
+            tcyl(g, 0.075, 0.52, 0, 0.26, 0, PAL.trunk);
+            const cy = 0.66 + (lv - 3) * 0.1, cr = 0.34 + (lv - 3) * 0.045;
+            tball(g, cr, cr * 0.72, cr, 0, cy, 0, sp.name === "cherry" ? main : leaf);
+            tball(g, cr * 0.72, cr * 0.52, cr * 0.72, 0.16, cy + 0.18, 0.05, sp.name === "cherry" ? dark : sp.leaf);
+            tball(g, cr * 0.6, cr * 0.45, cr * 0.6, -0.2, cy + 0.1, -0.08, sp.name === "cherry" ? main : leaf);
+            const spots = [[0.24, cy + 0.08, 0.16], [-0.22, cy + 0.16, 0.12], [0.05, cy + 0.3, -0.1], [-0.08, cy - 0.02, 0.26]];
+            spots.slice(0, lv === 3 ? 3 : 4).forEach((p) => bud(p[0], p[1], p[2], 0.085, sp.name === "cherry" ? PAL.bloomW : main));
         } else if (lv === 2) {
-            vcyl(g, 0.04, 0.24, 0, 0.12, 0, PAL.trunk, "y", 10);
-            vellipsoid(g, 0.24, 0.18, 0.23, 0, 0.36, 0, PAL.leaf);
-            vellipsoid(g, 0.18, 0.11, 0.16, 0.04, 0.53, 0.03, PAL.leafDk);
-            for (const [dx, dz] of [
-                [0.24, 0],
-                [-0.22, 0.06],
-                [0.02, -0.24],
-            ])
-                vleaf(g, 0.18, 0.14, dx, 0.35, dz, PAL.leafDk, Math.atan2(dx, dz), dx > 0 ? -0.4 : 0.4);
-            const spots = [
-                [0.16, 0.46, 0.12],
-                [-0.15, 0.42, -0.1],
-                [0.05, 0.6, 0.05],
-                [-0.1, 0.5, 0.16],
-                [0.14, 0.52, -0.13],
-            ];
-            spots.forEach((p, k) => dot(g, p[0], p[1], p[2], 0.12, BLOOMS[k % BLOOMS.length]));
-        } else if (lv === 3) {
-            vcyl(g, 0.03, 0.42, 0, 0.21, 0, PAL.sprout, "y", 10);
-            vleaf(g, 0.2, 0.12, 0.12, 0.32, 0, PAL.leaf, 0, -0.35);
-            vleaf(g, 0.18, 0.12, -0.12, 0.27, 0, PAL.leaf, 0.25, 0.45);
-            vleaf(g, 0.14, 0.22, 0.02, 0.38, 0.1, PAL.leafDk, 0.25, 0.1);
-            dot(g, 0, 0.5, 0, 0.2, PAL.bloomY);
-            for (const [dx, dz, col, rz] of [
-                [0.17, 0, PAL.bloomR, -Math.PI / 2],
-                [-0.17, 0, PAL.bloomP, Math.PI / 2],
-                [0, 0.17, PAL.bloom, 0],
-                [0, -0.17, PAL.bloomO, Math.PI],
-                [0.12, 0.12, PAL.bloomW, -Math.PI / 4],
-                [-0.12, -0.12, PAL.bloom, (Math.PI * 3) / 4],
-            ])
-                vpetal(g, 0.13, 0.2, dx, 0.5, dz, col, rz);
-        } else if (lv === 4) {
-            vcyl(g, 0.075, 0.48, 0, 0.24, 0, PAL.trunk, "y", 12);
-            vcyl(g, 0.055, 0.26, 0.08, 0.48, 0, PAL.trunk, "x", 10);
-            vcyl(g, 0.05, 0.24, -0.1, 0.54, 0.02, PAL.trunk, "z", 10);
-            vellipsoid(g, 0.32, 0.22, 0.31, 0, 0.58, 0, PAL.leaf);
-            vellipsoid(g, 0.24, 0.16, 0.23, 0, 0.82, 0, PAL.leafDk);
-            vellipsoid(g, 0.15, 0.11, 0.14, 0.28, 0.74, -0.05, PAL.leaf);
-            vellipsoid(g, 0.14, 0.1, 0.13, -0.26, 0.7, 0.06, PAL.leafDk);
-            const spots = [
-                [0.22, 0.6, 0.1],
-                [-0.2, 0.56, -0.14],
-                [0.1, 0.86, 0.12],
-                [-0.12, 0.8, 0.1],
-                [0.18, 0.7, -0.18],
-                [0, 0.96, 0],
-            ];
-            spots.forEach((p, k) => dot(g, p[0], p[1], p[2], 0.13, BLOOMS[k % BLOOMS.length]));
+            tcyl(g, 0.045, 0.3, 0, 0.15, 0, PAL.trunk);
+            tball(g, 0.27, 0.2, 0.26, 0, 0.4, 0, leaf);
+            tball(g, 0.19, 0.13, 0.18, 0.1, 0.56, 0.04, sp.leaf);
+            bud(0.18, 0.5, 0.14, 0.09); bud(-0.17, 0.46, -0.1, 0.085, dark); bud(0.02, 0.66, 0.08, 0.095);
         } else {
-            vcyl(g, 0.08, 0.52, 0, 0.26, 0, PAL.trunk, "y", 12);
-            vcyl(g, 0.052, 0.26, 0.1, 0.5, 0, PAL.trunk, "x", 10);
-            vcyl(g, 0.05, 0.26, -0.12, 0.56, 0.04, PAL.trunk, "z", 10);
-            vellipsoid(g, 0.34, 0.23, 0.34, 0, 0.64, 0, PAL.gold);
-            vellipsoid(g, 0.25, 0.17, 0.24, 0, 0.92, 0, PAL.gold);
-            vellipsoid(g, 0.15, 0.1, 0.14, 0.3, 0.76, 0.04, PAL.gold);
-            vellipsoid(g, 0.14, 0.095, 0.13, -0.28, 0.78, -0.06, PAL.gold);
-            dot(g, 0, 1.14, 0, 0.14, PAL.bloomR);
-            for (const [dx, dz] of [
-                [0.24, 0.1],
-                [-0.22, -0.12],
-                [0.12, -0.22],
-            ])
-                dot(g, dx, 0.72, dz, 0.12, PAL.bloomW);
+            // Tulip / sunflower signature bloom, taller + more blooms as it grows.
+            const tall = sp.name === "sunflower" ? 0.72 : 0.58, h = tall + (lv - 3) * 0.12;
+            tcyl(g, 0.04, h, 0, h / 2, 0, PAL.sprout);
+            pleaf(g, 0.3, 0.4, 0.16, 0.3, 0, leaf, 0, 0.6);
+            pleaf(g, 0.26, 0.34, -0.14, 0.24, 0.04, sp.leaf, 2.9, 0.6);
+            if (sp.name === "sunflower") flower(0, h + 0.08, 0, 0.3 + (lv - 3) * 0.04, main, gold ? PAL.bloomO : PAL.sunCenter);
+            else { bud(0, h + 0.1, 0, 0.17 + (lv - 3) * 0.025); pcone(g, 0.13, 0.18, 0, h + 0.24, 0, dark).rotation.x = Math.PI; }
+            if (lv >= 4) {
+                tcyl(g, 0.03, 0.34, 0.24, 0.3, 0.1, PAL.sprout).rotation.z = -0.5;
+                bud(0.38, 0.52, 0.12, sp.name === "sunflower" ? 0.14 : 0.12, dark);
+            }
         }
-        return g;
+        if (gold) {
+            const ring = new THREE.Mesh(unitTorusGeo, PAL.goldRing);
+            ring.scale.set(0.42, 0.42, 0.42); ring.rotation.x = Math.PI / 2; ring.position.y = 0.05;
+            ring.userData.sharedGeometry = true; g.add(ring);
+        }
+        // Plants receive but never cast: thousands of tiny casters doubled
+        // the shadow pass for shadows nobody can see at garden zoom.
+        g.traverse((o) => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = true; } });
+        const wrap = new THREE.Group();
+        g.scale.setScalar(1.32);
+        wrap.add(g);
+        return wrap;
     }
 
     // Ground animals — smooth low-poly bodies, all facing +x (like vehicles).
     function buildAnimal(kind, id) {
         if (kind === "pedestrian") return buildPedestrian(id);
         const g = new THREE.Group();
-        const C =
-            {
-                cat: PAL.cat,
-                dog: PAL.dog,
-                rabbit: PAL.rabbit,
-                chicken: PAL.chicken,
-                pig: PAL.pig,
-                cow: PAL.cow,
-                deer: PAL.deer,
-                bear: PAL.bear,
-            }[kind] || PAL.cat;
+        const C = { cat: PAL.cat, dog: PAL.dog, rabbit: PAL.rabbit, chicken: PAL.chicken,
+            pig: PAL.pig, cow: PAL.cow, deer: PAL.deer, bear: PAL.bear }[kind] || PAL.cat;
         const legs = [];
         const leg = (x, z, h = 0.16, mat = C) => {
-            const l = vcyl(g, 0.033, h, x, h * 0.5, z, mat, "y", 10);
+            const l = bcyl(g, 0.042, h, x, h * 0.5, z, mat);
             l.userData.walkLeg = z > 0 ? 1 : -1;
             legs.push(l);
-            vellipsoid(
-                g,
-                0.052,
-                0.022,
-                0.04,
-                x + 0.015,
-                0.012,
-                z,
-                kind === "cow" || kind === "deer" ? PAL.hoof : PAL.dark,
-            );
+            bball(g, 0.055, 0.028, 0.045, x + 0.02, 0.02, z, kind === "cow" || kind === "deer" ? PAL.hoof : PAL.dark);
             return l;
         };
-        const eye = (x, y, z) => vellipsoid(g, 0.018, 0.018, 0.018, x, y, z, PAL.dark);
-        const ear = (x, y, z, mat = C, inner = null) => {
-            const e = vellipsoid(g, 0.035, 0.07, 0.025, x, y, z, mat);
-            e.rotation.z = -0.25;
-            if (inner) vellipsoid(g, 0.016, 0.04, 0.011, x + 0.005, y, z, inner);
-            return e;
-        };
+        const eye = (x, y, z) => bball(g, 0.022, 0.026, 0.022, x, y, z, PAL.eyeDark);
+        const cheeks = (x, y, spread) => { for (const sz of [spread, -spread]) bball(g, 0.018, 0.026, 0.04, x, y, sz, PAL.cheek); };
         if (kind === "chicken") {
-            vellipsoid(g, 0.16, 0.14, 0.12, -0.02, 0.22, 0, C);
-            vellipsoid(g, 0.085, 0.09, 0.075, 0.13, 0.38, 0, C);
-            vcone(g, 0.045, 0.09, 0.22, 0.38, 0, PAL.beak, "x", 12);
-            eye(0.18, 0.42, 0.045);
-            eye(0.18, 0.42, -0.045);
-            for (const dx of [-0.025, 0.015, 0.055]) vcone(g, 0.025, 0.085, 0.11 + dx, 0.49, 0, PAL.comb, "y", 10);
-            vellipsoid(g, 0.03, 0.04, 0.03, 0.19, 0.31, 0, PAL.comb);
-            for (const sz of [0.07, -0.07]) {
-                const wing = vshape(
-                    g,
-                    [
-                        [-0.1, 0],
-                        [0.08, 0.04],
-                        [0.1, 0.14],
-                        [-0.1, 0.1],
-                    ],
-                    -0.03,
-                    0.29,
-                    sz,
-                    PAL.signWhite,
-                    { rotX: sz > 0 ? Math.PI / 2 : -Math.PI / 2, rotZ: -0.15 },
-                );
+            bball(g, 0.19, 0.17, 0.15, -0.02, 0.26, 0, C); // round body
+            bball(g, 0.105, 0.11, 0.095, 0.14, 0.44, 0, C); // big head
+            const beak = bcone(g, 0.05, 0.11, 0.26, 0.43, 0, PAL.beak, false, false); beak.rotation.z = -Math.PI / 2;
+            eye(0.2, 0.49, 0.055); eye(0.2, 0.49, -0.055); cheeks(0.19, 0.41, 0.085);
+            for (const dx of [-0.04, 0.02]) bball(g, 0.035, 0.05, 0.03, 0.12 + dx, 0.56, 0, PAL.comb);
+            bball(g, 0.035, 0.045, 0.035, 0.2, 0.35, 0, PAL.comb); // wattle
+            for (const sz of [0.14, -0.14]) {
+                const wing = bball(g, 0.11, 0.09, 0.035, -0.04, 0.3, sz, PAL.cream);
                 wing.userData.walkLeg = sz > 0 ? 1 : -1;
+                legs.push(wing);
             }
-            for (const sz of [-0.06, 0, 0.06]) {
-                const tail = vpetal(g, 0.08, 0.16, -0.17, 0.3, sz, PAL.signWhite, -0.45);
-                tail.rotation.y = Math.PI / 2;
-            }
+            const tail = bcone(g, 0.09, 0.2, -0.2, 0.38, 0, PAL.cream, false, false); tail.rotation.z = 0.7;
             for (const sz of [0.06, -0.06]) {
-                const l = vcyl(g, 0.014, 0.11, 0.02, 0.055, sz, PAL.beak, "y", 8);
+                const l = bcyl(g, 0.016, 0.12, 0.02, 0.06, sz, PAL.beak);
                 l.userData.walkLeg = sz > 0 ? 1 : -1;
                 legs.push(l);
-                vellipsoid(g, 0.045, 0.012, 0.018, 0.06, 0.004, sz, PAL.beak);
+                bball(g, 0.05, 0.014, 0.02, 0.06, 0.01, sz, PAL.beak);
             }
             g.userData.walkLegs = legs;
             return g;
         }
-        const bw = kind === "bear" ? 0.62 : kind === "deer" ? 0.54 : kind === "cow" ? 0.5 : kind === "pig" ? 0.46 : 0.4;
-        const bh = kind === "bear" ? 0.28 : 0.22;
-        const bodyY = kind === "bear" ? 0.25 : 0.23;
-        vellipsoid(g, bw * 0.5, bh * 0.62, 0.15, -0.02, bodyY, 0, C);
-        vellipsoid(g, bw * 0.34, 0.035, 0.16, -0.03, bodyY + bh * 0.55, 0, kind === "deer" ? PAL.deerChest : C);
-        vellipsoid(
-            g,
-            kind === "bear" ? 0.14 : 0.12,
-            kind === "bear" ? 0.12 : 0.105,
-            0.11,
-            bw / 2 - 0.015,
-            0.34 + (bh - 0.22),
-            0,
-            C,
-        );
-        if (kind === "rabbit")
-            for (const sz of [0.06, -0.06]) {
-                const e = vellipsoid(g, 0.028, 0.12, 0.018, bw / 2 - 0.035, 0.55, sz, C);
-                e.rotation.z = -0.1;
-                vellipsoid(g, 0.012, 0.08, 0.008, bw / 2 - 0.025, 0.56, sz, PAL.pink);
+        const bw = kind === "bear" ? 0.62 : kind === "deer" ? 0.54 : kind === "cow" ? 0.5 : kind === "pig" ? 0.46 : 0.42;
+        const bh = kind === "bear" ? 0.3 : 0.24;
+        const bodyY = kind === "bear" ? 0.27 : 0.25;
+        const body = bball(g, bw * 0.52, bh * 0.68, 0.17, -0.02, bodyY, 0, C); body.castShadow = true;
+        const headX = bw / 2 - 0.01, headY = 0.38 + (bh - 0.24);
+        const head = bball(g, kind === "bear" ? 0.16 : 0.14, kind === "bear" ? 0.14 : 0.125, 0.13, headX, headY, 0, C);
+        head.castShadow = true;
+        if (kind === "rabbit") {
+            for (const sz of [0.065, -0.065]) {
+                const e = bball(g, 0.035, 0.15, 0.025, headX - 0.03, headY + 0.22, sz, C); e.rotation.z = -0.12;
+                bball(g, 0.016, 0.1, 0.012, headX - 0.015, headY + 0.22, sz, PAL.pink);
             }
-        else if (kind === "cat")
-            for (const sz of [0.07, -0.07]) {
-                vcone(g, 0.045, 0.09, bw / 2 - 0.02, 0.48, sz, C, "y", 3);
-                vellipsoid(g, 0.012, 0.026, 0.01, bw / 2 - 0.01, 0.475, sz, PAL.pink);
-            }
-        else if (kind === "dog") for (const sz of [0.1, -0.1]) ear(bw / 2 - 0.03, 0.42, sz, PAL.dark);
-        else if (kind === "cow") {
-            for (const sz of [0.09, -0.09]) ear(bw / 2 - 0.01, 0.47, sz, PAL.cowSpot);
+            bball(g, 0.045, 0.035, 0.045, headX + 0.12, headY - 0.05, 0, PAL.pink); // nose
+        } else if (kind === "cat") {
             for (const sz of [0.08, -0.08]) {
-                const horn = vcone(g, 0.025, 0.1, bw / 2 + 0.055, 0.49, sz, PAL.antler, "x", 10);
-                horn.rotation.z = 0.5;
+                bcone(g, 0.055, 0.11, headX - 0.02, headY + 0.14, sz, C, false, false);
+                bball(g, 0.016, 0.032, 0.014, headX, headY + 0.13, sz, PAL.pink);
             }
-            vellipsoid(g, 0.065, 0.055, 0.085, bw / 2 + 0.075, 0.31, 0, PAL.pink);
-            vellipsoid(g, 0.075, 0.05, 0.08, -0.05, 0.14, 0, PAL.pink);
+            bball(g, 0.04, 0.03, 0.04, headX + 0.13, headY - 0.05, 0, PAL.pink);
+            bcyl(g, 0.016, 0.24, headX - 0.08, headY - 0.1, 0, PAL.playRed, "z"); // collar
+            bball(g, 0.03, 0.03, 0.03, headX + 0.03, headY - 0.14, 0, PAL.gold); // bell
+        } else if (kind === "dog") {
+            for (const sz of [0.12, -0.12]) { const e = bball(g, 0.045, 0.1, 0.035, headX - 0.04, headY + 0.02, sz, PAL.dark); e.rotation.x = sz > 0 ? 0.3 : -0.3; }
+            bball(g, 0.07, 0.05, 0.06, headX + 0.12, headY - 0.06, 0, PAL.cream); // muzzle
+            bball(g, 0.035, 0.03, 0.035, headX + 0.18, headY - 0.03, 0, PAL.dark); // nose
+            bcyl(g, 0.016, 0.24, headX - 0.08, headY - 0.1, 0, PAL.playRed, "z");
+        } else if (kind === "cow") {
+            for (const sz of [0.1, -0.1]) bball(g, 0.04, 0.07, 0.03, headX, headY + 0.1, sz, PAL.cowSpot);
+            for (const sz of [0.09, -0.09]) { const horn = bcone(g, 0.028, 0.11, headX + 0.05, headY + 0.13, sz, PAL.antler, false, false); horn.rotation.z = -0.6; }
+            bball(g, 0.075, 0.065, 0.1, headX + 0.11, headY - 0.07, 0, PAL.pink); // muzzle
+            bball(g, 0.09, 0.06, 0.09, -0.05, 0.13, 0, PAL.pink); // udder
+            bball(g, 0.09, 0.03, 0.07, -0.08, bodyY + 0.12, 0.08, PAL.cowSpot);
+            bball(g, 0.07, 0.03, 0.06, 0.1, bodyY + 0.1, -0.09, PAL.cowSpot);
         } else if (kind === "pig") {
-            vellipsoid(g, 0.045, 0.045, 0.065, bw / 2 + 0.08, 0.31, 0, PAL.snout);
-            eye(bw / 2 + 0.115, 0.32, 0.03);
-            eye(bw / 2 + 0.115, 0.32, -0.03);
-            for (const sz of [0.07, -0.07]) vcone(g, 0.04, 0.07, bw / 2 - 0.035, 0.45, sz, C, "y", 3);
+            bball(g, 0.055, 0.055, 0.08, headX + 0.13, headY - 0.05, 0, PAL.snout); // snout
+            for (const sz of [0.08, -0.08]) bcone(g, 0.045, 0.08, headX - 0.04, headY + 0.13, sz, C, false, false);
         } else if (kind === "deer") {
-            for (const sz of [0.08, -0.08]) {
-                ear(bw / 2 - 0.03, 0.48, sz, C);
-                vcyl(g, 0.015, 0.2, bw / 2 + 0.02, 0.6, sz, PAL.antler, "y", 8);
-                vcyl(g, 0.014, 0.12, bw / 2 + 0.05, 0.7, sz, PAL.antler, "x", 8);
-                vcyl(g, 0.012, 0.08, bw / 2 + 0.08, 0.64, sz, PAL.antler, "x", 8);
+            for (const sz of [0.09, -0.09]) {
+                bball(g, 0.04, 0.08, 0.03, headX - 0.03, headY + 0.1, sz, C);
+                tube(g, headX + 0.01, headY + 0.12, sz, headX + 0.05, headY + 0.34, sz, 0.016, PAL.antler);
+                tube(g, headX + 0.03, headY + 0.24, sz, headX + 0.13, headY + 0.3, sz, 0.013, PAL.antler);
             }
-            vellipsoid(g, 0.055, 0.045, 0.07, bw / 2 + 0.08, 0.32, 0, PAL.dark);
-            for (const sx of [-0.15, 0.05])
-                for (const sz of [0.11, -0.11]) vellipsoid(g, 0.035, 0.02, 0.025, sx, 0.42, sz, PAL.deerChest);
+            bball(g, 0.06, 0.05, 0.07, headX + 0.12, headY - 0.06, 0, PAL.deerChest);
+            bball(g, 0.035, 0.03, 0.035, headX + 0.17, headY - 0.03, 0, PAL.dark);
+            for (const sx of [-0.14, 0.04]) bball(g, 0.04, 0.025, 0.03, sx, bodyY + 0.13, 0.1, PAL.deerChest);
         } else if (kind === "bear") {
-            for (const sz of [0.08, -0.08]) vellipsoid(g, 0.05, 0.05, 0.035, bw / 2 - 0.03, 0.48, sz, C);
-            vellipsoid(g, 0.07, 0.055, 0.075, bw / 2 + 0.1, 0.31, 0, PAL.snout);
-            vellipsoid(g, 0.17, 0.03, 0.09, -0.02, 0.41, 0, PAL.dark);
-            vellipsoid(g, 0.16, 0.085, 0.11, 0.05, 0.22, 0, PAL.deerChest);
-        }
-        eye(bw / 2 + 0.09, 0.39, 0.07);
-        eye(bw / 2 + 0.09, 0.39, -0.07);
-        if (kind === "cat" || kind === "dog") {
-            vellipsoid(g, 0.055, 0.04, 0.055, bw / 2 + 0.09, 0.3, 0, PAL.dark);
-            vcyl(g, 0.013, 0.26, bw / 2 - 0.06, 0.32, 0, kind === "dog" ? PAL.signRed : PAL.pink, "z", 10);
-        }
-        if (kind === "cat") {
-            vbox(g, 0.012, 0.012, 0.22, bw / 2 + 0.12, 0.36, 0, PAL.dark);
-            vbox(g, 0.012, 0.012, 0.18, bw / 2 + 0.12, 0.33, 0, PAL.dark);
-        }
-        for (const sx of [bw / 2 - 0.06, -(bw / 2 - 0.06)])
-            for (const sz of [0.08, -0.08]) {
-                leg(sx, sz, kind === "bear" ? 0.17 : 0.145, kind === "cow" ? PAL.hoof : C);
+            for (const sz of [0.09, -0.09]) {
+                bball(g, 0.06, 0.06, 0.04, headX - 0.03, headY + 0.13, sz, C);
+                bball(g, 0.03, 0.03, 0.02, headX - 0.01, headY + 0.13, sz, PAL.pink);
             }
-        if (kind === "pig") vcyl(g, 0.018, 0.05, -bw / 2 - 0.03, 0.31, 0, PAL.pink, "z", 10);
-        else if (kind === "rabbit") vellipsoid(g, 0.06, 0.06, 0.06, -bw / 2 - 0.04, 0.3, 0, PAL.signWhite);
-        else if (kind === "deer") vellipsoid(g, 0.035, 0.035, 0.09, -bw / 2 - 0.04, 0.34, 0, PAL.deerChest);
-        else if (kind === "bear") vellipsoid(g, 0.05, 0.04, 0.065, -bw / 2 - 0.03, 0.3, 0, C);
-        else {
-            const tail = vcyl(g, 0.025, 0.16, -bw / 2 - 0.04, 0.31, 0, kind === "cow" ? PAL.cowSpot : C, "z", 10);
-            if (kind === "cat" || kind === "dog") tail.rotation.z = kind === "cat" ? 0.65 : -0.45;
+            bball(g, 0.085, 0.065, 0.085, headX + 0.13, headY - 0.06, 0, PAL.deerChest); // muzzle
+            bball(g, 0.04, 0.035, 0.04, headX + 0.2, headY - 0.02, 0, PAL.dark);
+            bball(g, 0.18, 0.1, 0.12, 0.03, bodyY - 0.03, 0, PAL.deerChest); // belly
         }
-        if (kind === "cow") {
-            vellipsoid(g, 0.07, 0.02, 0.06, -0.06, 0.35, 0.05, PAL.cowSpot);
-            vellipsoid(g, 0.055, 0.018, 0.05, 0.1, 0.35, -0.07, PAL.cowSpot);
-            vellipsoid(g, 0.065, 0.018, 0.07, -0.2, 0.27, -0.08, PAL.cowSpot);
+        eye(headX + 0.11, headY + 0.04, 0.075);
+        eye(headX + 0.11, headY + 0.04, -0.075);
+        cheeks(headX + 0.09, headY - 0.06, 0.11);
+        for (const sx of [bw / 2 - 0.07, -(bw / 2 - 0.07)])
+            for (const sz of [0.09, -0.09]) leg(sx, sz, kind === "bear" ? 0.18 : 0.155, kind === "cow" ? PAL.hoof : C);
+        if (kind === "pig") { const t = btorus(g, 0.045, 0.04, -bw / 2 - 0.05, 0.36, 0, PAL.pink); t.rotation.y = Math.PI / 2; }
+        else if (kind === "rabbit") bball(g, 0.07, 0.07, 0.07, -bw / 2 - 0.04, 0.32, 0, PAL.cream);
+        else if (kind === "deer") bball(g, 0.04, 0.05, 0.09, -bw / 2 - 0.04, 0.38, 0, PAL.deerChest);
+        else if (kind === "bear") bball(g, 0.06, 0.05, 0.07, -bw / 2 - 0.03, 0.34, 0, C);
+        else {
+            const tail = tube(g, -bw / 2, 0.32, 0, -bw / 2 - 0.14, kind === "cat" ? 0.52 : 0.42, 0, 0.028, kind === "cow" ? PAL.cowSpot : C);
+            if (kind === "cow") bball(g, 0.04, 0.06, 0.04, -bw / 2 - 0.15, 0.38, 0, PAL.cowSpot);
         }
         g.userData.walkLegs = legs;
         return g;
     }
-
     // Sky critters — wings tagged userData.wing (±1) so tick() can flap them.
     function buildCritter(kind) {
         const g = new THREE.Group();
         if (kind === "bee") {
-            vellipsoid(g, 0.14, 0.07, 0.07, -0.03, 0, 0, PAL.bee);
-            vellipsoid(g, 0.07, 0.065, 0.065, 0.1, 0.004, 0, PAL.beeDk);
-            vbox(g, 0.025, 0.13, 0.13, -0.09, 0, 0, PAL.beeDk);
-            vbox(g, 0.025, 0.13, 0.13, -0.015, 0, 0, PAL.beeDk);
-            vbox(g, 0.035, 0.025, 0.025, -0.175, 0, 0, PAL.beeDk); // stinger
-            for (const sz of [0.035, -0.035]) {
-                vbox(g, 0.018, 0.018, 0.018, 0.155, 0.025, sz, PAL.dark);
-                vbox(g, 0.075, 0.01, 0.01, 0.165, 0.075, sz * 1.9, PAL.beeDk).rotation.z = -0.62;
+            const body = bball(g, 0.16, 0.1, 0.1, -0.03, 0, 0, PAL.bee); body.castShadow = true;
+            bball(g, 0.085, 0.08, 0.08, 0.12, 0.01, 0, PAL.beeDk); // head
+            for (const dx of [-0.11, -0.02]) { const stripe = btorus(g, 0.095, 0.05, dx, 0, 0, PAL.beeDk); stripe.rotation.y = Math.PI / 2; stripe.rotation.x = 0; }
+            const sting = bcone(g, 0.035, 0.08, -0.21, 0, 0, PAL.beeDk, false, false); sting.rotation.z = Math.PI / 2;
+            for (const sz of [0.04, -0.04]) {
+                bball(g, 0.02, 0.024, 0.02, 0.18, 0.03, sz, PAL.cream);
+                tube(g, 0.16, 0.07, sz, 0.24, 0.15, sz * 1.8, 0.01, PAL.beeDk);
+                bball(g, 0.018, 0.018, 0.018, 0.24, 0.15, sz * 1.8, PAL.bee);
             }
+            cheeksBee(g);
             for (const side of [1, -1]) {
-                const front = wingPivot(side, 0.02, 0.065, side * 0.035, -side * 0.46, 0.82);
-                front.add(wingMembrane("beeFore", PAL.wing, side, 0.9));
-                front.add(
-                    wingVeins(
-                        side,
-                        [
-                            [
-                                [0, 0],
-                                [0.03, 0.21],
-                            ],
-                            [
-                                [0, 0.05],
-                                [0.08, 0.16],
-                            ],
-                        ],
-                        0.9,
-                    ),
-                );
+                const front = wingPivot(side, 0.02, 0.08, side * 0.04, -side * 0.46, 0.82);
+                front.add(wingMembrane("beeFore", PAL.wing, side, 1.0));
                 g.add(front);
-
-                const hind = wingPivot(side, -0.04, 0.055, side * 0.03, -side * 0.35, 0.68);
-                hind.add(wingMembrane("beeHind", PAL.wing, side, 0.72));
-                hind.add(
-                    wingVeins(
-                        side,
-                        [
-                            [
-                                [-0.02, 0],
-                                [-0.02, 0.15],
-                            ],
-                            [
-                                [-0.02, 0.04],
-                                [0.04, 0.12],
-                            ],
-                        ],
-                        0.72,
-                    ),
-                );
+                const hind = wingPivot(side, -0.05, 0.07, side * 0.035, -side * 0.35, 0.68);
+                hind.add(wingMembrane("beeHind", PAL.wing, side, 0.8));
                 g.add(hind);
             }
             return g;
         }
         if (kind === "bird") {
-            vellipsoid(g, 0.16, 0.09, 0.08, -0.02, 0, 0, PAL.birdBody);
-            vellipsoid(g, 0.07, 0.07, 0.065, 0.13, 0.045, 0, PAL.birdBody);
-            vellipsoid(g, 0.08, 0.035, 0.055, 0.02, -0.025, 0, PAL.birdChest);
-            vbox(g, 0.075, 0.035, 0.035, 0.205, 0.045, 0, PAL.beak);
-            vbox(g, 0.018, 0.018, 0.018, 0.17, 0.075, 0.042, PAL.dark);
-            vbox(g, 0.018, 0.018, 0.018, 0.17, 0.075, -0.042, PAL.dark);
+            const body = bball(g, 0.18, 0.11, 0.1, -0.02, 0, 0, PAL.birdBody); body.castShadow = true;
+            bball(g, 0.09, 0.09, 0.085, 0.15, 0.06, 0, PAL.birdBody); // head
+            bball(g, 0.1, 0.045, 0.07, 0.02, -0.04, 0, PAL.birdChest);
+            const beak = bcone(g, 0.04, 0.1, 0.26, 0.05, 0, PAL.beak, false, false); beak.rotation.z = -Math.PI / 2;
+            for (const sz of [0.05, -0.05]) {
+                bball(g, 0.02, 0.024, 0.02, 0.2, 0.09, sz, PAL.eyeDark);
+                bball(g, 0.015, 0.02, 0.032, 0.18, 0.03, sz * 1.5, PAL.cheek);
+            }
+            bball(g, 0.035, 0.06, 0.03, 0.12, 0.16, 0, PAL.birdWing); // crest
             for (const side of [1, -1]) {
-                const wing = wingPivot(side, -0.05, 0.02, side * 0.06, -side * 0.38, 0.92);
-                wing.add(wingMembrane("birdWing", PAL.birdWingFace, side, 1.08));
-                vbox(wing, 0.16, 0.012, 0.025, 0.04, 0.16, side * 0.01, PAL.birdTail).rotation.z = -0.2;
+                const wing = wingPivot(side, -0.05, 0.03, side * 0.07, -side * 0.38, 0.92);
+                wing.add(wingMembrane("birdWing", PAL.birdWingFace, side, 1.15));
                 g.add(wing);
             }
             for (const sz of [-0.06, 0, 0.06]) {
-                const tail = vbox(g, 0.13, 0.025, 0.04, -0.18, 0.02, sz, PAL.birdTail);
+                const tail = bbox(g, 0.15, 0.025, 0.045, -0.2, 0.03, sz, PAL.birdTail);
                 tail.rotation.z = -0.35;
             }
             return g;
         }
-        vellipsoid(g, 0.045, 0.12, 0.035, -0.01, 0.005, 0, PAL.beeDk);
-        vellipsoid(g, 0.04, 0.04, 0.035, 0.065, 0.08, 0, PAL.beeDk);
-        vbox(g, 0.11, 0.012, 0.012, 0.09, 0.13, 0.045, PAL.beeDk).rotation.z = 0.55;
-        vbox(g, 0.11, 0.012, 0.012, 0.09, 0.13, -0.045, PAL.beeDk).rotation.z = 0.55;
+        // butterfly
+        bball(g, 0.05, 0.13, 0.04, -0.01, 0.005, 0, PAL.beeDk);
+        bball(g, 0.05, 0.05, 0.045, 0.07, 0.09, 0, PAL.beeDk);
+        for (const sz of [0.05, -0.05]) {
+            tube(g, 0.09, 0.12, sz * 0.5, 0.17, 0.2, sz, 0.01, PAL.beeDk);
+            bball(g, 0.02, 0.02, 0.02, 0.17, 0.2, sz, PAL.bfA);
+        }
         for (const side of [1, -1]) {
-            const wing = wingPivot(side, -0.005, 0.035, side * 0.026, -side * 0.72, 1.15);
-            wing.add(wingMembrane("butterFore", side > 0 ? PAL.bfA : PAL.bfB, side));
-            wing.add(wingMembrane("butterHind", side > 0 ? PAL.bfB : PAL.bfA, side, 0.95));
-            wing.add(
-                wingVeins(side, [
-                    [
-                        [0.02, 0],
-                        [0.1, 0.34],
-                    ],
-                    [
-                        [-0.02, 0],
-                        [-0.08, 0.28],
-                    ],
-                    [
-                        [0, 0.08],
-                        [0.12, 0.22],
-                    ],
-                    [
-                        [0, 0.08],
-                        [-0.12, 0.2],
-                    ],
-                ]),
-            );
-            wingDot(wing, side, 0.1, 0.25, 0.028, PAL.bfSpot);
-            wingDot(wing, side, -0.09, 0.18, 0.023, PAL.bfEdge);
+            const wing = wingPivot(side, -0.005, 0.04, side * 0.03, -side * 0.72, 1.15);
+            wing.add(wingMembrane("butterFore", side > 0 ? PAL.bfA : PAL.bfB, side, 1.1));
+            wing.add(wingMembrane("butterHind", side > 0 ? PAL.bfB : PAL.bfA, side, 1.05));
+            wingDot(wing, side, 0.1, 0.27, 0.032, PAL.bfSpot);
+            wingDot(wing, side, -0.09, 0.2, 0.026, PAL.bfEdge);
             g.add(wing);
         }
         return g;
     }
-
+    function cheeksBee(g) {
+        for (const sz of [0.07, -0.07]) bball(g, 0.015, 0.02, 0.03, 0.16, -0.02, sz, PAL.cheek);
+    }
     function buildGnome() {
         const g = new THREE.Group();
-        vcone(g, 0.16, 0.34, 0, 0.18, 0, PAL.gBody, "y", 14); // robe
-        vcyl(g, 0.13, 0.035, 0, 0.22, 0, PAL.dark, "y", 12); // belt
-        vellipsoid(g, 0.05, 0.025, 0.06, 0.08, 0.05, 0.08, PAL.dark); // boots
-        vellipsoid(g, 0.05, 0.025, 0.06, 0.08, 0.05, -0.08, PAL.dark);
-        vellipsoid(g, 0.13, 0.06, 0.1, 0.02, 0.31, 0, PAL.gBeard); // beard
-        vellipsoid(g, 0.11, 0.09, 0.095, 0.02, 0.4, 0, PAL.gFace); // face
-        vellipsoid(g, 0.035, 0.028, 0.028, 0.12, 0.39, 0, PAL.snout); // nose
-        vellipsoid(g, 0.014, 0.014, 0.014, 0.09, 0.43, 0.055, PAL.dark);
-        vellipsoid(g, 0.014, 0.014, 0.014, 0.09, 0.43, -0.055, PAL.dark);
-        vcyl(g, 0.14, 0.055, 0, 0.49, 0, PAL.gHat, "y", 14); // hat brim
-        vcone(g, 0.11, 0.34, 0, 0.62, 0, PAL.gHat, "y", 14); // hat
+        const robe = bcone(g, 0.2, 0.42, 0, 0.21, 0, PAL.gBody, false, true); // round robe
+        const belt = btorus(g, 0.145, 0.045, 0, 0.24, 0, PAL.dark);
+        for (const sz of [0.09, -0.09]) bball(g, 0.07, 0.035, 0.055, 0.1, 0.03, sz, PAL.dark); // boots
+        for (const sz of [0.17, -0.17]) bball(g, 0.05, 0.09, 0.05, 0.02, 0.3, sz, PAL.gBody); // arms
+        bball(g, 0.15, 0.12, 0.13, 0.03, 0.36, 0, PAL.gBeard); // big beard
+        bball(g, 0.12, 0.1, 0.105, 0.02, 0.46, 0, PAL.gFace); // face
+        bball(g, 0.045, 0.04, 0.04, 0.13, 0.44, 0, PAL.snout); // nose
+        for (const sz of [0.055, -0.055]) {
+            bball(g, 0.017, 0.021, 0.017, 0.105, 0.49, sz, PAL.eyeDark);
+            bball(g, 0.015, 0.02, 0.032, 0.1, 0.42, sz * 1.6, PAL.cheek);
+        }
+        bcyl(g, 0.16, 0.05, 0, 0.55, 0, PAL.gHat); // hat brim
+        const hat = bcone(g, 0.14, 0.42, -0.02, 0.76, 0, PAL.gHat, false, true);
+        hat.rotation.z = 0.12;
+        bball(g, 0.045, 0.045, 0.045, -0.08, 0.96, 0, PAL.cream); // hat tip pom
         return g;
     }
-
     function buildStation(monorail = false) {
         const g = new THREE.Group();
-        vbox(g, 0.92, 0.1, 0.5, 0, 0.05, 0, PAL.stnPlat); // platform
-        for (const sx of [-0.36, 0, 0.36]) vcyl(g, 0.03, 0.34, sx, 0.27, -0.14, PAL.stnPost, "y", 10); // posts
-        vbox(g, 0.98, 0.08, 0.36, 0, 0.46, -0.05, PAL.stnRoof); // roof
-        vcyl(g, 0.04, 0.98, 0, 0.51, -0.05, PAL.stnRoof, "x", 12);
-        vbox(g, 0.52, 0.16, 0.04, 0, 0.34, -0.2, PAL.stnBoard); // name board
-        vbox(g, 0.18, 0.05, 0.05, -0.16, 0.34, -0.23, PAL.signWhite);
-        vbox(g, 0.18, 0.05, 0.05, 0.16, 0.34, -0.23, PAL.signWhite);
-        if (monorail) {
-            vbox(g, 0.34, 0.12, 0.04, 0, 0.34, -0.24, PAL.monoBody);
-            vbox(g, 0.2, 0.04, 0.04, 0, 0.34, -0.27, PAL.monoTrim);
-        } else {
-            vbox(g, 0.16, 0.12, 0.04, -0.28, 0.34, -0.24, PAL.busBody); // bus/train badges on sign
-            vbox(g, 0.16, 0.12, 0.04, 0.28, 0.34, -0.24, PAL.trainBody);
-        }
-        vcyl(g, 0.03, 0.12, -0.34, 0.14, 0.18, PAL.stnPost, "y", 10); // bench legs
-        vcyl(g, 0.03, 0.12, 0.34, 0.14, 0.18, PAL.stnPost, "y", 10);
-        vbox(g, 0.78, 0.06, 0.08, 0, 0.24, 0.18, PAL.stnPost);
-        vbox(g, 0.18, 0.2, 0.04, 0.3, 0.22, 0.23, PAL.win, true); // glowing window
+        const roofMat = monorail ? PAL.bldTeal : PAL.bldPink;
+        rbox(g, 0.94, 0.1, 0.52, 0, 0.05, 0, PAL.stoneWarm, 0.04); // platform
+        for (const sx of [-0.38, 0.38])
+            bcyl(g, 0.04, 0.42, sx, 0.3, -0.16, PAL.sockWhite, "y", false, true); // posts
+        rbox(g, 1.0, 0.1, 0.44, 0, 0.56, -0.08, roofMat, 0.05); // canopy roof
+        bcyl(g, 0.05, 1.0, 0, 0.62, -0.08, roofMat, "x"); // ridge roll
+        rbox(g, 0.56, 0.2, 0.05, 0, 0.38, -0.24, monorail ? PAL.bldTeal : PAL.bldGreen, 0.06, false); // name board
+        bbox(g, 0.2, 0.06, 0.03, -0.14, 0.38, -0.28, PAL.sockWhite);
+        bbox(g, 0.2, 0.06, 0.03, 0.14, 0.38, -0.28, PAL.sockWhite);
+        bbox(g, 0.16, 0.13, 0.04, 0, 0.38, 0.02, monorail ? PAL.monoTrim : PAL.buildingYellow); // badge
+        bbox(g, 0.7, 0.07, 0.16, -0.05, 0.26, 0.14, PAL.benchWood); // bench seat
+        bbox(g, 0.08, 0.16, 0.14, -0.32, 0.16, 0.14, PAL.benchIron);
+        bbox(g, 0.08, 0.16, 0.14, 0.22, 0.16, 0.14, PAL.benchIron);
+        bcyl(g, 0.03, 0.5, 0.42, 0.35, 0.16, PAL.lampPost); // lamp
+        const globe = bball(g, 0.075, 0.085, 0.075, 0.42, 0.66, 0.16, PAL.sockWhite, true);
+        globe.userData.glowDay = PAL.sockWhite;
+        bbox(g, 0.34, 0.14, 0.16, -0.28, 0.17, -0.14, PAL.leaf); // planter
+        bball(g, 0.05, 0.05, 0.05, -0.38, 0.27, -0.14, PAL.bloom);
+        bball(g, 0.05, 0.05, 0.05, -0.18, 0.27, -0.14, PAL.bloomY);
         return g;
     }
 
     function signalHead(group, x, y, z, faceZ) {
-        vbox(group, faceZ ? 0.16 : 0.1, 0.46, faceZ ? 0.1 : 0.16, x, y, z, PAL.dark);
-        const dx = faceZ ? 0 : 0.06,
-            dz = faceZ ? 0.06 : 0;
+        rbox(group, faceZ ? 0.16 : 0.11, 0.44, faceZ ? 0.11 : 0.16, x, y, z, PAL.monoRoof, 0.05, false);
+        const dx = faceZ ? 0 : 0.07, dz = faceZ ? 0.07 : 0;
         return {
-            r: vellipsoid(group, 0.052, 0.052, 0.04, x + dx, y + 0.14, z + dz, PAL.lampOff),
-            y: vellipsoid(group, 0.052, 0.052, 0.04, x + dx, y, z + dz, PAL.lampOff),
-            g: vellipsoid(group, 0.052, 0.052, 0.04, x + dx, y - 0.14, z + dz, PAL.lampOff),
+            r: bball(group, 0.055, 0.055, 0.04, x + dx, y + 0.14, z + dz, PAL.lampOff),
+            y: bball(group, 0.055, 0.055, 0.04, x + dx, y, z + dz, PAL.lampOff),
+            g: bball(group, 0.055, 0.055, 0.04, x + dx, y - 0.14, z + dz, PAL.lampOff),
         };
     }
     const faceRotation = (dir) => Math.atan2(dir.dc, dir.dr); // local +z faces dir
     const rightSide = (dir) => ({ dc: -dir.dr, dr: dir.dc }); // right side for traffic driving toward the junction
     const opposite = (dir) => ({ dc: -dir.dc, dr: -dir.dr });
     const roadCornerOffset = (a, b) => ({ dc: a.dc * 0.5 + b.dc * 0.5, dr: a.dr * 0.5 + b.dr * 0.5 });
-    function vdirBox(group, len, h, thick, dir, x, y, z, mat) {
+    function bboxDir(group, len, h, thick, dir, x, y, z, mat) {
         const alongX = dir.dc !== 0;
-        return vbox(group, alongX ? len : thick, h, alongX ? thick : len, x, y, z, mat);
+        return bbox(group, alongX ? len : thick, h, alongX ? thick : len, x, y, z, mat);
     }
-
-    // Canada-style signal: one pole/head per road approach. The four heads share
+        // Canada-style signal: one pole/head per road approach. The four heads share
     // a two-axis cycle (N/S together, E/W together), like a simple real junction.
     function buildTrafficLight(arms) {
         const g = new THREE.Group();
@@ -1819,23 +2038,24 @@ export function createGarden(canvas, opts = {}) {
             const farSide = opposite(dir);
             const driverLeft = opposite(driverRight);
             const corner = roadCornerOffset(farSide, driverRight);
-            const armLen = 0.36;
+            const armLen = 0.3;
             const pole = new THREE.Group();
-            vcyl(pole, 0.038, 0.94, 0, 0.47, 0, PAL.pole, "y", 10);
-            vdirBox(
+            bcyl(pole, 0.045, 0.78, 0, 0.39, 0, PAL.lampPost, "y", false, true);
+            bball(pole, 0.07, 0.05, 0.07, 0, 0.03, 0, PAL.lampPost);
+            bboxDir(
                 pole,
                 armLen,
-                0.08,
-                0.08,
+                0.055,
+                0.055,
                 driverLeft,
                 driverLeft.dc * armLen * 0.5,
-                0.88,
+                0.8,
                 driverLeft.dr * armLen * 0.5,
-                PAL.pole,
+                PAL.benchIron,
             );
             const headGroup = new THREE.Group();
             const head = signalHead(headGroup, 0, 0, 0, true);
-            headGroup.position.set(driverLeft.dc * armLen, 0.78, driverLeft.dr * armLen);
+            headGroup.position.set(driverLeft.dc * armLen, 0.7, driverLeft.dr * armLen);
             headGroup.rotation.y = faceRotation(dir);
             pole.add(headGroup);
             pole.position.set(corner.dc, 0, corner.dr);
@@ -1855,21 +2075,24 @@ export function createGarden(canvas, opts = {}) {
 
     function buildStopSign(faceDir = { dc: 0, dr: 1 }) {
         const g = new THREE.Group();
-        vbox(g, 0.06, 0.6, 0.06, 0, 0.3, 0, PAL.pole);
-        const border = new THREE.Mesh(octagonGeometry(0.22), PAL.signWhiteFace);
-        border.position.set(0, 0.63, 0.026);
+        bcyl(g, 0.035, 0.56, 0, 0.28, 0, PAL.lampPost, "y", false, false);
+        bball(g, 0.06, 0.04, 0.06, 0, 0.03, 0, PAL.lampPost);
+        const border = new THREE.Mesh(octagonGeometry(0.2), PAL.signWhiteFace);
+        border.userData.sharedGeometry = true;
+        border.position.set(0, 0.62, 0.026);
         g.add(border);
-        const face = new THREE.Mesh(octagonGeometry(0.188), PAL.signRedFace);
-        face.position.set(0, 0.63, 0.03);
+        const face = new THREE.Mesh(octagonGeometry(0.17), PAL.signRedFace);
+        face.userData.sharedGeometry = true;
+        face.position.set(0, 0.62, 0.032);
         g.add(face);
-        const letters = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.112), stopTextMat);
-        letters.position.set(0, 0.63, 0.034);
+        const letters = new THREE.Mesh(unitPlaneGeo, stopTextMat);
+        letters.scale.set(0.27, 0.1, 1);
+        letters.userData.sharedGeometry = true;
+        letters.position.set(0, 0.62, 0.038);
         g.add(letters);
-        vbox(g, 0.08, 0.04, 0.04, 0, 0.52, 0.015, PAL.pole); // bracket
         g.rotation.y = Math.atan2(faceDir.dc, faceDir.dr);
         return g;
     }
-
     function addStopSigns(c, r, arms) {
         for (const arm of arms) {
             const dir = { dc: arm.c - c, dr: arm.r - r };
@@ -1891,32 +2114,32 @@ export function createGarden(canvas, opts = {}) {
     // independently pivot from that roadside position across the road.
     function buildCrossingSignal(arms) {
         const g = new THREE.Group();
-        const gates = [],
-            lamps = [];
+        const gates = [], lamps = [];
         for (const arm of arms) {
             const dir = { dc: arm.c, dr: arm.r };
             const driverRight = rightSide(opposite(dir));
             const corner = roadCornerOffset(dir, driverRight);
             const pole = new THREE.Group();
-            vcyl(pole, 0.034, 0.62, 0, 0.31, 0, PAL.pole, "y", 10); // post
+            bcyl(pole, 0.055, 0.92, 0, 0.46, 0, PAL.lampPost, "y", false, true); // pink post
+            rbox(pole, 0.24, 0.28, 0.24, 0, 0.42, 0, PAL.cream, 0.06); // gate housing
             const face = new THREE.Group();
-            vbox(face, 0.3, 0.07, 0.04, 0, 0.56, 0, PAL.signWhite); // crossbuck faces road traffic
-            vbox(face, 0.07, 0.3, 0.04, 0, 0.56, 0, PAL.signWhite);
-            lamps.push(vellipsoid(face, 0.04, 0.04, 0.025, -0.1, 0.44, 0.04, PAL.lampOff));
-            lamps.push(vellipsoid(face, 0.04, 0.04, 0.025, 0.1, 0.44, 0.04, PAL.lampOff));
+            const buck1 = rbox(face, 0.52, 0.13, 0.05, 0, 0.88, 0, PAL.signWhite, 0.05, false); // crossbuck
+            const buck2 = rbox(face, 0.13, 0.52, 0.05, 0, 0.88, 0, PAL.signWhite, 0.05, false);
+            rbox(face, 0.34, 0.2, 0.07, 0, 0.6, 0, PAL.dark, 0.05, false); // lamp board
+            lamps.push(bball(face, 0.07, 0.07, 0.045, -0.1, 0.6, 0.05, PAL.lampOff));
+            lamps.push(bball(face, 0.07, 0.07, 0.045, 0.1, 0.6, 0.05, PAL.lampOff));
             face.rotation.y = faceRotation(dir);
             pole.add(face);
             const gatePivot = new THREE.Group();
-            gatePivot.position.set(0, 0.36, 0); // hinge at the roadside
-            gatePivot.rotation.y = faceRotation(driverRight); // aim across the road
-            const gate = new THREE.Group(); // child boom only pivots up/down
-            vcyl(gate, 0.026, 0.9, 0, 0, -0.45, PAL.gateW, "z", 10); // arm reaches across road (-z)
-            vbox(gate, 0.06, 0.06, 0.16, 0, 0, -0.16, PAL.gateR); // red stripes
-            vbox(gate, 0.06, 0.06, 0.16, 0, 0, -0.5, PAL.gateR);
-            vbox(gate, 0.06, 0.06, 0.16, 0, 0, -0.84, PAL.gateR);
+            gatePivot.position.set(0, 0.46, 0);
+            gatePivot.rotation.y = faceRotation(driverRight);
+            const gate = new THREE.Group();
+            rbox(gate, 0.11, 0.16, 0.98, 0, 0, -0.49, PAL.gateW, 0.05); // chunky boom (-z)
+            for (const oz of [-0.2, -0.52, -0.84]) rbox(gate, 0.13, 0.18, 0.2, 0, 0, oz, PAL.gateR, 0.05, false);
+            rbox(gate, 0.16, 0.22, 0.2, 0, 0, 0.15, PAL.lampPost, 0.06, false); // counterweight
             gate.userData.openX = Math.PI / 2;
             gate.userData.closedX = 0;
-            gate.rotation.x = gate.userData.openX; // up (open) by default; closedX = down/blocking
+            gate.rotation.x = gate.userData.openX;
             gatePivot.add(gate);
             pole.add(gatePivot);
             pole.position.set(corner.dc, 0, corner.dr);
@@ -1927,7 +2150,7 @@ export function createGarden(canvas, opts = {}) {
     }
     function updateNightGlow() {
         props.traverse((o) => {
-            if (o.userData?.glow) o.material = isNight ? PAL.winGlow : PAL.win;
+            if (o.userData?.glow) o.material = isNight ? PAL.winGlow : o.userData.glowDay || PAL.win;
         });
     }
 
@@ -1940,6 +2163,7 @@ export function createGarden(canvas, opts = {}) {
     const isStructure = (code) => STRUCTURE_CODES.includes(code);
     const isBuilding = (code) => BUILDING_CODES.has(code);
     const isSquishy = (code) => !!SHOP[code]?.squishy;
+    const isDecor = (code) => !!SHOP[code]?.decor;
     const isAnimal = (code) => !!SHOP[code]?.animal;
     const isStation = (code) => !!(SHOP[code]?.station || SHOP[code]?.monorailStation);
     const isMonorailStation = (code) => !!SHOP[code]?.monorailStation;
@@ -2041,6 +2265,7 @@ export function createGarden(canvas, opts = {}) {
             row: p ? p.row : null,
             level: w.review_level ?? 0,
             due: dueIds.has(w.id),
+            seed: `${w.id}:${w.word || ""}`,
         });
     });
 
@@ -2049,7 +2274,9 @@ export function createGarden(canvas, opts = {}) {
         const cells = new Map();
         const set = (c, r, patch) => {
             const k = cellKey(c, r);
-            cells.set(k, { ...(cells.get(k) || {}), ...patch });
+            const existing = cells.get(k);
+            if (existing) Object.assign(existing, patch);
+            else cells.set(k, { ...patch });
         };
         for (const it of placedItems) {
             if (it === skipRef || it.id === skipRef) continue;
@@ -2084,7 +2311,7 @@ export function createGarden(canvas, opts = {}) {
                     code: it.code,
                     ...(monorailSurface ? { monorailSurface } : {}),
                 });
-            } else if (isBuilding(it.code) || isSquishy(it.code)) {
+            } else if (isBuilding(it.code) || isSquishy(it.code) || isDecor(it.code)) {
                 for (const spot of footprintCells(it.code, it.col, it.row, it.rotation || 0))
                     set(spot.col, spot.row, {
                         occupant: isSquishy(it.code) ? "squishy" : "structure",
@@ -2257,12 +2484,12 @@ export function createGarden(canvas, opts = {}) {
         centerC = 0,
         centerR = 0,
         plotR = 3;
-    function computeBounds() {
+    function computeBounds(keepCenter = false) {
         const all = [];
         for (const [, p] of plantsModel) if (p.col != null) all.push([p.col, p.row]);
         for (const it of placedItems) {
             if (it.col == null) continue;
-            if (isBuilding(it.code) || isSquishy(it.code)) {
+            if (isBuilding(it.code) || isSquishy(it.code) || isDecor(it.code)) {
                 for (const spot of footprintCells(it.code, it.col, it.row, it.rotation || 0))
                     all.push([spot.col, spot.row]);
             } else all.push([it.col, it.row]);
@@ -2277,8 +2504,13 @@ export function createGarden(canvas, opts = {}) {
                 maxR: Math.max(...all.map((a) => a[1])),
             };
         }
-        centerC = (B.minC + B.maxC) / 2;
-        centerR = (B.minR + B.maxR) / 2;
+        // keepCenter: edits that grow the field by a ring must not shift the
+        // world origin (that would move every plant/item and force a full
+        // rebuild). The camera clamp + shadow extent follow B regardless.
+        if (!keepCenter) {
+            centerC = (B.minC + B.maxC) / 2;
+            centerR = (B.minR + B.maxR) / 2;
+        }
         cols = B.maxC + PAD - (B.minC - PAD) + 1;
         rows = B.maxR + PAD - (B.minR - PAD) + 1;
         plotR = Math.max(cols, rows) * SP * 0.6 + 1;
@@ -2339,7 +2571,6 @@ export function createGarden(canvas, opts = {}) {
     let props = new THREE.Group(); // plant + vehicle sprites
     scene.add(ground);
     scene.add(props);
-    const blockCells = []; // { mesh, col, row } for raycast → cell
     let plantSprites = []; // plant: { group, baseY, phase, wordId, due, pop?, dropEntry? } | drop: { sprite, baseY, phase, drop:true }
     let vehicleSprites = []; // { group, id, code, phase } — 3D voxel models
     let attractionModels = []; // { group, code, phase } — animated playset landmarks
@@ -2379,7 +2610,7 @@ export function createGarden(canvas, opts = {}) {
     // objects are reused — no per-frame allocation.
     const PARTICLE_CAP = 60;
     const particles = [];
-    function spawnParticles(x, y, z, emojis, count, spread = 0.55, rise = 0.85) {
+    function spawnParticles(x, y, z, emojis, count, spread = 0.55, rise = 0.85, size = 1) {
         for (let i = 0; i < count; i++) {
             let pt = particles.find((q) => q.life <= 0);
             if (!pt) {
@@ -2400,7 +2631,7 @@ export function createGarden(canvas, opts = {}) {
             pt.vx = (Math.random() - 0.5) * 0.45;
             pt.vy = rise * (0.8 + Math.random() * 0.45);
             pt.vz = (Math.random() - 0.5) * 0.45;
-            const sc = 0.34 + Math.random() * 0.22;
+            const sc = (0.34 + Math.random() * 0.22) * size;
             pt.sprite.scale.set(sc, sc, 1);
             pt.sprite.material.opacity = 1;
             pt.sprite.visible = true;
@@ -2462,7 +2693,7 @@ export function createGarden(canvas, opts = {}) {
         code === "monorailtrain"
             ? TOP + 0.42
             : code === "train" || code === "traincar"
-              ? TOP + 0.16
+              ? TOP + 0.27
               : code === "privatejet"
                 ? TOP + 0.14
                 : TOP + 0.115;
@@ -2775,133 +3006,144 @@ export function createGarden(canvas, opts = {}) {
         };
     }
 
-    function addRoadTile(x, z, adj, { curbs = true, highway = false } = {}) {
-        const slab = new THREE.Mesh(slabGeo, solidMats(highway ? highwayMat : roadMat));
+    // ── Connecting tiles (Phase 1 soft-style upgrade) ─────────────────────────
+    // GEOMETRY ONLY: surfaces, adjacency and routing are unchanged. Every slab
+    // still spans the full cell (SP) and markings use per-tile offsets that
+    // line up across seams, so straight/corner/T/cross/end joins stay flush.
+    function adjacentSurface(c, r, surface, cells) {
+        return {
+            n: cells.get(cellKey(c, r - 1))?.surface === surface,
+            s: cells.get(cellKey(c, r + 1))?.surface === surface,
+            e: cells.get(cellKey(c + 1, r))?.surface === surface,
+            w: cells.get(cellKey(c - 1, r))?.surface === surface,
+        };
+    }
+    const DIRV = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] };
+
+    function addRoadTile(x, z, adj, { curbs = true, highway = false, markings = true } = {}) {
+        const slab = new THREE.Mesh(slabGeo, highway ? highwayMat : roadMat);
         slab.position.set(x, TOP + 0.06, z);
+        slab.receiveShadow = true;
         ground.add(slab);
-        // Yellow centre markings reach toward connected neighbours (auto-connect).
         const ns = adj.n || adj.s,
             ew = adj.e || adj.w,
             iso = !ns && !ew;
         const markY = TOP + 0.12;
-        if (ns || iso) {
-            const m = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.04, SP), solidMats(lineMat));
-            m.position.set(x, markY, z);
-            ground.add(m);
+        // Bold dashed centre line: one fat dash per arm, repeating every tile
+        // so dashes stay evenly spaced and flush across seams.
+        const dash = (alongZ, off) =>
+            tbox(ground, alongZ ? 0.12 : 0.34, 0.035, alongZ ? 0.34 : 0.12,
+                x + (alongZ ? 0 : off), markY, z + (alongZ ? off : 0), lineMat);
+        const arms = !markings ? [] : iso ? ["n", "s"] : ["n", "s", "e", "w"].filter((d) => adj[d]);
+        if (arms.length >= 3) tbox(ground, 0.24, 0.035, 0.24, x, markY, z, lineMat); // junction centre
+        for (const dir of arms) {
+            const alongZ = dir === "n" || dir === "s";
+            const sign = dir === "n" || dir === "w" ? -1 : 1;
+            dash(alongZ, sign * 0.27);
         }
-        if (ew) {
-            const m = new THREE.Mesh(new THREE.BoxGeometry(SP, 0.04, 0.08), solidMats(lineMat));
-            m.position.set(x, markY, z);
-            ground.add(m);
-        }
-        if (highway) {
-            const edgeMat = solidMats(PAL.buildingWhite);
-            if (ns || iso) {
-                for (const ox of [-0.39, 0.39]) {
-                    const edge = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.04, SP), edgeMat);
-                    edge.position.set(x + ox, markY, z);
-                    ground.add(edge);
-                }
-            }
-            if (ew) {
-                for (const oz of [-0.39, 0.39]) {
-                    const edge = new THREE.Mesh(new THREE.BoxGeometry(SP, 0.04, 0.035), edgeMat);
-                    edge.position.set(x, markY, z + oz);
-                    ground.add(edge);
-                }
-            }
-        }
+        // White edge lines just inside the kerbs (concept-art road border).
+        if (markings && (ns || iso))
+            for (const ox of [-0.4, 0.4])
+                tbox(ground, highway ? 0.08 : 0.055, 0.03, SP, x + ox, markY, z, PAL.sockWhite);
+        if (markings && ew)
+            for (const oz of [-0.4, 0.4])
+                tbox(ground, SP, 0.03, highway ? 0.08 : 0.055, x, markY, z + oz, PAL.sockWhite);
         if (!curbs) return;
-        const curbEdges = [
-            ["n", 0, -0.46, SP, 0.04],
-            ["s", 0, 0.46, SP, 0.04],
-            ["w", -0.46, 0, 0.04, SP],
-            ["e", 0.46, 0, 0.04, SP],
-        ];
-        for (const [dir, ox, oz, w, d] of curbEdges) {
+        // Chunky cream kerbs on unconnected edges, rounded corner caps where
+        // two kerbed edges meet (junction corners read soft, not square).
+        for (const dir of ["n", "s", "e", "w"]) {
             if (adj[dir]) continue;
-            const curb = new THREE.Mesh(new THREE.BoxGeometry(w, 0.035, d), solidMats(stoneMat));
-            curb.position.set(x + ox, TOP + 0.13, z + oz);
-            ground.add(curb);
+            const [dc, dr] = DIRV[dir];
+            const alongZ = dc !== 0;
+            tbox(ground, alongZ ? 0.11 : SP, 0.1, alongZ ? SP : 0.11,
+                x + dc * 0.43, TOP + 0.13, z + dr * 0.43, stoneMat);
         }
+        for (const [dx, dz, a, b] of [[-1, -1, "w", "n"], [1, -1, "e", "n"], [-1, 1, "w", "s"], [1, 1, "e", "s"]])
+            if (!adj[a] && !adj[b]) tcyl(ground, 0.085, 0.11, x + dx * 0.43, TOP + 0.135, z + dz * 0.43, stoneMat);
     }
-    function addTrailTile(x, z, adj) {
-        const pathMat = solidMats(trailMat);
-        const path = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.1, 0.58), pathMat);
-        path.position.set(x, TOP + 0.06, z);
-        ground.add(path);
+    function addTrailTile(x, z, adj, c = 0, r = 0) {
+        // Sandy path: wide centre pad + arms to connected neighbours, chunky
+        // stepping stones and pebble edges seeded per cell.
+        const W = 0.74;
+        tbox(ground, W, 0.1, W, x, TOP + 0.06, z, trailMat);
         for (const dir of ["n", "s", "e", "w"]) {
             if (!adj[dir]) continue;
-            const alongZ = dir === "n" || dir === "s";
-            const arm = new THREE.Mesh(
-                new THREE.BoxGeometry(alongZ ? 0.58 : 0.5, 0.1, alongZ ? 0.5 : 0.58),
-                pathMat,
-            );
-            arm.position.set(
-                x + (dir === "e" ? 0.25 : dir === "w" ? -0.25 : 0),
-                TOP + 0.06,
-                z + (dir === "s" ? 0.25 : dir === "n" ? -0.25 : 0),
-            );
-            ground.add(arm);
+            const [dc, dr] = DIRV[dir];
+            tbox(ground, dc ? 0.5 : W, 0.1, dr ? 0.5 : W, x + dc * 0.25, TOP + 0.06, z + dr * 0.25, trailMat);
         }
+        const ns = adj.n || adj.s, ew = adj.e || adj.w;
+        for (let i = 0; i < 3; i++) {
+            const t = -0.3 + i * 0.3 + (tileHash(c, r, i) - 0.5) * 0.08;
+            const side = (tileHash(c, r, i + 7) - 0.5) * 0.26;
+            const sx = ew && !ns ? x + t : x + side;
+            const sz = ew && !ns ? z + side : z + t;
+            tball(ground, 0.14, 0.045, 0.11, sx, TOP + 0.11, sz, PAL.stoneWarm);
+        }
+        for (const [ox, oz] of [[-0.4, -0.4], [0.4, -0.34], [-0.36, 0.4], [0.42, 0.38]])
+            if (tileHash(c + Math.round(ox * 10), r + Math.round(oz * 10), 3) > 0.4)
+                tball(ground, 0.065, 0.045, 0.06, x + ox, TOP + 0.05, z + oz, PAL.gravel);
     }
     function addSidewalkTile(x, z, adj, roadAdj) {
-        const slab = new THREE.Mesh(slabGeo, solidMats(sidewalkMat));
-        slab.position.set(x, TOP + 0.06, z);
+        const slab = new THREE.Mesh(slabGeo, sidewalkMat);
+        slab.position.set(x, TOP + 0.07, z);
+        slab.receiveShadow = true;
         ground.add(slab);
-        for (const [dir, hasJoint] of Object.entries(adj)) {
-            if (!hasJoint) continue;
-            const alongZ = dir === "n" || dir === "s";
-            const joint = new THREE.Mesh(
-                new THREE.BoxGeometry(alongZ ? 0.025 : SP, 0.015, alongZ ? SP : 0.025),
-                solidMats(sidewalkJointMat),
-            );
-            joint.position.set(x, TOP + 0.115, z);
-            ground.add(joint);
+        // Bold paver joints on a half-tile grid — lines continue across seams.
+        for (const off of [-0.25, 0, 0.25]) {
+            tbox(ground, 0.028, 0.02, SP, x + off, TOP + 0.122, z, sidewalkJointMat);
+            tbox(ground, SP, 0.02, 0.028, x, TOP + 0.122, z + off, sidewalkJointMat);
         }
-        for (const [dir, touchesRoad] of Object.entries(roadAdj)) {
-            if (!touchesRoad) continue;
-            const alongZ = dir === "n" || dir === "s";
-            const curb = new THREE.Mesh(
-                new THREE.BoxGeometry(alongZ ? SP : 0.06, 0.08, alongZ ? 0.06 : SP),
-                solidMats(stoneMat),
-            );
-            curb.position.set(
-                x + (dir === "e" ? 0.47 : dir === "w" ? -0.47 : 0),
-                TOP + 0.14,
-                z + (dir === "s" ? 0.47 : dir === "n" ? -0.47 : 0),
-            );
-            ground.add(curb);
+        // Chunky rounded kerb where the sidewalk meets a road.
+        for (const dir of ["n", "s", "e", "w"]) {
+            if (!roadAdj[dir]) continue;
+            const [dc, dr] = DIRV[dir];
+            tbox(ground, dc ? 0.12 : SP, 0.12, dc ? SP : 0.12,
+                x + dc * 0.425, TOP + 0.14, z + dr * 0.425, PAL.stoneWarmDk);
         }
     }
     function addCrosswalkTile(x, z, roadAdj) {
+        // Wide bold zebra bars (concept art), rounded ends.
         const roadRunsNorthSouth = roadAdj.n || roadAdj.s;
-        for (const offset of [-0.32, -0.16, 0, 0.16, 0.32]) {
-            const stripe = roadRunsNorthSouth
-                ? new THREE.BoxGeometry(0.085, 0.035, 0.82)
-                : new THREE.BoxGeometry(0.82, 0.035, 0.085);
-            const mesh = new THREE.Mesh(stripe, solidMats(PAL.runwayLine));
-            mesh.position.set(
-                x + (roadRunsNorthSouth ? offset : 0),
-                TOP + 0.13,
-                z + (roadRunsNorthSouth ? 0 : offset),
-            );
-            ground.add(mesh);
+        for (const offset of [-0.36, -0.18, 0, 0.18, 0.36]) {
+            const w = roadRunsNorthSouth ? 0.13 : 0.92;
+            const d = roadRunsNorthSouth ? 0.92 : 0.13;
+            const ox = roadRunsNorthSouth ? offset : 0;
+            const oz = roadRunsNorthSouth ? 0 : offset;
+            tbox(ground, w, 0.04, d, x + ox, TOP + 0.13, z + oz, PAL.sockWhite);
+            const ex = roadRunsNorthSouth ? 0 : 0.46, ez = roadRunsNorthSouth ? 0.46 : 0;
+            tball(ground, 0.065, 0.025, 0.065, x + ox - ex, TOP + 0.13, z + oz - ez, PAL.sockWhite);
+            tball(ground, 0.065, 0.025, 0.065, x + ox + ex, TOP + 0.13, z + oz + ez, PAL.sockWhite);
         }
     }
     function addRoundaboutTile(x, z, cell, adj) {
         if (cell.roundaboutCenter) {
-            const island = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.12, 12), solidMats(grassMat));
-            island.position.set(x, TOP + 0.12, z);
+            // Big fountain centrepiece on a flower-ringed grass island.
+            tcyl(ground, 0.52, 0.09, x, TOP + 0.1, z, PAL.stoneWarmDk); // kerb ring
+            const island = new THREE.Mesh(unitCylGeo, grassMat);
+            island.scale.set(0.5, 0.18, 0.5);
+            island.userData.sharedGeometry = true;
+            island.position.set(x, TOP + 0.16, z);
+            island.castShadow = true;
+            island.receiveShadow = true;
             ground.add(island);
-            const marker = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 0.34), solidMats(PAL.bloomY));
-            marker.position.set(x, TOP + 0.2, z);
-            ground.add(marker);
+            tcyl(ground, 0.37, 0.1, x, TOP + 0.28, z, PAL.stoneWarm); // basin rim
+            tcyl(ground, 0.32, 0.07, x, TOP + 0.31, z, PAL.fwater); // water
+            tcyl(ground, 0.06, 0.3, x, TOP + 0.46, z, PAL.stoneWarmDk);
+            tcyl(ground, 0.17, 0.07, x, TOP + 0.62, z, PAL.stoneWarm); // upper basin
+            tball(ground, 0.13, 0.1, 0.13, x, TOP + 0.74, z, PAL.fwater); // spray crown
+            for (let i = 0; i < 6; i++) {
+                const a = (i / 6) * Math.PI * 2;
+                tball(ground, 0.04, 0.07, 0.04, x + Math.cos(a) * 0.16, TOP + 0.64, z + Math.sin(a) * 0.16, PAL.fwater);
+            }
+            for (let i = 0; i < 12; i++) {
+                const a = (i / 12) * Math.PI * 2;
+                tball(ground, 0.06, 0.055, 0.06, x + Math.cos(a) * 0.43, TOP + 0.27, z + Math.sin(a) * 0.43,
+                    [PAL.bloom, PAL.bloomY, PAL.bloomW][i % 3]);
+            }
             return;
         }
-        addRoadTile(x, z, adj);
+        addRoadTile(x, z, adj, { markings: false }); // plain ring, no dash grid
     }
-
     function addRailTile(x, z, adj, skipTies = false) {
         const dirs = ["n", "s", "e", "w"].filter((d) => adj[d]);
         const corner = dirs.length === 2 && (adj.n || adj.s) && (adj.e || adj.w);
@@ -2913,24 +3155,26 @@ export function createGarden(canvas, opts = {}) {
             return;
         }
         if (!skipTies) {
-            const tieY = TOP + 0.075;
-            const addTie = (w, d, ox, oz) => {
-                const tie = new THREE.Mesh(new THREE.BoxGeometry(w, 0.065, d), solidMats(tieMat));
-                tie.position.set(x + ox, tieY, z + oz);
-                ground.add(tie);
-            };
-            const tieOffsets = [-0.4, -0.2, 0, 0.2, 0.4];
-            if (ns || iso) for (const oz of tieOffsets) addTie(0.72, 0.075, 0, oz);
-            if (ew) for (const ox of tieOffsets) addTie(0.075, 0.72, ox, 0);
+            // Raised gravel bed with a lighter crown, chunky wooden sleepers.
+            tbox(ground, 0.94, 0.12, 0.94, x, TOP + 0.06, z, PAL.gravel);
+            for (const dir of dirs) {
+                const [dc, dr] = DIRV[dir];
+                tbox(ground, dc ? 0.5 : 0.94, 0.12, dr ? 0.5 : 0.94,
+                    x + dc * 0.25, TOP + 0.06, z + dr * 0.25, PAL.gravel);
+            }
+            const tieY = TOP + 0.17;
+            if (ns || iso)
+                for (const oz of [-0.4, -0.2, 0, 0.2, 0.4])
+                    tbox(ground, 0.84, 0.09, 0.17, x, tieY, z + oz, tieMat);
+            if (ew)
+                for (const ox of [-0.4, -0.2, 0, 0.2, 0.4])
+                    tbox(ground, 0.17, 0.09, 0.84, x + ox, tieY, z, tieMat);
         }
-        const railY = TOP + 0.13;
+        const railY = TOP + 0.25;
         const addPair = (along) => {
-            for (const off of [-0.22, 0.22]) {
-                const geo =
-                    along === "z" ? new THREE.BoxGeometry(0.06, 0.06, SP) : new THREE.BoxGeometry(SP, 0.06, 0.06);
-                const m = new THREE.Mesh(geo, solidMats(railMat));
-                m.position.set(along === "z" ? x + off : x, railY, along === "z" ? z : z + off);
-                ground.add(m);
+            for (const off of [-0.23, 0.23]) {
+                tbox(ground, along === "z" ? 0.09 : SP, 0.08, along === "z" ? SP : 0.09,
+                    along === "z" ? x + off : x, railY, along === "z" ? z : z + off, railMat);
             }
         };
         if (ns || iso) addPair("z");
@@ -2939,44 +3183,47 @@ export function createGarden(canvas, opts = {}) {
     function addMonorailTile(x, z, adj, bridge = false, itemId = null) {
         const trackGroup = new THREE.Group();
         trackGroup.userData.itemId = itemId;
+        trackGroup.userData.noInstance = true; // tappable as an item
         const ns = adj.n || adj.s,
             ew = adj.e || adj.w,
             iso = !ns && !ew;
-        const beamMat = bridge ? PAL.monoRoof : PAL.monoBody;
-        const supportMat = bridge ? PAL.stnPlat : PAL.pole;
+        const beamMat = bridge ? PAL.stoneWarm : PAL.sockWhite;
         const addBeam = (along) => {
-            const beam = new THREE.Mesh(
-                new THREE.BoxGeometry(along === "x" ? SP : 0.2, 0.14, along === "z" ? SP : 0.2),
-                solidMats(beamMat),
-            );
-            beam.position.set(x, TOP + 0.78, z);
-            trackGroup.add(beam);
-            const guide = new THREE.Mesh(
-                new THREE.BoxGeometry(along === "x" ? SP : 0.06, 0.08, along === "z" ? SP : 0.06),
-                solidMats(PAL.monoTrim),
-            );
-            guide.position.set(x, TOP + 0.88, z);
-            trackGroup.add(guide);
+            // Thick cream beam with a fat pink guide stripe on top and sides.
+            tbox(trackGroup, along === "x" ? SP : 0.38, 0.24, along === "z" ? SP : 0.38, x, TOP + 0.72, z, beamMat);
+            tbox(trackGroup, along === "x" ? SP : 0.12, 0.08, along === "z" ? SP : 0.12, x, TOP + 0.87, z, PAL.lampPost);
+            for (const side of [-0.2, 0.2])
+                tbox(trackGroup, along === "x" ? SP : 0.04, 0.09, along === "z" ? SP : 0.04,
+                    x + (along === "z" ? side : 0), TOP + 0.72, z + (along === "x" ? side : 0), PAL.lampPost);
         };
         if (ns || iso) addBeam("z");
         if (ew) addBeam("x");
+        // Big round pillars with pink caps and chunky bases.
         for (const offset of [-0.38, 0.38]) {
-            if (ns || iso) vcyl(trackGroup, 0.055, 0.72, x + offset, TOP + 0.36, z, supportMat, "y", 8);
-            if (ew) vcyl(trackGroup, 0.055, 0.72, x, TOP + 0.36, z + offset, supportMat, "y", 8);
+            if (ns || iso) {
+                tcyl(trackGroup, 0.115, 0.62, x, TOP + 0.31, z + offset, PAL.stoneWarm);
+                tcyl(trackGroup, 0.17, 0.09, x, TOP + 0.63, z + offset, PAL.lampPost);
+                tcyl(trackGroup, 0.18, 0.09, x, TOP + 0.045, z + offset, PAL.stoneWarmDk);
+            }
+            if (ew) {
+                tcyl(trackGroup, 0.115, 0.62, x + offset, TOP + 0.31, z, PAL.stoneWarm);
+                tcyl(trackGroup, 0.17, 0.09, x + offset, TOP + 0.63, z, PAL.lampPost);
+                tcyl(trackGroup, 0.18, 0.09, x + offset, TOP + 0.045, z, PAL.stoneWarmDk);
+            }
         }
+        trackGroup.traverse((o) => {
+            if (o.isMesh) o.castShadow = true;
+        });
         ground.add(trackGroup);
     }
     function addCurvedRailTile(x, z, dirs, skipTies = false) {
-        const railY = TOP + 0.13;
-        const gauge = 0.22;
+        const railY = TOP + 0.25;
+        const gauge = 0.23;
         const vertical = dirs.includes("n") ? "n" : "s";
         const horizontal = dirs.includes("e") ? "e" : "w";
         const sx = horizontal === "e" ? 1 : -1;
         const sz = vertical === "s" ? 1 : -1;
-        const corner = {
-            x: sx * 0.5,
-            z: sz * 0.5,
-        };
+        const corner = { x: sx * 0.5, z: sz * 0.5 };
         const a0 = sx > 0 ? Math.PI : 0;
         const a1 = sz > 0 ? -Math.PI / 2 : Math.PI / 2;
         let da = a1 - a0;
@@ -2986,65 +3233,66 @@ export function createGarden(canvas, opts = {}) {
             const a = a0 + da * t;
             return new THREE.Vector3(x + corner.x + Math.cos(a) * radius, y, z + corner.z + Math.sin(a) * radius);
         };
+        if (!skipTies) {
+            // Raised gravel bed segments + chunky sleepers following the curve.
+            for (const t of [0.04, 0.2, 0.36, 0.5, 0.64, 0.8, 0.96]) {
+                const a = a0 + da * t;
+                const p = arcPoint(0.5, t, TOP + 0.06);
+                const bed = tbox(ground, 0.94, 0.12, 0.32, p.x, p.y, p.z, PAL.gravel);
+                bed.rotation.y = Math.atan2(-Math.sin(a), Math.cos(a));
+            }
+            for (const t of [0.08, 0.27, 0.48, 0.69, 0.88]) {
+                const a = a0 + da * t;
+                const p = arcPoint(0.5, t, TOP + 0.17);
+                const tie = tbox(ground, 0.84, 0.09, 0.17, p.x, p.y, p.z, tieMat);
+                tie.rotation.y = Math.atan2(-Math.sin(a), Math.cos(a));
+            }
+        }
         const addRailCurve = (radius) => {
             const curve = new THREE.CatmullRomCurve3(Array.from({ length: 13 }, (_, i) => arcPoint(radius, i / 12)));
-            const rail = new THREE.Mesh(new THREE.TubeGeometry(curve, 14, 0.035, 8, false), railMat);
+            const rail = new THREE.Mesh(new THREE.TubeGeometry(curve, 14, 0.045, 8, false), railMat);
+            rail.castShadow = true;
             ground.add(rail);
         };
         addRailCurve(0.5 - gauge);
         addRailCurve(0.5 + gauge);
-        if (skipTies) return;
-
-        for (const t of [0.08, 0.27, 0.48, 0.69, 0.88]) {
-            const a = a0 + da * t;
-            const p = arcPoint(0.5, t, TOP + 0.075);
-            const tie = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.065, 0.075), solidMats(tieMat));
-            tie.position.copy(p);
-            tie.rotation.y = Math.atan2(-Math.sin(a), Math.cos(a));
-            ground.add(tie);
-        }
     }
     function addRunwayTile(x, z, adj, info) {
-        const slab = new THREE.Mesh(slabGeo, solidMats(runwayMat));
+        const slab = new THREE.Mesh(slabGeo, runwayMat);
         slab.position.set(x, TOP + 0.065, z);
+        slab.receiveShadow = true;
         ground.add(slab);
         const ns = adj.n || adj.s,
             ew = adj.e || adj.w,
             iso = !ns && !ew;
         const cross = ns && ew;
         const axis = info.active ? info.axis : ns && !ew ? "z" : "x";
-        const markY = TOP + 0.13;
-        const addMark = (w, d, ox, oz) => {
-            const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.035, d), solidMats(PAL.runwayLine));
-            m.position.set(x + ox, markY, z + oz);
-            ground.add(m);
-        };
+        const markY = TOP + 0.125;
+        const addMark = (w, d, ox, oz) => tbox(ground, w, 0.035, d, x + ox, markY, z + oz, PAL.sockWhite);
+        // Bold edge lines along the active axis (both axes at a crossing tile).
+        if (axis === "x" || cross) for (const oz of [-0.43, 0.43]) addMark(SP, 0.065, 0, oz);
+        if (axis === "z" || cross) for (const ox of [-0.43, 0.43]) addMark(0.065, SP, ox, 0);
         if (cross) {
-            addMark(0.72, 0.06, 0, 0);
-            addMark(0.06, 0.72, 0, 0);
-            for (const [ox, oz] of [
-                [-0.28, -0.28],
-                [0.28, -0.28],
-                [-0.28, 0.28],
-                [0.28, 0.28],
-            ])
-                addMark(0.14, 0.04, ox, oz);
+            // No centre cross — just fat centre dashes on each axis.
+            addMark(0.44, 0.11, 0, 0);
         } else if (info.active) {
-            if (axis === "x") {
-                addMark(0.3, 0.06, 0, 0);
-                if (info.index <= 1 || info.index >= info.len - 2)
-                    for (const oz of [-0.16, 0, 0.16]) addMark(0.08, 0.18, 0, oz);
-            } else {
-                addMark(0.06, 0.3, 0, 0);
-                if (info.index <= 1 || info.index >= info.len - 2)
-                    for (const ox of [-0.16, 0, 0.16]) addMark(0.18, 0.08, ox, 0);
-            }
+            const atEnd = info.index === 0 || info.index === info.len - 1;
+            if (atEnd) {
+                // Threshold: wide longitudinal bars at each runway end
+                // (concept art), no centre dash on the end tile.
+                for (const off of [-0.27, -0.09, 0.09, 0.27])
+                    if (axis === "x") addMark(0.78, 0.1, 0, off);
+                    else addMark(0.1, 0.78, off, 0);
+            } else if (axis === "x") addMark(0.44, 0.11, 0, 0);
+            else addMark(0.11, 0.44, 0, 0);
         } else {
-            if (ns || iso) addMark(0.05, 0.7, 0, 0);
-            if (ew) addMark(0.7, 0.05, 0, 0);
+            if (ns || iso) addMark(0.1, 0.5, 0, 0);
+            if (ew) addMark(0.5, 0.1, 0, 0);
         }
         const addLight = (ox, oz, phase) => {
-            const lamp = vellipsoid(ground, 0.045, 0.026, 0.045, x + ox, TOP + 0.16, z + oz, PAL.lampOff);
+            tcyl(ground, 0.035, 0.06, x + ox, TOP + 0.135, z + oz, PAL.pole);
+            const lamp = tball(ground, 0.045, 0.04, 0.045, x + ox, TOP + 0.19, z + oz, PAL.sockWhite);
+            lamp.userData.noInstance = true; // material blinks at night
             runwayLights.push({ lamp, phase });
         };
         if (info.active) {
@@ -3057,28 +3305,125 @@ export function createGarden(canvas, opts = {}) {
             }
         }
     }
-
     function addFenceTile(x, z, adj) {
-        const dirs = [
-            ["n", 0, -0.26, 0.1, 0.1, 0.54],
-            ["s", 0, 0.26, 0.1, 0.1, 0.54],
-            ["e", 0.26, 0, 0.54, 0.1, 0.1],
-            ["w", -0.26, 0, 0.54, 0.1, 0.1],
-        ];
+        // Tall chunky white pickets with pink-capped posts toward connected
+        // neighbours; an isolated tile shows a short cross.
         const iso = !adj.n && !adj.s && !adj.e && !adj.w;
-        const add = (w, h, d, ox, oy, oz, mat) => {
-            const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-            mesh.position.set(x + ox, TOP + oy, z + oz);
-            ground.add(mesh);
-        };
-        vcyl(ground, 0.07, 0.62, x, TOP + 0.34, z, PAL.fencePost, "y", 12);
-        vcyl(ground, 0.09, 0.07, x, TOP + 0.67, z, PAL.fenceCap, "y", 12);
-        for (const [dir, ox, oz, w, h, d] of dirs) {
-            if (!iso && !adj[dir]) continue;
-            add(w, h, d, ox, 0.34, oz, PAL.fenceRail);
-            add(w, h, d, ox, 0.54, oz, PAL.fenceRail);
-            vcyl(ground, 0.055, 0.5, x + ox * 1.8, TOP + 0.3, z + oz * 1.8, PAL.fencePost, "y", 10);
+        const dirs = iso ? ["e", "w"] : ["n", "s", "e", "w"].filter((d) => adj[d]);
+        tcyl(ground, 0.08, 0.74, x, TOP + 0.37, z, PAL.fencePost);
+        tball(ground, 0.1, 0.085, 0.1, x, TOP + 0.78, z, PAL.fenceCap);
+        for (const dir of dirs) {
+            const [dc, dr] = DIRV[dir];
+            const alongZ = dr !== 0;
+            for (const oy of [0.28, 0.56])
+                tbox(ground, alongZ ? 0.06 : 0.52, 0.1, alongZ ? 0.52 : 0.06,
+                    x + dc * 0.26, TOP + oy, z + dr * 0.26, PAL.fenceRail);
+            for (const t of [0.13, 0.28, 0.43]) {
+                const px = x + dc * t, pz = z + dr * t;
+                tbox(ground, alongZ ? 0.14 : 0.065, 0.66, alongZ ? 0.065 : 0.14, px, TOP + 0.33, pz, PAL.fencePost);
+                const cap = new THREE.Mesh(unitConeGeo, PAL.fencePost);
+                cap.scale.set(0.09, 0.14, 0.09);
+                cap.userData.sharedGeometry = true;
+                cap.position.set(px, TOP + 0.72, pz);
+                cap.rotation.y = Math.PI / 4;
+                cap.castShadow = true;
+                ground.add(cap);
+            }
         }
+    }
+    function addOceanTile(x, z, c, r, shoreAdj) {
+        // Big wave caps seeded per cell + fat foam scallops toward the beach.
+        for (let i = 0; i < 3; i++) {
+            const ox = (tileHash(c, r, i + 11) - 0.5) * 0.62;
+            const oz = (tileHash(c, r, i + 23) - 0.5) * 0.62;
+            const wave = tball(ground, 0.26, 0.045, 0.09, x + ox, TOP + 0.02, z + oz, PAL.waveLt);
+            wave.rotation.y = tileHash(c, r, i + 31) * Math.PI;
+        }
+        for (const dir of ["n", "s", "e", "w"]) {
+            if (!shoreAdj[dir]) continue;
+            const [dc, dr] = DIRV[dir];
+            tbox(ground, dc ? 0.15 : SP, 0.04, dr ? 0.15 : SP,
+                x + dc * 0.425, TOP + 0.025, z + dr * 0.425, PAL.foam);
+            for (const t of [-0.32, 0, 0.32])
+                tball(ground, 0.13, 0.045, 0.13,
+                    x + dc * 0.4 + (dr ? t : 0), TOP + 0.035, z + dr * 0.4 + (dc ? t : 0), PAL.foam);
+        }
+    }
+    function addBeachTile(x, z, c, r, oceanAdj) {
+        tbox(ground, SP, 0.09, SP, x, TOP + 0.045, z, beachMat); // soft sand cushion
+        for (const dir of ["n", "s", "e", "w"]) {
+            if (!oceanAdj[dir]) continue;
+            const [dc, dr] = DIRV[dir];
+            tbox(ground, dc ? 0.18 : SP, 0.045, dr ? 0.18 : SP,
+                x + dc * 0.41, TOP + 0.09, z + dr * 0.41, PAL.foam);
+            for (const t of [-0.3, 0, 0.3])
+                tball(ground, 0.1, 0.035, 0.1,
+                    x + dc * 0.36 + (dr ? t : 0), TOP + 0.095, z + dr * 0.36 + (dc ? t : 0), PAL.foam);
+        }
+        // Seeded shells and a starfish.
+        for (let i = 0; i < 2; i++) {
+            if (tileHash(c, r, i + 41) < 0.3) continue;
+            const ox = (tileHash(c, r, i + 43) - 0.5) * 0.65;
+            const oz = (tileHash(c, r, i + 47) - 0.5) * 0.65;
+            tball(ground, 0.065, 0.035, 0.055, x + ox, TOP + 0.1, z + oz,
+                i === 0 ? PAL.bloom : PAL.sockWhite);
+        }
+        if (tileHash(c, r, 53) > 0.65) {
+            const ox = (tileHash(c, r, 59) - 0.5) * 0.5, oz = (tileHash(c, r, 61) - 0.5) * 0.5;
+            for (let i = 0; i < 5; i++) {
+                const a = (i / 5) * Math.PI * 2;
+                tball(ground, 0.045, 0.03, 0.045, x + ox + Math.cos(a) * 0.07, TOP + 0.1, z + oz + Math.sin(a) * 0.07,
+                    PAL.sockOrange);
+            }
+            tball(ground, 0.06, 0.045, 0.06, x + ox, TOP + 0.105, z + oz, PAL.sockOrange);
+        }
+    }
+    function addParkingTile(x, z, adj = {}) {
+        const slab = new THREE.Mesh(slabGeo, parkingMat);
+        slab.position.set(x, TOP + 0.06, z);
+        slab.receiveShadow = true;
+        ground.add(slab);
+        // Two clear bays per tile; lines repeat so rows of tiles align.
+        for (const ox of [-0.48, 0, 0.48])
+            tbox(ground, 0.065, 0.035, 0.86, x + ox, TOP + 0.12, z, PAL.sockWhite);
+        tbox(ground, SP, 0.035, 0.065, x, TOP + 0.12, z - 0.43, PAL.sockWhite);
+        tbox(ground, SP, 0.035, 0.065, x, TOP + 0.12, z + 0.43, PAL.sockWhite);
+        for (const ox of [-0.24, 0.24])
+            tbox(ground, 0.36, 0.1, 0.11, x + ox, TOP + 0.15, z - 0.33, PAL.stoneWarmDk); // wheel stops
+        // Cream kerbs on edges that don't join another parking tile.
+        for (const dir of ["n", "s", "e", "w"]) {
+            if (adj[dir]) continue;
+            const [dc, dr] = DIRV[dir];
+            tbox(ground, dc ? 0.1 : SP, 0.1, dc ? SP : 0.1,
+                x + dc * 0.44, TOP + 0.125, z + dr * 0.44, stoneMat);
+        }
+    }
+    function addBridgeTile(x, z, adj, kind) {
+        // Chunky side beams, railed edges and a stone arch pier. Timber deck
+        // planks (pier look) under both road and rail decks.
+        const ns = adj.n || adj.s, ew = adj.e || adj.w;
+        const alongZ = ns || !ew;
+        for (const t of [-0.33, 0, 0.33])
+            tbox(ground, alongZ ? 0.92 : 0.24, 0.07, alongZ ? 0.24 : 0.92,
+                x + (alongZ ? 0 : t), TOP + 0.08, z + (alongZ ? t : 0), PAL.deckWood);
+        for (const side of [-0.46, 0.46]) {
+            const ox = alongZ ? side : 0, oz = alongZ ? 0 : side;
+            tbox(ground, alongZ ? 0.13 : SP, 0.22, alongZ ? SP : 0.13, x + ox, TOP + 0.03, z + oz, PAL.stoneWarm);
+            tbox(ground, alongZ ? 0.08 : SP, 0.08, alongZ ? SP : 0.08, x + ox, TOP + 0.42, z + oz, PAL.sockWhite);
+            tbox(ground, alongZ ? 0.05 : SP, 0.05, alongZ ? SP : 0.05, x + ox, TOP + 0.27, z + oz, PAL.sockWhite);
+            for (const t of [-0.38, 0, 0.38])
+                tcyl(ground, 0.045, 0.34, x + ox + (alongZ ? 0 : t), TOP + 0.26, z + oz + (alongZ ? t : 0), PAL.sockWhite);
+        }
+        // Arch pier dropping toward the water.
+        tbox(ground, alongZ ? 0.78 : 0.26, 0.6, alongZ ? 0.26 : 0.78, x, TOP - 0.32, z, PAL.stoneWarmDk);
+    }
+    function addCrossingDeck(x, z, roadAdj, railAdj) {
+        // Timber panels between/around the rails so the road reads as one
+        // surface; signals/gates are added separately in buildLayout.
+        const railAlongZ = railAdj.n || railAdj.s;
+        for (const off of [-0.37, 0, 0.37])
+            tbox(ground, railAlongZ ? 0.17 : SP, 0.06, railAlongZ ? SP : 0.17,
+                x + (railAlongZ ? off : 0), TOP + 0.13, z + (railAlongZ ? 0 : off), PAL.deckWood);
     }
     function buildVehicleModel(it) {
         if (it.code === "monorailtrain") return buildMonorailTrain();
@@ -3093,78 +3438,286 @@ export function createGarden(canvas, opts = {}) {
         return buildCar(it.paint || carColor(it.id));
     }
 
-    function buildLayout() {
-        resetAnimalWalkers();
-        // dispose old dynamic meshes
-        disposeGroup(ground);
-        disposeGroup(props);
+    // ── Layered build ─────────────────────────────────────────────────────────
+    // The garden is built in three layers so editing one item never rebuilds
+    // the world (the old full rebuild recreated ~24k meshes / 39k draw calls
+    // on every place/move and lost the WebGL context on iPad):
+    //   ground     — blocks, cushions, grass decor, connecting tiles, traffic.
+    //                Static meshes are collapsed into InstancedMesh buckets
+    //                keyed by geometry+material (a handful of draw calls).
+    //   plantLayer — word plants instanced the same way, sway/bob in the
+    //                vertex shader, one invisible instanced hit-proxy for taps.
+    //   props      — placed items as individual groups (buildings, squishies,
+    //                vehicles…), so one item can be rebuilt/moved alone.
+    // Full buildLayout() runs on load and when the field bounds change (the
+    // world origin shifts). Place/move/remove/rotate go through
+    // refreshAfterEdit(), which rebuilds only the ground layer (network
+    // neighbours, decor suppression, traffic) plus the one edited item —
+    // plants, the bulk of the garden, are untouched.
+    let plantLayer = null;
+    let plantHitMesh = null;
+    const itemGroups = new Map(); // item id -> group in props
+    const plantEntries = new Map(); // wordId -> plant entry
+    const swayUniform = { value: 0 };
+    const plantMatCache = new Map();
+    function plantMaterial(mat) {
+        let m = plantMatCache.get(mat.uuid);
+        if (m) return m;
+        m = mat.clone();
+        m.onBeforeCompile = (shader) => {
+            shader.uniforms.uSwayTime = swayUniform;
+            shader.vertexShader =
+                "attribute vec3 aSway;\nuniform float uSwayTime;\n" +
+                shader.vertexShader.replace(
+                    "#include <project_vertex>",
+                    `vec4 mvPosition = vec4( transformed, 1.0 );
+                    #ifdef USE_INSTANCING
+                        mvPosition = instanceMatrix * mvPosition;
+                    #endif
+                    float swayH = clamp( mvPosition.y - 0.5, 0.0, 1.8 );
+                    mvPosition.x += sin( uSwayTime * 1.1 + aSway.x ) * 0.04 * aSway.y * swayH;
+                    mvPosition.z += cos( uSwayTime * 0.9 + aSway.x ) * 0.027 * aSway.y * swayH;
+                    mvPosition.y += sin( uSwayTime * 1.6 + aSway.x ) * aSway.z;
+                    mvPosition = modelViewMatrix * mvPosition;
+                    gl_Position = projectionMatrix * mvPosition;`,
+                );
+        };
+        m.customProgramCacheKey = () => "plantSway";
+        plantMatCache.set(mat.uuid, m);
+        return m;
+    }
+    const _m4 = new THREE.Matrix4();
+    const _q = new THREE.Quaternion();
+    const _e = new THREE.Euler();
+    const _v = new THREE.Vector3();
+    const _s = new THREE.Vector3();
+    function composeMatrix(x, y, z, sx = 1, sy = 1, sz = 1, rotY = 0) {
+        if (!rotY) return [sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, sz, 0, x, y, z, 1];
+        _e.set(0, rotY, 0);
+        _q.setFromEuler(_e);
+        return new THREE.Matrix4().compose(_v.set(x, y, z), _q, _s.set(sx, sy, sz)).elements;
+    }
+    // Turn bucketed matrices into InstancedMeshes under `parent`.
+    // buckets: Map key -> { geo, mat, cast, receive, matrices, sway? }
+    function emitBuckets(parent, buckets, sway = false) {
+        const meshes = new Map();
+        for (const [key, b] of buckets) {
+            if (!b.count) continue;
+            let geo = b.geo;
+            let mat = b.mat;
+            if (sway) {
+                geo = b.geo.clone(); // owned: carries the per-instance aSway attribute
+                geo.setAttribute("aSway", new THREE.InstancedBufferAttribute(new Float32Array(b.sway), 3));
+                mat = plantMaterial(b.mat);
+            }
+            const im = new THREE.InstancedMesh(geo, mat, b.count);
+            im.instanceMatrix.array.set(b.matrices);
+            im.instanceMatrix.needsUpdate = true;
+            im.castShadow = !!b.cast;
+            im.receiveShadow = b.receive !== false;
+            im.frustumCulled = false; // instances span the whole field
+            if (!sway) im.userData.sharedGeometry = true; // bucket geos are shared/cached
+            parent.add(im);
+            meshes.set(key, im);
+        }
+        return meshes;
+    }
+    function pushBucket(b, elements) {
+        b.matrices.push(...elements);
+        b.count++;
+    }
+    function bucketFor(buckets, geo, mat, cast = false, receive = true) {
+        const key = geo.uuid + "|" + mat.uuid + "|" + (cast ? 1 : 0) + (receive ? 1 : 0);
+        let b = buckets.get(key);
+        if (!b) {
+            b = { geo, mat, cast, receive, matrices: [], sway: [], count: 0 };
+            buckets.set(key, b);
+        }
+        return [key, b];
+    }
+    // Collapse every static mesh under root into instanced buckets. Animated
+    // or material-swapping subtrees opt out with userData.noInstance; glow
+    // windows (material swapped at night) and transparent/label meshes stay.
+    function instanceStatic(root) {
+        root.updateMatrixWorld(true);
+        const buckets = new Map();
+        const remove = [];
+        const walk = (o, skip) => {
+            skip = skip || !!o.userData?.noInstance;
+            if (
+                o.isMesh &&
+                !o.isInstancedMesh &&
+                !skip &&
+                !Array.isArray(o.material) &&
+                !o.material?.transparent &&
+                !o.userData?.glow &&
+                !o.userData?.labelMaterial
+            ) {
+                const [, b] = bucketFor(buckets, o.geometry, o.material, o.castShadow, o.receiveShadow);
+                b.matrices.push(...o.matrixWorld.elements);
+                b.count++;
+                remove.push(o);
+            }
+            for (const child of [...o.children]) walk(child, skip);
+        };
+        walk(root, false);
+        for (const o of remove) o.removeFromParent();
+        emitBuckets(root, buckets);
+    }
+    function applyQuality() {
+        // Pixel ratio by field size on touch; shadow camera fitted to field.
+        if (coarse) {
+            const pr = cols * rows > 2500 ? 1.0 : 1.25;
+            if (renderer.getPixelRatio() !== Math.min(window.devicePixelRatio, pr)) {
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio, pr));
+                syncViewport();
+            }
+        }
+        const extent = Math.max(cols, rows) * 0.72 + 4;
+        const cam = sunLight.shadow.camera;
+        cam.left = -extent;
+        cam.right = extent;
+        cam.top = extent;
+        cam.bottom = -extent;
+        cam.far = extent * 2.4;
+        cam.updateProjectionMatrix();
+        sunLight.position.set(extent * 0.45, extent * 0.75, extent * 0.3);
+        renderer.shadowMap.needsUpdate = true;
+    }
+
+    // Per-cell tile templates: a connecting tile's geometry depends only on
+    // its surface + neighbour mask (plus seed for trail/ocean/beach), so each
+    // distinct tile is built once and then instanced by translation. Ground
+    // rebuilds (surface edits) become bucket pushes, not mesh construction.
+    const tileTemplates = new Map();
+    function renderCellTiles(x, z, cell, c, r, cells) {
+        if (cell?.surface === "road")
+            addRoadTile(x, z, adjacentTrack(c, r, "road", cells), { highway: cell.code === "highway" });
+        if (cell?.surface === "trail") addTrailTile(x, z, adjacentTrack(c, r, "trail", cells), c, r);
+        if (cell?.surface === "sidewalk")
+            addSidewalkTile(x, z, adjacentTrack(c, r, "sidewalk", cells), adjacentTrack(c, r, "road", cells));
+        if (cell?.surface === "roundabout") addRoundaboutTile(x, z, cell, adjacentTrack(c, r, "road", cells));
+        if (cell?.surface === "roadbridge") {
+            addRoadTile(x, z, adjacentTrack(c, r, "road", cells), { curbs: false });
+            addBridgeTile(x, z, adjacentTrack(c, r, "road", cells), "road");
+        }
+        if (cell?.surface === "rail") addRailTile(x, z, adjacentTrack(c, r, "rail", cells));
+        if (cell?.surface === "railbridge") {
+            addBridgeTile(x, z, adjacentTrack(c, r, "rail", cells), "rail");
+            addRailTile(x, z, adjacentTrack(c, r, "rail", cells), true);
+        }
+        if (cell?.surface === "fence") addFenceTile(x, z, adjacentFence(c, r, cells));
+        if (cell?.surface === "crossing") {
+            addRoadTile(x, z, adjacentTrack(c, r, "road", cells), { curbs: false });
+            addCrossingDeck(x, z, adjacentTrack(c, r, "road", cells), adjacentTrack(c, r, "rail", cells));
+            addRailTile(x, z, adjacentTrack(c, r, "rail", cells), true);
+        }
+        if (cell?.surface === "parking") addParkingTile(x, z, adjacentSurface(c, r, "parking", cells));
+        if (cell?.surface === "ocean")
+            addOceanTile(x, z, c, r, {
+                n: cells.get(cellKey(c, r - 1))?.surface === "beach",
+                s: cells.get(cellKey(c, r + 1))?.surface === "beach",
+                e: cells.get(cellKey(c + 1, r))?.surface === "beach",
+                w: cells.get(cellKey(c - 1, r))?.surface === "beach",
+            });
+        if (cell?.surface === "beach") addBeachTile(x, z, c, r, adjacentSurface(c, r, "ocean", cells));
+        if (cell?.crosswalk && cell.surface === "road")
+            addCrosswalkTile(x, z, adjacentTrack(c, r, "road", cells));
+    }
+    function cellTileTemplate(cell, c, r, cells) {
+        const mask = (a) => (a.n ? 8 : 0) | (a.s ? 4 : 0) | (a.e ? 2 : 0) | (a.w ? 1 : 0);
+        const surf = cell.surface;
+        let key = surf + "|" + (cell.code || "") + "|" + (cell.crosswalk ? 1 : 0) + "|" + (cell.roundaboutCenter ? 1 : 0);
+        if (["road", "roadbridge", "crossing", "roundabout"].includes(surf))
+            key += "|r" + mask(adjacentTrack(c, r, "road", cells));
+        if (["rail", "railbridge", "crossing"].includes(surf)) key += "|t" + mask(adjacentTrack(c, r, "rail", cells));
+        if (surf === "trail") key += "|p" + mask(adjacentTrack(c, r, "trail", cells)) + "|" + c + "," + r;
+        if (surf === "sidewalk")
+            key += "|s" + mask(adjacentTrack(c, r, "sidewalk", cells)) + "r" + mask(adjacentTrack(c, r, "road", cells));
+        if (surf === "fence") key += "|f" + mask(adjacentFence(c, r, cells));
+        if (surf === "parking") key += "|k" + mask(adjacentSurface(c, r, "parking", cells));
+        if (surf === "ocean" || surf === "beach")
+            key += "|o" + mask(adjacentSurface(c, r, surf === "ocean" ? "beach" : "ocean", cells)) + "|" + c + "," + r;
+        let tpl = tileTemplates.get(key);
+        if (tpl) return tpl;
+        const saved = ground;
         ground = new THREE.Group();
-        props = new THREE.Group();
+        renderCellTiles(0, 0, cell, c, r, cells);
+        ground.updateMatrixWorld(true);
+        tpl = [];
+        ground.traverse((o) => {
+            if (o.isMesh && !Array.isArray(o.material) && !o.material?.transparent)
+                tpl.push({
+                    geo: o.geometry,
+                    mat: o.material,
+                    cast: o.castShadow,
+                    receive: o.receiveShadow,
+                    elements: [...o.matrixWorld.elements],
+                });
+        });
+        ground = saved;
+        tileTemplates.set(key, tpl);
+        return tpl;
+    }
+    function buildGround() {
+        disposeGroup(ground);
+        ground = new THREE.Group();
         scene.add(ground);
-        scene.add(props);
-        blockCells.length = 0;
-        plantSprites = [];
-        vehicleSprites = [];
-        attractionModels = [];
-        squishyModels = [];
-        plantTops = [];
         runwayLights = [];
-        cottageSpot = null;
-
-        reconcileCrosswalkPlacements();
-        computeBounds();
-        const cells = computeCells();
-        currentCells = cells;
-
-        // Blocks for the whole padded rectangle.
+        const cells = currentCells;
+        const buckets = new Map();
+        const decorDensity = cols * rows > 1600 ? 0.5 : 1; // cap decor on huge fields
+        const dirtB = bucketFor(buckets, blockGeo, dirtMat)[1];
+        const waterB = bucketFor(buckets, blockGeo, waterMat)[1];
+        const oceanB = bucketFor(buckets, blockGeo, oceanMat)[1];
+        const plateBs = new Map();
+        const plateFor = (mat) => {
+            if (!plateBs.has(mat)) plateBs.set(mat, bucketFor(buckets, unitBoxGeo, mat)[1]);
+            return plateBs.get(mat);
+        };
+        const cushionBs = [0, 1].map((parity) => {
+            const m = buildGrassCushion(THREE, parity, 0);
+            return bucketFor(buckets, m.geometry, m.material, false, true)[1];
+        });
         for (let r = B.minR - PAD; r <= B.maxR + PAD; r++) {
             for (let c = B.minC - PAD; c <= B.maxC + PAD; c++) {
                 const cell = cells.get(cellKey(c, r));
                 const x = worldX(c),
                     z = worldZ(r);
-                let mats;
-                if (cell?.surface === "water") mats = solidMats(waterMat);
-                else if (cell?.surface === "ocean") mats = solidMats(oceanMat);
-                else if (cell?.surface === "beach") mats = blockMats(beachMat);
-                else if (cell?.surface === "parking") mats = blockMats(parkingMat);
-                else if (cell?.surface === "stone") mats = blockMats(stoneMat);
-                else mats = blockMats((r + c) & 1 ? grassMat : grassMatAlt); // flat checker
-                const b = new THREE.Mesh(blockGeo, mats);
-                b.position.set(x, 0, z);
-                b.userData = { col: c, row: r };
-                ground.add(b);
-                blockCells.push({ mesh: b, col: c, row: r });
-
-                // Grass upgrade (visual only): cushion tile top flush with TOP
-                // plus sparse seeded flowers/clover/pebbles/tufts on empty grass.
+                // Block: instanced dirt box + instanced top plate (was a
+                // 6-material box = up to 6 draw calls per cell).
+                if (cell?.surface === "water" || cell?.surface === "ocean") {
+                    pushBucket(cell.surface === "water" ? waterB : oceanB, composeMatrix(x, 0, z));
+                } else {
+                    const top =
+                        cell?.surface === "beach"
+                            ? beachMat
+                            : cell?.surface === "parking"
+                              ? parkingMat
+                              : cell?.surface === "stone"
+                                ? stoneMat
+                                : (r + c) & 1
+                                  ? grassMat
+                                  : grassMatAlt;
+                    pushBucket(dirtB, composeMatrix(x, -0.01, z, 1, 0.98, 1));
+                    pushBucket(plateFor(top), composeMatrix(x, TOP - 0.01, z, SP, 0.02, SP));
+                }
                 if (!cell?.surface || cell.surface === "grass") {
-                    const cushion = buildGrassCushion(THREE, c, r);
-                    cushion.position.set(x, TOP, z);
-                    ground.add(cushion);
-                    if (!cell?.occupant) {
+                    pushBucket(cushionBs[(c + r) & 1], composeMatrix(x, TOP, z));
+                    if (!cell?.occupant && tileHash(c, r, 99) < decorDensity) {
                         const decor = buildGrassDecoration(THREE, c, r);
                         if (decor) {
                             decor.position.set(x, TOP, z);
-                            ground.add(decor);
+                            decor.updateMatrixWorld(true);
+                            decor.traverse((o) => {
+                                if (!o.isMesh) return;
+                                const [, db] = bucketFor(buckets, o.geometry, o.material, false, true);
+                                db.matrices.push(...o.matrixWorld.elements);
+                                db.count++;
+                            });
                         }
                     }
                 }
-
-                if (cell?.surface === "road")
-                    addRoadTile(x, z, adjacentTrack(c, r, "road", cells), { highway: cell.code === "highway" });
-                if (cell?.surface === "trail") addTrailTile(x, z, adjacentTrack(c, r, "trail", cells));
-                if (cell?.surface === "sidewalk")
-                    addSidewalkTile(
-                        x,
-                        z,
-                        adjacentTrack(c, r, "sidewalk", cells),
-                        adjacentTrack(c, r, "road", cells),
-                    );
-                if (cell?.surface === "roundabout") addRoundaboutTile(x, z, cell, adjacentTrack(c, r, "road", cells));
-                if (cell?.surface === "roadbridge")
-                    addRoadTile(x, z, adjacentTrack(c, r, "road", cells), { curbs: false });
-                if (cell?.surface === "rail") addRailTile(x, z, adjacentTrack(c, r, "rail", cells));
-                if (cell?.surface === "railbridge") addRailTile(x, z, adjacentTrack(c, r, "rail", cells), true);
                 const monorailSurface =
                     cell?.monorailSurface || (MONORAIL_SURFACES.has(cell?.surface) ? cell.surface : null);
                 if (monorailSurface)
@@ -3175,155 +3728,278 @@ export function createGarden(canvas, opts = {}) {
                         monorailSurface === "monorailbridge",
                         cell.monorailItemId,
                     );
-                if (cell?.surface === "runway")
+                if (cell?.surface === "runway") {
                     addRunwayTile(x, z, adjacentTrack(c, r, "runway", cells), runwayInfo(c, r, cells));
-                if (cell?.surface === "fence") addFenceTile(x, z, adjacentFence(c, r, cells));
-                if (cell?.surface === "crossing") {
-                    // level crossing — both networks
-                    addRoadTile(x, z, adjacentTrack(c, r, "road", cells), { curbs: false });
-                    addRailTile(x, z, adjacentTrack(c, r, "rail", cells), true);
-                }
-                if (cell?.surface === "parking") {
-                    for (const [ox, oz] of [
-                        [-0.28, -0.28],
-                        [0.28, -0.28],
-                        [-0.28, 0.28],
-                        [0.28, 0.28],
-                    ]) {
-                        const mark = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.035, 0.35), solidMats(lineMat));
-                        mark.position.set(x + ox, TOP + 0.13, z + oz);
-                        mark.rotation.y = Math.PI / 4;
-                        ground.add(mark);
+                } else if (cell?.surface && cell.surface !== "grass" && cell.surface !== "water") {
+                    for (const part of cellTileTemplate(cell, c, r, cells)) {
+                        const [, b] = bucketFor(buckets, part.geo, part.mat, part.cast, part.receive);
+                        const el = part.elements;
+                        b.matrices.push(
+                            el[0], el[1], el[2], el[3], el[4], el[5], el[6], el[7],
+                            el[8], el[9], el[10], el[11], el[12] + x, el[13], el[14] + z, el[15],
+                        );
+                        b.count++;
                     }
                 }
-                if (cell?.crosswalk && cell.surface === "road")
-                    addCrosswalkTile(x, z, adjacentTrack(c, r, "road", cells));
             }
         }
+        emitBuckets(ground, buckets);
+        // Traffic control (animated lamps/gates — excluded from instancing).
+        trafficLights = [];
+        lightCells = new Set();
+        stopCells = new Set();
+        crossingSignals = [];
+        stationRailCells = new Set();
+        stationRoadCells = new Set();
+        stationMonorailCells = new Set();
+        for (const [key, cell] of currentCells) {
+            const [c, r] = key.split(":").map(Number);
+            if (cell.surface === "road") {
+                const arms = trackNeighbours(c, r, "road");
+                if (arms.length >= 4) {
+                    lightCells.add(key);
+                    const lt = buildTrafficLight(arms.map((a) => ({ dc: a.c - c, dr: a.r - r })));
+                    lt.group.position.set(worldX(c), TOP, worldZ(r));
+                    lt.group.userData.noInstance = true;
+                    ground.add(lt.group);
+                    trafficLights.push(lt);
+                } else if (arms.length === 3) {
+                    stopCells.add(key);
+                    addStopSigns(c, r, arms);
+                }
+            } else if (cell.surface === "crossing") {
+                const cs = buildCrossingSignal(trackNeighbours(c, r, "road").map((a) => ({ c: a.c - c, r: a.r - r })));
+                cs.group.position.set(worldX(c), TOP, worldZ(r));
+                cs.group.userData.noInstance = true;
+                ground.add(cs.group);
+                crossingSignals.push({ ...cs, key, c, r });
+            } else if (isStation(cell.code)) {
+                for (const [dc, dr] of [
+                    [0, -1],
+                    [0, 1],
+                    [1, 0],
+                    [-1, 0],
+                ]) {
+                    const nk = cellKey(c + dc, r + dr);
+                    const s = currentCells.get(nk)?.surface;
+                    if (s === "rail" || s === "crossing") stationRailCells.add(nk);
+                    if (isMonorailStation(cell.code) && carriesCell(currentCells.get(nk), "monorail"))
+                        stationMonorailCells.add(nk);
+                    if (s === "road" || s === "crossing") stationRoadCells.add(nk);
+                }
+            }
+        }
+        instanceStatic(ground);
+        lastSig = ""; // force a lamp refresh next tick
+        renderer.shadowMap.needsUpdate = true;
+    }
 
-        // Plants — voxel growth-stage models (group tagged with wordId for taps).
+    const plantTemplates = new Map(); // "level:species" -> [{geo,mat,matrix}]
+    function plantTemplate(lvl, seed) {
+        const key = lvl + ":" + plantSpecies(seed).name;
+        let tpl = plantTemplates.get(key);
+        if (tpl) return tpl;
+        const g = buildPlant(lvl, seed);
+        g.updateMatrixWorld(true);
+        tpl = [];
+        g.traverse((o) => {
+            if (o.isMesh) tpl.push({ geo: o.geometry, mat: o.material, matrix: o.matrixWorld.clone() });
+        });
+        plantTemplates.set(key, tpl);
+        return tpl;
+    }
+    let plantBuildToken = 0;
+    // Chunked on first load for large gardens: ground + items render first,
+    // plants accumulate in rAF slices (buckets emit once at the end) with a
+    // small loading note, instead of blocking first frame on ~2,400 plants.
+    function buildPlants(chunked = false) {
+        const token = ++plantBuildToken;
+        if (plantLayer) disposeGroup(plantLayer);
+        plantLayer = new THREE.Group();
+        scene.add(plantLayer);
+        plantSprites = [];
+        plantTops = [];
+        plantEntries.clear();
+        plantHitMesh = null;
+        const buckets = new Map();
+        const hitMatrices = [];
+        const hitIds = [];
+        const entries = [...plantsModel.entries()].filter(([, p]) => p.col != null);
+        let note = null;
+        if (chunked && entries.length > 800) {
+            note = document.createElement("div");
+            note.textContent = "🌱 Growing plants…";
+            note.style.cssText =
+                "position:absolute;left:1rem;bottom:1rem;padding:.5rem .8rem;background:#fff8;border-radius:.7rem;z-index:5;font-size:.9rem";
+            canvas.parentElement?.appendChild(note);
+        }
         let i = 0;
-        for (const [wid, p] of plantsModel) {
-            if (p.col == null) continue;
-            const x = worldX(p.col),
-                z = worldZ(p.row);
-            const lvl = Math.min(p.level, 5);
-            const g = buildPlant(lvl);
-            g.position.set(x, TOP, z);
-            g.userData = { wordId: wid };
-            if (p.due) g.rotation.z = 0.28; // droop
-            props.add(g);
-            const topY = TOP + 0.55 + lvl * 0.12;
-            const entry = { group: g, baseY: TOP, phase: i * 0.7, wordId: wid, due: p.due };
-            plantSprites.push(entry);
-            plantTops.push({ x, z, top: topY, wordId: wid, flower: lvl >= 2 });
-            if (p.due) {
-                const drop = makeSprite("💧", 0.45);
-                drop.position.set(x, topY + 0.25, z);
-                props.add(drop);
-                const dropEntry = { sprite: drop, baseY: drop.position.y, phase: i, drop: true };
-                plantSprites.push(dropEntry);
-                entry.dropEntry = dropEntry;
+        const finish = () => {
+            const meshes = emitBuckets(plantLayer, buckets, true);
+            for (const entry of plantEntries.values())
+                for (const part of entry.parts) part.mesh = meshes.get(part.key);
+            // One invisible instanced box per plant: tap target for the popup.
+            const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+            plantHitMesh = new THREE.InstancedMesh(unitBoxGeo, hitMat, Math.max(1, hitMatrices.length));
+            hitMatrices.forEach((el, idx) => plantHitMesh.instanceMatrix.array.set(el, idx * 16));
+            plantHitMesh.count = hitMatrices.length;
+            plantHitMesh.instanceMatrix.needsUpdate = true;
+            plantHitMesh.frustumCulled = false;
+            plantHitMesh.userData.sharedGeometry = true;
+            plantHitMesh.userData.plantHitIds = hitIds;
+            plantLayer.add(plantHitMesh);
+            note?.remove();
+            renderer.shadowMap.needsUpdate = true;
+        };
+        const buildSlice = () => {
+            if (token !== plantBuildToken) {
+                note?.remove();
+                return;
             }
-            i++;
+            const end = chunked && entries.length > 800 ? Math.min(entries.length, i + 500) : entries.length;
+            for (; i < end; i++) {
+                const [wid, p] = entries[i];
+                const x = worldX(p.col),
+                    z = worldZ(p.row);
+                const lvl = Math.min(p.level, 5);
+                const phase = p.col * 0.7 + p.row * 1.3;
+                const entry = {
+                    wordId: wid,
+                    x,
+                    z,
+                    baseY: TOP,
+                    phase,
+                    due: p.due,
+                    level: lvl,
+                    sparkleAt: 3 + (i % 11),
+                    pop: 0,
+                    parts: [],
+                };
+                _e.set(0, 0, p.due ? 0.24 : 0);
+                _q.setFromEuler(_e);
+                const plantM = new THREE.Matrix4().compose(_v.set(x, TOP, z), _q, _s.set(1, 1, 1));
+                for (const part of plantTemplate(lvl, p.seed)) {
+                    const [key, b] = bucketFor(buckets, part.geo, part.mat, false, true);
+                    _m4.multiplyMatrices(plantM, part.matrix);
+                    entry.parts.push({ key, index: b.count, matrix: [..._m4.elements] });
+                    b.matrices.push(..._m4.elements);
+                    b.count++;
+                    b.sway.push(phase, 1, p.due ? 0.07 : 0.04);
+                }
+                plantEntries.set(wid, entry);
+                plantSprites.push(entry);
+                plantTops.push({ x, z, top: TOP + 0.55 + lvl * 0.12, wordId: wid, flower: lvl >= 2 });
+                hitMatrices.push(composeMatrix(x, TOP + 0.62, z, 0.85, 1.25, 0.85));
+                hitIds.push(wid);
+                if (p.due) {
+                    const drop = makeSprite("💧", 0.45);
+                    drop.position.set(x, TOP + 0.8 + lvl * 0.12, z);
+                    plantLayer.add(drop);
+                    const dropEntry = { sprite: drop, baseY: drop.position.y, phase: i, drop: true };
+                    plantSprites.push(dropEntry);
+                    entry.dropEntry = dropEntry;
+                }
+            }
+            if (i < entries.length) requestAnimationFrame(buildSlice);
+            else finish();
+        };
+        buildSlice();
+    }
+    // Squash-pop one plant by rescaling its instance matrices about its base.
+    function setPlantPop(entry, k) {
+        const sx = 1 + k * 0.22,
+            sy = 1 + k * 0.42;
+        _m4.makeTranslation(entry.x, TOP, entry.z)
+            .multiply(new THREE.Matrix4().makeScale(sx, sy, sx))
+            .multiply(new THREE.Matrix4().makeTranslation(-entry.x, -TOP, -entry.z));
+        for (const part of entry.parts) {
+            if (!part.mesh) continue;
+            part.mesh.setMatrixAt(
+                part.index,
+                new THREE.Matrix4().multiplyMatrices(_m4, new THREE.Matrix4().fromArray(part.matrix)),
+            );
+            part.mesh.instanceMatrix.needsUpdate = true;
         }
+    }
+    function movePlantInstances(entry, nx, nz) {
+        const dx = nx - entry.x,
+            dz = nz - entry.z;
+        for (const part of entry.parts) {
+            part.matrix[12] += dx;
+            part.matrix[14] += dz;
+            if (part.mesh) {
+                part.mesh.instanceMatrix.array.set(part.matrix, part.index * 16);
+                part.mesh.instanceMatrix.needsUpdate = true;
+            }
+        }
+        const hitIdx = plantHitMesh?.userData.plantHitIds.indexOf(entry.wordId);
+        if (hitIdx >= 0) {
+            plantHitMesh.instanceMatrix.array.set(composeMatrix(nx, TOP + 0.62, nz, 0.85, 1.25, 0.85), hitIdx * 16);
+            plantHitMesh.instanceMatrix.needsUpdate = true;
+        }
+        entry.x = nx;
+        entry.z = nz;
+        if (entry.group) entry.group.position.set(nx, TOP, nz);
+        if (entry.dropEntry) entry.dropEntry.sprite.position.x = nx, entry.dropEntry.sprite.position.z = nz;
+        const top = plantTops.find((t) => t.wordId === entry.wordId);
+        if (top) (top.x = nx), (top.z = nz);
+    }
 
-        // Vehicles (ride + drive along their track network). Motion is animated
-        // in tick(); state persists across rebuilds and is repaired here.
-        const liveIds = new Set();
-        for (const it of placedItems) {
-            const info = SHOP[it.code];
-            if (!info?.vehicle || it.col == null) continue;
-            liveIds.add(it.id);
+    function addItemGroup(it, g) {
+        g.traverse((o) => {
+            if (o.isMesh && !o.material?.transparent) {
+                o.castShadow = true;
+                o.receiveShadow = true;
+            }
+        });
+        g.userData = { ...g.userData, itemId: it.id };
+        props.add(g);
+        itemGroups.set(it.id, g);
+        return g;
+    }
+    function buildOneItem(it) {
+        const info = SHOP[it.code];
+        if (info?.vehicle) {
             reconcileVehicle(it);
             const g = buildVehicleModel(it);
             const st = vehicleState.get(it.id);
             g.position.set(worldX(st?.c ?? it.col), vehicleRideY(it.code), worldZ(st?.r ?? it.row));
-            g.userData = { itemId: it.id };
-            props.add(g);
+            addItemGroup(it, g);
             vehicleSprites.push({ group: g, id: it.id, code: it.code, phase: Math.random() * 6 });
+            return g;
         }
-        for (const id of [...vehicleState.keys()]) if (!liveIds.has(id)) vehicleState.delete(id);
-
-        // Structures, attractions, and stations as voxel models. Tappable to move/remove.
-        for (const it of placedItems) {
-            if (
-                it.col == null ||
-                !(
-                    isStructure(it.code) ||
-                    isBuilding(it.code) ||
-                    isAttraction(it.code) ||
-                    isStation(it.code) ||
-                    isTower(it.code) ||
-                    isTerminal(it.code)
-                )
+        if (
+            !(
+                isStructure(it.code) ||
+                isBuilding(it.code) ||
+                isDecor(it.code) ||
+                isAttraction(it.code) ||
+                isStation(it.code) ||
+                isTower(it.code) ||
+                isTerminal(it.code) ||
+                isSquishy(it.code)
             )
-                continue;
-            const x = worldX(it.col),
-                z = worldZ(it.row);
-            const runway = isTerminal(it.code) ? nearestRunwayCell(it.col, it.row, currentCells) : null;
-            const rot = Number(it.rotation || 0) * (Math.PI / 2);
-            const g = isBuilding(it.code)
-                ? buildBuilding(
-                      it.code,
-                      it.custom_label,
-                      it.code === "mountain" ? mountainTunnelEntrances(it, currentCells) : [],
-                  )
-                : isAttraction(it.code)
-                  ? buildAttraction(it.code)
-                  : isStation(it.code)
-                    ? buildStation(isMonorailStation(it.code))
-                    : isTerminal(it.code)
-                      ? buildAirportTerminal(!!runway)
-                      : buildStructure(it.code);
-            const [footWidth, footDepth] = footprintSize(it.code, it.rotation || 0);
-            g.position.set(x - (footWidth % 2 === 0 ? SP / 2 : 0), TOP, z - (footDepth % 2 === 0 ? SP / 2 : 0));
-            if (isBuilding(it.code)) g.rotation.y = it.code === "mountain" ? -rot : rot;
-            if (isStation(it.code)) g.rotation.y = rot + stationFacing(it.col, it.row, currentCells, it.code);
-            if (it.code === "ferryterminal") {
-                const berthSide = hasFerryBerths(currentCells, it.col, it.row, it.rotation || 0);
-                g.rotation.y =
-                    rot +
-                    (berthSide === "north"
-                        ? Math.PI
-                        : berthSide === "east"
-                          ? Math.PI / 2
-                          : berthSide === "west"
-                            ? -Math.PI / 2
-                            : 0);
-            }
-            if (runway) g.rotation.y = rot + Math.atan2(-(runway.c - it.col), -(runway.r - it.row));
-            g.userData = { ...g.userData, itemId: it.id };
-            props.add(g);
-            if (isAttraction(it.code))
-                attractionModels.push({ group: g, code: it.code, phase: it.col * 0.7 + it.row * 0.4 });
-            if (it.code === "cottage") cottageSpot = new THREE.Vector3(x, TOP + 0.6, z);
-        }
-
-        // Squishies — soft animated placeables. Outer group carries position,
-        // rotation and squash scale (anchored at the base, y = TOP); the inner
-        // model keeps its approved preview pose.
-        const liveSquishyIds = new Set();
-        for (const it of placedItems) {
-            if (it.col == null || !isSquishy(it.code)) continue;
-            liveSquishyIds.add(it.id);
+        )
+            return null;
+        const x = worldX(it.col),
+            z = worldZ(it.row);
+        const rot = Number(it.rotation || 0) * (Math.PI / 2);
+        if (isSquishy(it.code)) {
             const inner = buildSquishy(THREE, it.code);
-            if (!inner) continue;
-            // Preview poses angle the toast/cake for the lineup; in the garden
-            // they sit axis-aligned so the model stays inside its footprint.
+            if (!inner) return null;
             if (it.code === "squish_toast") inner.rotation.y = 0.5;
             if (it.code === "squish_cake") inner.rotation.y = -0.35;
             const group = new THREE.Group();
             group.add(inner);
             const [footWidth, footDepth] = footprintSize(it.code, it.rotation || 0);
             group.position.set(
-                worldX(it.col) - (footWidth % 2 === 0 ? SP / 2 : 0),
+                x - (footWidth % 2 === 0 ? SP / 2 : 0),
                 TOP,
-                worldZ(it.row) - (footDepth % 2 === 0 ? SP / 2 : 0),
+                z - (footDepth % 2 === 0 ? SP / 2 : 0),
             );
-            group.rotation.y = Number(it.rotation || 0) * (Math.PI / 2);
-            group.userData = { itemId: it.id, squishy: it.code };
-            props.add(group);
+            group.rotation.y = rot;
+            addItemGroup(it, group);
+            group.userData.squishy = it.code;
             const fp = SHOP[it.code].footprint || [1, 1];
             const parts = {};
             inner.traverse((o) => {
@@ -3343,92 +4019,186 @@ export function createGarden(canvas, opts = {}) {
                 state: squishyStateFor(it.id, it.code),
                 parts,
             });
+            return group;
         }
-        for (const id of [...squishyState.keys()]) if (!liveSquishyIds.has(id)) squishyState.delete(id);
-
-        // Persisted ground animals. They are walkers, but their saved home cell
-        // is selectable/movable and defines the fenced region they may roam.
+        const runway = isTerminal(it.code) ? nearestRunwayCell(it.col, it.row, currentCells) : null;
+        const g = isDecor(it.code)
+            ? buildDecor(it.code)
+            : isBuilding(it.code)
+              ? buildBuilding(
+                    it.code,
+                    it.custom_label,
+                    it.code === "mountain" ? mountainTunnelEntrances(it, currentCells) : [],
+                )
+              : isAttraction(it.code)
+                ? buildAttraction(it.code)
+                : isStation(it.code)
+                  ? buildStation(isMonorailStation(it.code))
+                  : isTerminal(it.code)
+                    ? buildAirportTerminal(!!runway)
+                    : isTower(it.code)
+                      ? buildControlTower()
+                      : buildStructure(it.code);
+        const [footWidth, footDepth] = footprintSize(it.code, it.rotation || 0);
+        g.position.set(x - (footWidth % 2 === 0 ? SP / 2 : 0), TOP, z - (footDepth % 2 === 0 ? SP / 2 : 0));
+        if (isBuilding(it.code) || isDecor(it.code)) g.rotation.y = it.code === "mountain" ? -rot : rot;
+        if (isStation(it.code)) g.rotation.y = rot + stationFacing(it.col, it.row, currentCells, it.code);
+        if (it.code === "ferryterminal") {
+            const berthSide = hasFerryBerths(currentCells, it.col, it.row, it.rotation || 0);
+            g.rotation.y =
+                rot +
+                (berthSide === "north"
+                    ? Math.PI
+                    : berthSide === "east"
+                      ? Math.PI / 2
+                      : berthSide === "west"
+                        ? -Math.PI / 2
+                        : 0);
+        }
+        if (runway) g.rotation.y = rot + Math.atan2(-(runway.c - it.col), -(runway.r - it.row));
+        addItemGroup(it, g);
+        if (isAttraction(it.code))
+            attractionModels.push({ group: g, code: it.code, phase: it.col * 0.7 + it.row * 0.4 });
+        if (it.code === "cottage") cottageSpot = new THREE.Vector3(x, TOP + 0.6, z);
+        return g;
+    }
+    function removeItemGroup(id) {
+        const g = itemGroups.get(id);
+        if (g) {
+            disposeOne(g);
+            itemGroups.delete(id);
+        }
+        vehicleSprites = vehicleSprites.filter((v) => v.id !== id);
+        squishyModels = squishyModels.filter((m) => m.id !== id);
+        attractionModels = attractionModels.filter((a) => a.group !== g);
+    }
+    function buildItems() {
+        disposeGroup(props);
+        props = new THREE.Group();
+        scene.add(props);
+        itemGroups.clear();
+        vehicleSprites = [];
+        attractionModels = [];
+        squishyModels = [];
+        cottageSpot = null;
+        const liveIds = new Set();
+        const liveSquishyIds = new Set();
         for (const it of placedItems) {
-            if (it.col == null || !isAnimal(it.code)) continue;
-            addWalker(it.code, it);
-        }
-
-        // Traffic control. At each road cell count road-network arms (road + crossing):
-        // 4-way → traffic light; 3-way (T) → stop sign. Crossings get a train-triggered
-        // signal; a station marks neighbouring rail cells as train dwell stops.
-        trafficLights = [];
-        lightCells = new Set();
-        stopCells = new Set();
-        crossingSignals = [];
-        stationRailCells = new Set();
-        stationRoadCells = new Set();
-        stationMonorailCells = new Set();
-        for (const [key, cell] of currentCells) {
-            const [c, r] = key.split(":").map(Number);
-            if (cell.surface === "road") {
-                const arms = trackNeighbours(c, r, "road");
-                if (arms.length >= 4) {
-                    lightCells.add(key);
-                    const lt = buildTrafficLight(arms.map((a) => ({ dc: a.c - c, dr: a.r - r })));
-                    lt.group.position.set(worldX(c), TOP, worldZ(r));
-                    ground.add(lt.group);
-                    trafficLights.push(lt);
-                } else if (arms.length === 3) {
-                    stopCells.add(key);
-                    addStopSigns(c, r, arms);
-                }
-            } else if (cell.surface === "crossing") {
-                const cs = buildCrossingSignal(trackNeighbours(c, r, "road").map((a) => ({ c: a.c - c, r: a.r - r })));
-                cs.group.position.set(worldX(c), TOP, worldZ(r));
-                ground.add(cs.group);
-                crossingSignals.push({ ...cs, key, c, r });
-            } else if (isStation(cell.code)) {
-                for (const [dc, dr] of [
-                    [0, -1],
-                    [0, 1],
-                    [1, 0],
-                    [-1, 0],
-                ]) {
-                    const nk = cellKey(c + dc, r + dr);
-                    const s = currentCells.get(nk)?.surface;
-                    if (s === "rail" || s === "crossing") stationRailCells.add(nk);
-                    if (isMonorailStation(cell.code) && carriesCell(currentCells.get(nk), "monorail"))
-                        stationMonorailCells.add(nk);
-                    if (s === "road" || s === "crossing") stationRoadCells.add(nk);
-                }
+            if (it.col == null) continue;
+            if (SHOP[it.code]?.vehicle) liveIds.add(it.id);
+            if (isSquishy(it.code)) liveSquishyIds.add(it.id);
+            if (isAnimal(it.code)) {
+                addWalker(it.code, it);
+                continue;
             }
+            buildOneItem(it);
         }
-        lastSig = ""; // force a lamp refresh next tick
+        for (const id of [...vehicleState.keys()]) if (!liveIds.has(id)) vehicleState.delete(id);
+        for (const id of [...squishyState.keys()]) if (!liveSquishyIds.has(id)) squishyState.delete(id);
         updateNightGlow();
         if (arrange) parkMoversForArrange();
+        renderer.shadowMap.needsUpdate = true;
+    }
+    function buildLayout() {
+        resetAnimalWalkers();
+        reconcileCrosswalkPlacements();
+        computeBounds();
+        currentCells = computeCells();
+        applyQuality();
+        buildGround();
+        buildPlants(true);
+        buildItems();
         if (!userChangedView) {
             dist = defaultViewDistance();
             applyCamera();
         }
     }
+    // Incremental edit: bounds change (world origin shifts) is the only case
+    // that needs a full rebuild. Otherwise rebuild the ground layer (cheap,
+    // instanced) and just the edited item; plants are never touched.
+    function refreshAfterEdit(changedItem = null) {
+        const prevB = { ...B };
+        reconcileCrosswalkPlacements();
+        computeBounds(true);
+        const boundsChanged =
+            prevB.minC !== B.minC || prevB.maxC !== B.maxC || prevB.minR !== B.minR || prevB.maxR !== B.maxR;
+        if (boundsChanged) applyQuality();
+        currentCells = computeCells();
+        const info = changedItem ? SHOP[changedItem.code] : null;
+        const groundAffecting =
+            boundsChanged ||
+            !changedItem ||
+            info?.surface ||
+            info?.crosswalk ||
+            isRoundabout(changedItem.code) ||
+            isStation(changedItem.code) ||
+            isTower(changedItem.code) ||
+            isTerminal(changedItem.code) ||
+            changedItem.code === "pond" ||
+            changedItem.code === "fountain";
+        if (groundAffecting) buildGround();
+        if (changedItem) {
+            if (isAnimal(changedItem.code)) {
+                const idx = walkers.findIndex((w) => w.isAnimal && w.id === changedItem.id);
+                if (idx >= 0) {
+                    disposeOne(walkers[idx].obj);
+                    walkers.splice(idx, 1);
+                }
+                if (placedItems.includes(changedItem) && changedItem.col != null)
+                    addWalker(changedItem.code, changedItem);
+            } else {
+                removeItemGroup(changedItem.id);
+                if (placedItems.includes(changedItem) && changedItem.col != null) buildOneItem(changedItem);
+            }
+        }
+        // Vehicles may need re-anchoring after a track edit; stations,
+        // terminals and mountains re-face/re-tunnel against new neighbours.
+        for (const it of placedItems) if (SHOP[it.code]?.vehicle && it.col != null) reconcileVehicle(it);
+        if (groundAffecting && changedItem && !isStation(changedItem.code))
+            for (const it of placedItems)
+                if (
+                    it !== changedItem &&
+                    it.col != null &&
+                    (isStation(it.code) || isTerminal(it.code) || it.code === "mountain")
+                ) {
+                    removeItemGroup(it.id);
+                    buildOneItem(it);
+                }
+        updateNightGlow();
+        if (arrange) parkMoversForArrange();
+        renderer.shadowMap.needsUpdate = true;
+    }
 
-    // ── Re-grow / water a plant in place (no rebuild → keeps the pop animation) ─
+    // ── Re-grow / water a plant (plants layer only, never a full rebuild) ────
     function growPlant(wordId, level) {
         const p = plantsModel.get(wordId);
         if (p) {
             p.level = level;
             p.due = false;
         }
-        const e = plantSprites.find((o) => o.wordId === wordId);
+        const e = plantEntries.get(wordId);
         if (!e) return;
+        // Swap only this plant: zero its instanced parts, stand an individual
+        // group in its place (swayed in tick). Rebuilding all ~2,400 plants
+        // for one level-up was a visible hitch after every review.
+        if (e.group) disposeOne(e.group);
+        for (const part of e.parts) {
+            if (!part.mesh) continue;
+            part.mesh.instanceMatrix.array.fill(0, part.index * 16, part.index * 16 + 16);
+            part.mesh.instanceMatrix.needsUpdate = true;
+        }
+        e.parts = [];
         const lvl = Math.min(level, 5);
-        // Swap in a fresh voxel growth-stage model at the same cell, with a pop.
-        const old = e.group;
-        const g = buildPlant(lvl);
-        g.position.copy(old.position);
-        g.userData = { wordId };
-        props.add(g);
-        disposeOne(old);
+        const g = buildPlant(lvl, p?.seed);
+        g.position.set(e.x, TOP, e.z);
+        plantLayer.add(g);
         e.group = g;
+        e.level = lvl;
         e.due = false;
         e.pop = 1;
         if (e.dropEntry) {
-            props.remove(e.dropEntry.sprite);
+            e.dropEntry.sprite.removeFromParent();
+            e.dropEntry.sprite.material.dispose();
             const idx = plantSprites.indexOf(e.dropEntry);
             if (idx >= 0) plantSprites.splice(idx, 1);
             e.dropEntry = null;
@@ -3437,15 +4207,17 @@ export function createGarden(canvas, opts = {}) {
         if (top) top.top = TOP + 0.55 + lvl * 0.12;
     }
     function waterPlant(wordId) {
-        const p = plantSprites.find((o) => o.wordId === wordId);
+        const p = plantEntries.get(wordId);
         if (p) p.pop = 1;
     }
-    // Dispose one group's per-instance geometries (shared mats/geos are kept).
+    // Dispose one group's per-instance resources (shared mats/geos are kept).
     function disposeOne(group) {
         group.traverse((o) => {
+            if (o.isInstancedMesh) o.dispose();
             if (o.geometry && o.geometry !== blockGeo && o.geometry !== slabGeo && !o.userData?.sharedGeometry)
                 o.geometry.dispose();
             if (o.material?.isSpriteMaterial) o.material.dispose();
+            if (o.userData?.labelMaterial) o.material.dispose();
         });
         group.removeFromParent?.();
     }
@@ -3459,8 +4231,8 @@ export function createGarden(canvas, opts = {}) {
         if (!cell?.occupant) return false;
         return !(cell.occupant === "animal" && kind !== "animal");
     };
-    function validPlacement(kind, c, r, skipRef, code = null, rotation = 0) {
-        const cells = computeCells(skipRef);
+    function validPlacement(kind, c, r, skipRef, code = null, rotation = 0, cachedCells = null) {
+        const cells = cachedCells || (skipRef == null ? currentCells : computeCells(skipRef));
         const cell = cells.get(cellKey(c, r));
         if (kind === "roundabout") {
             for (let dc = -1; dc <= 1; dc++) {
@@ -3502,6 +4274,23 @@ export function createGarden(canvas, opts = {}) {
                     (target.surface && target.surface !== "grass")
                 )
                     return { ok: false, reason: "Squishies need clear grass blocks for their whole footprint." };
+            }
+            return { ok: true };
+        }
+        if (kind === "decor") {
+            // Footprint on grass, plus any extra surfaces the item allows
+            // (duck on water, footbridge over a trail, lamp by a sidewalk…).
+            const allowed = new Set(["grass", ...(SHOP[code]?.decorSurfaces || [])]);
+            for (const spot of footprintCells(code, c, r, rotation)) {
+                const target = cells.get(cellKey(spot.col, spot.row));
+                if (!target) continue;
+                if (
+                    (target.occupant && target.occupant !== "animal") ||
+                    target.crosswalk ||
+                    (target.monorailSurface && !["duck", "footbridge"].includes(code)) ||
+                    (target.surface && !allowed.has(target.surface))
+                )
+                    return { ok: false, reason: "That decor needs clear ground for its whole footprint." };
             }
             return { ok: true };
         }
@@ -3669,6 +4458,7 @@ export function createGarden(canvas, opts = {}) {
         if (code === "pedestrian") return "pedestrian";
         if (info?.animal) return "animal";
         if (isSquishy(code)) return "squishy";
+        if (isDecor(code)) return "decor";
         if (isBuilding(code)) return "building";
         if (info?.station) return "station";
         if (info?.monorailStation) return "station";
@@ -4268,12 +5058,14 @@ export function createGarden(canvas, opts = {}) {
     let selectedId = null;
 
     function cellAt(clientX, clientY) {
-        const r = canvas.getBoundingClientRect();
-        ndc.x = ((clientX - r.left) / r.width) * 2 - 1;
-        ndc.y = -((clientY - r.top) / r.height) * 2 + 1;
-        ray.setFromCamera(ndc, camera);
-        const hits = ray.intersectObjects(blockCells.map((b) => b.mesh));
-        return hits.length ? hits[0].object.userData : null;
+        // Math instead of raycasting thousands of block meshes on every
+        // drag move: intersect the ground plane, round to the nearest cell.
+        const pt = groundPointAt(clientX, clientY);
+        if (!pt) return null;
+        const col = Math.round(pt.x / SP + centerC);
+        const row = Math.round(pt.z / SP + centerR);
+        if (col < B.minC - PAD || col > B.maxC + PAD || row < B.minR - PAD || row > B.maxR + PAD) return null;
+        return { col, row };
     }
     function entityAt(clientX, clientY) {
         const r = canvas.getBoundingClientRect();
@@ -4282,12 +5074,16 @@ export function createGarden(canvas, opts = {}) {
         ray.setFromCamera(ndc, camera);
         const targets = [
             ...ground.children.filter((o) => o.userData?.itemId),
-            ...props.children.filter((o) => o.userData?.wordId || o.userData?.itemId),
+            ...props.children.filter((o) => o.userData?.itemId),
             ...walkers.filter((w) => w.isAnimal).map((w) => w.obj),
         ];
-        const hits = ray.intersectObjects(targets, true); // recurse into voxel groups
+        if (plantHitMesh && plantHitMesh.count) targets.push(plantHitMesh);
+        const hits = ray.intersectObjects(targets, true);
         if (!hits.length) return null;
-        let o = hits[0].object; // walk up to the tagged group
+        const hit = hits[0];
+        if (hit.object === plantHitMesh)
+            return { wordId: plantHitMesh.userData.plantHitIds[hit.instanceId] };
+        let o = hit.object; // walk up to the tagged group
         while (o && !(o.userData?.wordId || o.userData?.itemId)) o = o.parent;
         return o?.userData || null;
     }
@@ -4298,10 +5094,11 @@ export function createGarden(canvas, opts = {}) {
             (it) => it.code === "crosswalk" && it.col === col && it.row === row,
         );
         if (crosswalk) return { kind: "item", it: crosswalk };
-        for (const [wid, p] of plantsModel) if (p.col === col && p.row === row) return { kind: "plant", wordId: wid };
+        const cellHere = currentCells.get(cellKey(col, row));
+        if (cellHere?.occupant === "plant") return { kind: "plant", wordId: cellHere.ref };
         for (const it of placedItems) {
             const isInsideBuilding =
-                (isBuilding(it.code) || isSquishy(it.code)) &&
+                (isBuilding(it.code) || isSquishy(it.code) || isDecor(it.code)) &&
                 it.col != null &&
                 footprintCells(it.code, it.col, it.row, it.rotation || 0).some(
                     (spot) => spot.col === col && spot.row === row,
@@ -4348,7 +5145,7 @@ export function createGarden(canvas, opts = {}) {
             custom_label: it.custom_label || null,
         });
         rehomeBlockedAnimals();
-        buildLayout();
+        refreshAfterEdit(it);
         return true;
     }
     function rotateItem(id) {
@@ -4375,7 +5172,8 @@ export function createGarden(canvas, opts = {}) {
         const skip = drag.mode === "move" ? drag.wordId || drag.id : null;
         const code = drag.code || placedItems.find((it) => it.id === drag.id)?.code;
         const rotation = Number(drag.rotation ?? placedItems.find((it) => it.id === drag.id)?.rotation ?? 0);
-        const v = validPlacement(drag.kind, c.col, c.row, skip, code, rotation);
+        if (!drag.cachedCells) drag.cachedCells = skip == null ? currentCells : computeCells(skip);
+        const v = validPlacement(drag.kind, c.col, c.row, skip, code, rotation, drag.cachedCells);
         highlight.visible = true;
         highlight.material = v.ok ? okMat : badMat;
         const [width, depth] = footprintSize(code, rotation);
@@ -4397,7 +5195,7 @@ export function createGarden(canvas, opts = {}) {
         const skip = d.mode === "move" ? d.wordId || d.id : null;
         const code = d.code || placedItems.find((it) => it.id === d.id)?.code;
         const rotation = Number(d.rotation ?? placedItems.find((it) => it.id === d.id)?.rotation ?? 0);
-        const v = validPlacement(d.kind, d.cell.col, d.cell.row, skip, code, rotation);
+        const v = validPlacement(d.kind, d.cell.col, d.cell.row, skip, code, rotation, d.cachedCells);
         if (!v.ok) {
             cb.invalidDrop(v.reason);
             return;
@@ -4407,21 +5205,35 @@ export function createGarden(canvas, opts = {}) {
             p.col = d.cell.col;
             p.row = d.cell.row;
             cb.plantMoved(d.wordId, d.cell.col, d.cell.row);
-        } else if (d.mode === "new") {
-            placedItems.push({ id: d.id, code: d.code, col: d.cell.col, row: d.cell.row, rotation: rotation || 0 });
+            const entry = plantEntries.get(d.wordId);
+            if (entry) movePlantInstances(entry, worldX(d.cell.col), worldZ(d.cell.row));
+            const prevB = { ...B };
+            computeBounds(true);
+            currentCells = computeCells();
+            if (prevB.minC !== B.minC || prevB.maxC !== B.maxC || prevB.minR !== B.minR || prevB.maxR !== B.maxR) {
+                applyQuality();
+                buildGround();
+            }
+            renderer.shadowMap.needsUpdate = true;
+            return;
+        }
+        let changed = null;
+        if (d.mode === "new") {
+            changed = { id: d.id, code: d.code, col: d.cell.col, row: d.cell.row, rotation: rotation || 0 };
+            placedItems.push(changed);
             cb.itemMoved(d.id, d.cell.col, d.cell.row, rotation || 0);
         } else {
-            const it = placedItems.find((p) => p.id === d.id);
-            if (it) {
-                it.col = d.cell.col;
-                it.row = d.cell.row;
-                it.rotation = rotation || 0;
-                vehicleState.delete(it.id); // restart driving from the new spot
-                cb.itemMoved(it.id, it.col, it.row, it.rotation || 0);
+            changed = placedItems.find((p) => p.id === d.id);
+            if (changed) {
+                changed.col = d.cell.col;
+                changed.row = d.cell.row;
+                changed.rotation = rotation || 0;
+                vehicleState.delete(changed.id); // restart driving from the new spot
+                cb.itemMoved(changed.id, changed.col, changed.row, changed.rotation || 0);
             }
         }
         rehomeBlockedAnimals();
-        buildLayout();
+        refreshAfterEdit(changed);
     }
 
     // Tray → place a freshly-bought (or any unplaced) item. Page calls this on
@@ -4454,30 +5266,33 @@ export function createGarden(canvas, opts = {}) {
     function removeSelected() {
         const id = selectedId;
         if (!id) return;
+        const removed = placedItems.find((p) => p.id === id);
         placedItems = placedItems.filter((p) => p.id !== id);
         selectedId = null;
         cb.selectItem(null);
         cb.itemRemoved(id);
-        buildLayout();
+        refreshAfterEdit(removed || null);
     }
     // A freshly-bought structure (pond/fountain/cottage) gets an auto-assigned,
     // persisted home and appears live — no full page reload, so the shop stays open.
     function addStructure(id, code) {
-        placedItems.push({ id, code, col: null, row: null, rotation: 0 });
+        const it = { id, code, col: null, row: null, rotation: 0 };
+        placedItems.push(it);
         assignStructureHomes();
-        buildLayout();
+        refreshAfterEdit(it);
     }
     function addAnimal(id, code) {
-        placedItems.push({ id, code, col: null, row: null, rotation: 0 });
+        const it = { id, code, col: null, row: null, rotation: 0 };
+        placedItems.push(it);
         assignAnimalHomes();
-        buildLayout();
+        refreshAfterEdit(it);
     }
     function setCarColor(id, paint) {
         const it = placedItems.find((p) => p.id === id);
         if (!it || it.code !== "car" || !["red", "blue", "green"].includes(paint)) return;
         it.paint = paint;
         cb.itemMoved(it.id, it.col, it.row, it.rotation || 0, { paint });
-        buildLayout();
+        refreshAfterEdit(it);
     }
     function setPlaneStyle(id, airline, coating) {
         const it = placedItems.find((p) => p.id === id);
@@ -4487,7 +5302,7 @@ export function createGarden(canvas, opts = {}) {
         it.airline = airline;
         it.coating = coating;
         cb.itemMoved(it.id, it.col, it.row, it.rotation || 0, { paint: it.paint || null, airline, coating });
-        buildLayout();
+        refreshAfterEdit(it);
     }
     function setStreetLabel(id, value) {
         const it = placedItems.find((p) => p.id === id);
@@ -4501,7 +5316,7 @@ export function createGarden(canvas, opts = {}) {
             coating: it.coating || null,
             custom_label: it.custom_label,
         });
-        buildLayout();
+        refreshAfterEdit(it);
         return true;
     }
 
@@ -4760,7 +5575,7 @@ export function createGarden(canvas, opts = {}) {
                 );
             }
         }
-        canvas.setPointerCapture?.(e.pointerId);
+        try { canvas.setPointerCapture?.(e.pointerId); } catch {}
     }
     function onMove(e) {
         const prev = pointers.get(e.pointerId);
@@ -4833,7 +5648,14 @@ export function createGarden(canvas, opts = {}) {
                 cb.selectItem(null);
             } else {
                 const ent = entityAt(e.clientX, e.clientY);
-                if (ent?.wordId) onClick(ent.wordId);
+                if (ent?.wordId) {
+                    const pe = plantEntries.get(ent.wordId);
+                    if (pe) {
+                        pe.pop = 1;
+                        spawnParticles(pe.x, pe.baseY + 0.9, pe.z, ["✨", "🌸", "💗"], 6, 0.55, 0.85, 0.75);
+                    }
+                    onClick(ent.wordId);
+                }
             }
         }
     }
@@ -4949,29 +5771,47 @@ export function createGarden(canvas, opts = {}) {
         }
         return assignments;
     }
+    let frameNo = 0;
+    let lastRenderAt = 0;
     function tick() {
         raf = requestAnimationFrame(tick);
         if (document.hidden) return;
+        frameNo++;
+        // Idle (no touch/drag for 5s+): cap at ~30fps. The garden is ambient
+        // then; this halves GPU work on iPad for no visible loss.
+        const nowMs = performance.now();
+        if (idle > 5 && pointers.size === 0 && !drag && nowMs - lastRenderAt < 33) return;
+        lastRenderAt = nowMs;
         const dt = Math.min(0.05, clock.getDelta());
         const t = clock.getElapsedTime();
         gardenTime += dt; // accumulates only while visible — sleep/meow timers pause in background
         updateSquishies(dt, t);
 
-        // Plants — voxel groups sway/tilt; the floating 💧 (sprite) bobs.
+        // Plants sway/bob in the vertex shader (swayUniform); JS only handles
+        // due drops, golden sparkles and tap/grow pops.
+        swayUniform.value = t;
         for (const p of plantSprites) {
             if (p.drop) {
                 p.sprite.position.y = p.baseY + Math.sin(t * 3 + p.phase) * 0.05;
                 p.sprite.material.rotation = Math.sin(t * 1.1 + p.phase) * 0.04;
                 continue;
             }
-            const g = p.group;
-            g.position.y = p.baseY + Math.sin(t * 1.4 + p.phase) * 0.04;
-            g.rotation.z = (p.due ? 0.28 : 0) + Math.sin(t * 1.1 + p.phase) * 0.03;
+            if (p.level >= 5 && t > (p.sparkleAt || 0)) {
+                p.sparkleAt = t + 5 + (p.phase % 3);
+                spawnParticles(p.x, p.baseY + 1.15, p.z, ["✨"], 2, 0.6, 0.45, 0.55);
+            }
+            if (p.group) {
+                // Individually grown plant (not instanced): sway like before.
+                p.group.position.y = p.baseY + Math.sin(t * 1.4 + p.phase) * 0.04;
+                p.group.rotation.z = Math.sin(t * 1.1 + p.phase) * 0.045;
+                p.group.rotation.x = Math.cos(t * 0.9 + p.phase) * 0.03;
+            }
             if (p.pop > 0) {
-                p.pop = Math.max(0, p.pop - 0.04);
-                const k = 1 + p.pop * 0.4;
-                g.scale.set(k, k, k);
-            } else if (g.scale.x !== 1) g.scale.set(1, 1, 1);
+                p.pop = Math.max(0, p.pop - dt * 1.6);
+                const k = Math.sin(Math.min(1, p.pop) * Math.PI);
+                if (p.group) p.group.scale.set(1 + k * 0.22, 1 + k * 0.42, 1 + k * 0.22);
+                else setPlantPop(p, k);
+            } else if (p.group && p.group.scale.x !== 1) p.group.scale.set(1, 1, 1);
         }
 
         for (const ride of attractionModels) {
@@ -4998,7 +5838,7 @@ export function createGarden(canvas, opts = {}) {
             }
         }
 
-        // Sky critters — fly, face travel, flap wings (userData.wing meshes).
+    // Sky critters — fly, face travel, flap wings (userData.wing meshes).
         for (const c of creatures) {
             c.timer -= dt;
             c.soundCd -= dt;
@@ -5123,7 +5963,7 @@ export function createGarden(canvas, opts = {}) {
             }
         }
         for (const l of runwayLights) {
-            l.lamp.material = isNight && Math.sin(t * 5 + l.phase) > 0 ? PAL.runwayLight : PAL.lampOff;
+            l.lamp.material = isNight ? (Math.sin(t * 5 + l.phase) > 0 ? PAL.runwayLight : PAL.lampOff) : PAL.sockWhite;
         }
 
         // Vehicles drive the connected network: turn to face travel, arc through
@@ -5448,6 +6288,13 @@ export function createGarden(canvas, opts = {}) {
             applyCamera();
         }
 
+        // Shadow map: static scene reuses it; moving casters refresh it at
+        // ~10fps (their shadows are soft blobs — lag is invisible).
+        if (
+            frameNo % 6 === 0 &&
+            (vehicleSprites.length || walkers.length || squishyModels.length || attractionModels.length)
+        )
+            renderer.shadowMap.needsUpdate = true;
         renderer.render(scene, camera);
     }
     tick();
@@ -5458,6 +6305,7 @@ export function createGarden(canvas, opts = {}) {
     // reused across rebuilds and must NOT be disposed here.
     function disposeGroup(group) {
         group.traverse((o) => {
+            if (o.isInstancedMesh) o.dispose(); // instance buffers
             if (o.geometry && o.geometry !== blockGeo && o.geometry !== slabGeo && !o.userData?.sharedGeometry)
                 o.geometry.dispose();
             if (o.material?.isSpriteMaterial) o.material.dispose(); // leave .map (texCache)

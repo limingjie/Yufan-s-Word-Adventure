@@ -80,7 +80,7 @@ function sharedGeo(key, make) {
     return geoCache.get(key);
 }
 function ell(THREE, g, rx, ry, rz, x, y, z, color, extra) {
-    const geo = sharedGeo("sphere", () => new THREE.SphereGeometry(1, 20, 14));
+    const geo = sharedGeo("sphere", () => new THREE.SphereGeometry(1, 14, 10));
     const m = new THREE.Mesh(geo, mat(THREE, color, extra));
     m.userData.sharedGeometry = true;
     m.scale.set(rx, ry, rz);
@@ -89,7 +89,10 @@ function ell(THREE, g, rx, ry, rz, x, y, z, color, extra) {
     return m;
 }
 function box(THREE, g, w, h, d, x, y, z, color, extra) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(THREE, color, extra));
+    const geo = sharedGeo("unitBox", () => new THREE.BoxGeometry(1, 1, 1));
+    const m = new THREE.Mesh(geo, mat(THREE, color, extra));
+    m.userData.sharedGeometry = true;
+    m.scale.set(w, h, d);
     m.position.set(x, y, z);
     g.add(m);
     return m;
@@ -117,16 +120,20 @@ function roundedBox(THREE, g, w, h, d, r, x, y, z, color, extra) {
     s.quadraticCurveTo(-w / 2, h / 2, -w / 2, hh);
     s.lineTo(-w / 2, -hh);
     s.quadraticCurveTo(-w / 2, -h / 2, -hw, -h / 2);
-    const geo = new THREE.ExtrudeGeometry(s, {
-        depth: Math.max(0.01, d - r * 2),
-        bevelEnabled: true,
-        bevelThickness: r,
-        bevelSize: r * 0.9,
-        bevelSegments: 3,
-        curveSegments: 10,
+    const geo = sharedGeo(`rbox:${w}:${h}:${d}:${r}`, () => {
+        const e = new THREE.ExtrudeGeometry(s, {
+            depth: Math.max(0.01, d - r * 2),
+            bevelEnabled: true,
+            bevelThickness: r,
+            bevelSize: r * 0.9,
+            bevelSegments: 2,
+            curveSegments: 6,
+        });
+        e.translate(0, 0, -(d - r * 2) / 2);
+        return e;
     });
-    geo.translate(0, 0, -(d - r * 2) / 2);
     const m = new THREE.Mesh(geo, mat(THREE, color, extra));
+    m.userData.sharedGeometry = true;
     m.position.set(x, y, z);
     g.add(m);
     return m;
@@ -351,8 +358,10 @@ function buildCake(THREE) {
     ];
     let y = 0;
     for (const [h, col] of layers) {
-        const geo = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 2 });
+        const geo = sharedGeo(`cake:${h}`, () =>
+            new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 1 }));
         const m = new THREE.Mesh(geo, mat(THREE, col));
+        m.userData.sharedGeometry = true;
         m.rotation.x = -Math.PI / 2;
         m.position.y = y + h;
         g.add(m);
@@ -570,8 +579,8 @@ export function grassCushionGeometry(THREE) {
         bevelEnabled: true,
         bevelThickness: 0.045,
         bevelSize: 0.04,
-        bevelSegments: 2,
-        curveSegments: 6,
+        bevelSegments: 1,
+        curveSegments: 2,
     });
     cushionGeo.rotateX(-Math.PI / 2); // shape XY -> ground XZ, extrude up
     return cushionGeo;
@@ -631,8 +640,7 @@ export function buildGrassDecoration(THREE, col, row) {
             blade.rotation.set(Math.sin(a) * 0.35, 0, Math.cos(a) * 0.35);
         }
     }
-    g.traverse((o) => {
-        if (o.isMesh) o.castShadow = true;
-    });
+    // Decor never casts shadows: at field scale these are thousands of
+    // invisible-in-the-shadow-map casters.
     return g;
 }

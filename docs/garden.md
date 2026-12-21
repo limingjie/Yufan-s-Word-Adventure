@@ -21,8 +21,24 @@ and every placeable item remembers a fixed integer `(col, grid_row)`:
 The rendered field is the **bounding box of all entities + a 2-cell padding ring**
 on every side (so there's always room to rearrange); dropping near an edge
 auto-grows the field on the next rebuild. World position: `worldX(col)`/`worldZ(row)`
-centre the box at the origin. `buildLayout()` rebuilds the dynamic ground+props
-groups on every edit (gardens are small; full rebuild is cheap).
+centre the box at the origin (edits keep the origin fixed so growing the field
+never shifts existing plants/items).
+
+**Performance (large gardens, iPad Safari).** A mature garden is ~2,400 word
+plants on a ~55×55 field; building every block/plant/detail as its own mesh
+was ~24k meshes / ~39k draw calls and lost the WebGL context on place/move.
+The scene is now layered: ground (blocks, cushions, decor, connecting tiles)
+and word plants are collapsed into `InstancedMesh` buckets by
+geometry+material (plant sway/bob runs in the vertex shader; taps raycast one
+invisible instanced hit-proxy), while placed items stay individual groups.
+`buildLayout()` (full) runs on load — plants accumulate in rAF slices with a
+"Growing plants…" note — and edits go through `refreshAfterEdit()`: only the
+ground layer (surface/network edits) and/or the one edited item rebuild;
+plants are never touched by item edits, and `growPlant` swaps a single plant.
+Plants/grass decor/tile detail don't cast shadows; the shadow map re-renders
+only on layout change or ~10fps while movers animate. Touch devices get no
+MSAA, pixel ratio 1.25 (1.0 for fields over ~2,500 cells), PCF shadows at
+1024, and a ~30fps cap while idle.
 
 ## Ground surface, elevated track, and occupant
 
@@ -42,7 +58,7 @@ parallel to the road.
 
 The **Road / Trail / Sidewalk / Highway / Rail / Monorail Track / Monorail Bridge / Level-Crossing / 4-Way Roundabout / Fence / Runway Block / Ocean Block / Beach Block / Parking Lot / Road Bridge / Rail Bridge / Crosswalk Overlay / Transit Station / Monorail Station / Control Tower / Airport Terminal / Gas Station / Restaurant / Supermarket / School with Playground / Ferry Terminal / Basketball Court / City Hall / Church / Museum / Store / Library / Parkade / Street Label / Castle / Apartment Building / Mountain / Slide / Swing Set / Seesaw / Sandbox / Climbing Frame / Merry-Go-Round / Pendulum Ride / Roller Coaster / Car / Bike / Bus / Double-Decker Bus / Train / Monorail Train / Train Car / Private Jet / Boat / Ferry / Pedestrian** shop items are dragged
 onto chosen blocks:
-- Playground pieces occupy one grass block and use bright, rounded voxel models. The pendulum ride and roller coaster are intentionally compact background landmarks, keeping the garden's walking paths open rather than dominating the smaller equipment.
+- Playground pieces occupy one grass block and use bright, soft rounded pastel models (slide, A-frame swings with swinging seats, rocking seesaw, sandbox, climbing dome, carousel with chubby horses, pendulum gondola, pink oval roller coaster). The pendulum ride and roller coaster are intentionally compact background landmarks, keeping the garden's walking paths open rather than dominating the smaller equipment.
 - **🛒 Shop → buy** a placeable → it lands in the **tray** (now a **top sheet**,
   sized to its content so it can't be clipped by iOS/iPadOS browser chrome) instead
   of the scene. Roads/rails/crossings/runways are cheap, vehicles/stations/towers pricier; buy
@@ -81,7 +97,7 @@ onto chosen blocks:
   freely. Pedestrians can be placed on grass, Sidewalks, or Trails. Walker speeds vary by
   species, with faster paces for pedestrians and nimble animals and slower paces for heavier
   animals.
-- **Vehicles are voxel 3D models** (`buildCar`/`buildBike`/`buildBus`/`buildTrain`/`buildMonorailTrain`/`buildFerry`/`buildTrainCar`/`buildPrivateJet`, flat-colour boxes —
+- **Vehicles are soft rounded pastel 3D models** (`buildCar`/`buildBike`/`buildBus`/`buildTrain`/`buildMonorailTrain`/`buildBoat`/`buildFerry`/`buildTrainCar`/`buildPrivateJet` — chunky rounded bodies, big wheels, cute faces with eyes/cheeks, shared geometries only, `castShadow` on main volumes only —
   no external assets) that **drive the connected network**: cars and the blue bus follow
   **road+crossing** cells, trains/train cars **rail+crossing** cells, monorail trains **monorail+monorail-bridge** cells (`carries()` predicate;
   `trackNeighbours` = graph edges). The double-decker bus follows the same road
@@ -123,12 +139,12 @@ onto chosen blocks:
   they stack) with **persisted positions**: each remembers `col/grid_row`,
   auto-assigned (`assignStructureHomes`) and persisted on build. Buying one places
   it live (`controller.addStructure`) without reloading, and it's draggable. All are
-  voxel models (`buildHouse`/`buildFountain`/`buildPond` — pond = water tile + lily
-  pads); the house/station windows **glow at night** (`updateNightGlow` swaps
-  `userData.glow` meshes). The gnome and **roaming animals** walk freely, ignoring
+  soft rounded pastel models (`buildHouse`/`buildFountain`/`buildPond` — pond =
+  water tile + lily pads/lotus/reeds); building/station windows **glow at
+  night** (`updateNightGlow` swaps `userData.glow` meshes). The gnome and **roaming animals** walk freely, ignoring
   blocks.
 - **Control Tower** is a premium placeable airport structure (`tower: true`) that
-  needs an empty grass block. Its tall voxel cabin and beacon turn on at night.
+  needs an empty grass block. Its tall rounded cabin and beacon turn on at night.
 - **Airport Terminal** is a placeable airport structure that needs an empty grass
   block beside an existing runway. It faces the nearest runway and generates a
   visible gate. Airplanes can be styled per item with Air Canada, Westjet, Flair,
@@ -139,13 +155,20 @@ onto chosen blocks:
   rotating 0°/90° with the footprint swapped and collision-checked); square
   squishies keep their facing. Rotation persists on `garden_items.rotation`.
 
-- **Plants** are **voxel growth-stage models** (`buildPlant(level)`, group tagged
-  `userData.wordId`) — 6 stages mapped to SRS mastery (seed → sprout → flowering
-  bush → big flower → blossoming tree → golden tree), each with vivid bloom dots so
-  it stands out from the grass. Due plants **droop** (tilt) and float a 💧. Tapping
+- **Plants** are **soft rounded growth-stage models** (`buildPlant(level, seed)`,
+  group tagged `userData.wordId`) — 6 stages mapped to SRS mastery (seed mound →
+  seedling → budding bush → signature bloom → bigger/multi-bloom → golden with a
+  glowing ring and occasional ✨ sparkles). Each word gets one of **6 species**
+  (tulip, sunflower, rose bush, cherry-blossom tree, pine, mushroom + clover)
+  chosen by a deterministic hash of `id:word`, so the same word always grows the
+  same species and the garden reads as a varied flower field. Plants sway in the
+  wind (phase by position), pop with a squash bounce when they grow or are tapped
+  (tap also bursts ✨🌸💗 particles, pooled/capped), and use only shared
+  geometries/materials (≤13 meshes/plant) for iPad Safari safety. Due plants
+  **droop** (tilt), bob more eagerly, and float a 💧. Tapping
   a due plant runs a **quick inline review right in the popup** (Water it → I knew
   it / Forgot): it calls `completeReview` + `recordTestResult` + `runAfterActivity`,
-  then `controller.growPlant()` swaps in the next voxel stage with a pop and the
+  then `controller.growPlant()` swaps in the next growth stage with a pop and the
   top-bar counts/wallet update live — no jump to the review page. (The top-bar
   "Review all →" still opens a full session.)
 - **Top action bar** merges everything: rank + Sunlight, per-mastery counts
@@ -161,7 +184,7 @@ onto chosen blocks:
   persists (`getGardenItems`): structures via `addStructure`, placeables to the
   tray, animals/critters/gnome via `addDecoration`. Boosters are cosmetic only.
 - **Ground animals** (cat/dog/rabbit/chicken/pig/cow/deer/bear — `buildAnimal`) are
-  voxel models with **persisted home cells** in `garden_items`. Existing animal
+  soft rounded models (big heads, cheeks, chunky legs; walk-leg/arm animation hooks unchanged) with **persisted home cells** in `garden_items`. Existing animal
   purchases with no position are auto-assigned a free grass home and saved; new
   animals are auto-placed live when bought. In Arrange mode, animals can be
   selected/moved/removed like other positioned items. Animal homes are **soft**:
@@ -171,7 +194,7 @@ onto chosen blocks:
   non-fence region containing the home cell, and the per-frame walker guard
   rejects entering fence cells or leaving that region. The gnome still roams
   freely and sleeps at the cottage at night.
-- **Critters** (butterflies/bees/bird — voxel `buildCritter`, wings flap via
+- **Critters** (butterflies/bees/bird — soft rounded `buildCritter`, wings flap via
   `userData.wing`) wander slowly with random behaviour —
   free flight, landing on a plant, or grouping up — show speech bubbles, and make
   their natural sound on a per-critter cooldown (bees buzz, birds tweet,
@@ -197,10 +220,35 @@ onto chosen blocks:
   **Giant Panda** nibbles its bamboo in occasional bursts. Animation pauses
   with the render loop when the page is hidden; particles are a capped,
   reused sprite pool.
+- **Connecting tiles** (road/highway/sidewalk/trail/rail/monorail/crossing/
+  fence/runway/roundabout/crosswalk/parking/ocean/beach/bridges) use the soft
+  pastel concept-art style, chunky and toy-like: light warm-grey asphalt with
+  bold yellow dashes, white edge lines and cream kerbs with rounded junction
+  corners, wide cream paver sidewalks, sandy trails with stepping stones,
+  raised gravel rail beds with chunky wooden sleepers and shiny steel rails,
+  red/white striped crossing booms, tall white picket fences, thick cream
+  monorail beams with pink guide stripes on big capped pillars, bold zebra
+  crosswalks, runway threshold bars with edge lines/lights, a fountain
+  roundabout island with a flower ring, timber crossing decks, vivid
+  foam-scalloped ocean/beach with shells/starfish, kerbed marked parking
+  bays, and railed timber-plank bridge decks with stone piers. Warm sunlight
+  with soft shadows. Geometry only — surfaces, adjacency, routing and
+  validation are unchanged, and markings repeat per tile so seams stay flush
+  at straight/corner/T/cross/end joins. Tile/decor detail reuses shared
+  unit geometries/materials (iPad Safari GPU-memory safety; pixel ratio is
+  capped on coarse pointers (see Performance above) and the WebGL context is force-released
+  on dispose).
+- **Decor extras** (`decor: true` in the shop, `buildDecor` models): Pink
+  Dinosaur (80🪙), Duck (30🪙, may sit on water/ocean/beach), Street Lamp
+  (25🪙, glows at night), Park Bench (30🪙), Round Tree (40🪙), Palm Tree
+  (40🪙), Stone Footbridge (60🪙, 2×1, may span trail/sidewalk/water/beach),
+  Windsock (25🪙), Life Ring Post (20🪙) and Seagull (20🪙). Bought into the
+  tray like squishies; footprint reserved/selectable/in bounds; grass by
+  default plus each item's `decorSurfaces`; rotate in Arrange mode.
 - **Grass tiles** are two-tone checkerboard cushions with sparse deterministic
   decoration (tiny flowers/clover/pebbles/tufts seeded by `(col,row)`, ~18% of
-  empty grass tiles) — purely visual, no surface/occupancy change, and
-  decoration is hidden under occupants.
+  empty grass tiles, shared cached geometries) — purely visual, no
+  surface/occupancy change, and decoration is hidden under occupants.
 - **Audio** (`js/lib/audio.js`): NES-style chiptune loop (4 phrases, ~12s) + a
   buzzing `bee()` and tweeting `bird()` via Web Audio (no files), plus
   synthesized squishy boing/meow/purr (`squishySound`). Starts on first
@@ -212,5 +260,29 @@ onto chosen blocks:
   copy). Wheel/pinch zoom anchors to the pointer or pinch midpoint, so the garden
   can zoom toward any field area instead of only the scene centre. Scene is
   disposed + music stopped on navigation (RAF/GL freed) via a `hashchange` listener.
+- **Buildings/structures** (cottage, city hall, church, museum, store, library,
+  parkade, castle, apartment, gas station, restaurant, supermarket, school,
+  ferry/transit/monorail stations, control tower, airport terminal, basketball
+  court, pond, fountain, mountain, street label) use the same soft pastel
+  style: cream walls, terracotta/pink/teal/blue roofs, rounded volumes
+  (size-cached rounded-box geometry), striped awnings, chunky framed windows
+  glowing warm at night, and a readable sign/icon per type (strawberry store,
+  book library, chef-hat restaurant, P parkade, clock city hall/school).
+  Geometry/palette only — footprints, placement, rotation and prices are
+  unchanged. Shared geometries/materials only, `castShadow` on main volumes
+  only; the mountain is stepped slabs (base still fills 8×8 so tunnel
+  roads/rails stay hidden, portals unchanged).
+- **Vehicles/animals/attractions/critters/gnome/pedestrian/signals** (Phase 3)
+  use the same soft pastel style: pastel cars/buses (double-decker pink/cream),
+  teal-and-pink train with cream coaches, cream/pink monorail, sailboat and
+  ferry with faces, chubby private jet (airline colours/decals kept), bike with
+  basket and rider, big-headed animals with cheeks, chubby gnome and
+  pedestrians, pink traffic-light/stop-sign/crossing-signal posts. Geometry/
+  palette only — footprints, surfaces, rotation, prices, routing and animation
+  hooks (`walkLegs`/`walkArms`, swing/seesaw/carousel/pendulum/coaster, wing
+  pivots, traffic heads, crossing gates) are unchanged. Shared geometries/
+  materials only; the `vbox`/`vellipsoid`/`vcyl`/`vcone` helpers are the
+  shared-unit-geometry versions from the performance work (no per-mesh
+  unique geometry).
 
 `js/lib/garden.js` still exports `gardenStats(words)` (per-mastery counts).
