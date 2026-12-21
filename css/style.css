@@ -4798,10 +4798,13 @@ a.leaderboard-badge-count:hover{background:#ffefc2;text-decoration:none}
    Root cause of bleed-through: the sheet had top padding, so cards
    scrolled into the gap above the sticky head, and both sheet and
    head were translucent (rgba .94/.96). Now: no top padding, solid
-   sheet + solid sticky head with a divider shadow — nothing shows
-   through or above it. */
-.garden-shop{background:#fffaf0;-webkit-backdrop-filter:none;backdrop-filter:none;padding-top:0}
-.shop-head{position:sticky;top:0;z-index:5;background:#fffaf0;padding-top:.7rem;padding-bottom:.55rem;box-shadow:0 1px 0 #ead9c2,0 10px 18px rgba(120,90,60,.14)}
+   sheet + solid sticky head — nothing shows through or above it.
+   Sheet, head and body share ONE background token (--shop-bg) so
+   there is no visible colour step between header and body; the
+   only separation is a hairline divider (no drop shadow band). */
+.garden-shop{--shop-bg:#fffaf0;background:var(--shop-bg);-webkit-backdrop-filter:none;backdrop-filter:none;padding-top:0}
+.shop-head{position:sticky;top:0;z-index:5;background:var(--shop-bg);padding-top:.7rem;padding-bottom:.55rem;border-bottom:1px solid #f0e2cc;box-shadow:none}
+.shop-section{background:transparent}
 /* Card: thumbnail takes the space the price row + tall buttons used. */
 .shop-item{aspect-ratio:auto;padding:.4rem;gap:.3rem}
 .shop-thumb{aspect-ratio:1/1;flex:1 1 auto;min-height:0}
@@ -4819,4 +4822,39 @@ a.leaderboard-badge-count:hover{background:#ffefc2;text-decoration:none}
   .shop-name{font-size:.76rem}
   .shop-step{width:28px;height:32px}
   .shop-item .shop-buy{font-size:.76rem;padding:.25rem .35rem}
+}
+
+/* Arrange undo/redo + in-context help */
+.gt-history-btn:disabled{opacity:.45;cursor:default}
+.shop-help-btn{width:32px;height:32px;min-width:32px;min-height:32px}
+.help-card .celebrate-earn{width:100%;min-height:44px;margin-top:0.8rem}
+.gt-actions .gt-history-btn{min-height:40px;border-radius:999px;white-space:nowrap}
+@media(max-width:640px){.gt-history-label{display:none}.gt-actions .gt-history-btn{padding:0.3rem 0.55rem}}
+
+/* Shop Buy clip fix: stepper + Buy must fit narrow cards.
+   Flex items default to min-width:auto, so the Buy button refused to
+   shrink below its label and overflow:hidden clipped it on both
+   sides ("Buy ×6 · 42" cut). Compact stepper, Buy flexes with
+   min-width:0, tighter gap/padding/font. */
+.shop-buy-row{min-width:0;gap:.22rem}
+.shop-stepper{flex:0 0 auto;padding:1px}
+.shop-step{width:26px;min-width:26px;height:34px;min-height:34px;padding:0;font-size:.95rem;line-height:1}
+.shop-qty{min-width:.95rem;font-size:.82rem;padding:0}
+.shop-item .shop-buy-row .shop-buy{flex:1 1 0;min-width:0;gap:.18rem;padding:.25rem .3rem;font-size:.8rem;letter-spacing:-.01em;text-overflow:clip}
+.shop-item .shop-buy .gold-coin{flex:0 0 auto;width:.85em;height:.85em}
+@media(max-width:768px){
+  .shop-item{padding:.32rem}
+  .shop-step{width:24px;min-width:24px}
+  .shop-qty{min-width:.85rem;font-size:.78rem}
+  .shop-item .shop-buy-row .shop-buy{font-size:.74rem;padding:.22rem .22rem;gap:.14rem}
+}
+
+@media(max-width:600px){
+  /* Phone cards (~115px, 3 cols) cannot fit stepper + full label in
+     one row: stack stepper above a full-width Buy instead of
+     clipping the label. */
+  .shop-buy-row{flex-wrap:wrap;gap:.25rem}
+  .shop-stepper{flex:1 1 100%;justify-content:center}
+  .shop-step{width:30px;min-width:30px}
+  .shop-item .shop-buy-row .shop-buy{flex:1 1 100%;font-size:.78rem}
 }

@@ -70,7 +70,7 @@ Each block has one **ground surface** (`grass` default · `road` · `trail` · `
 vehicle(`car`/`bike`/`bus`/`train`/`monorailtrain`/`traincar`/`privatejet`/`ferry`) · `structure` · `animal`). A **car/bike/bus needs a road** under it, a **train
 needs a rail**, a **monorail train needs monorail track**, and a **private jet needs runway**; a plant only grows on grass — so a plant must be **moved before**
 its block can become track/fence. `computeCells(skipRef)` derives the occupancy
-map for validation/render. Elevated **Monorail Track / Monorail Bridge** can overlay road and rail ground surfaces without replacing their vehicle routes; monorail routing is stored separately from the ground surface. Other ground surfaces remain exclusive — road, rail and
+map for validation/render. Elevated **Monorail Track / Monorail Bridge** can overlay road and rail ground surfaces without replacing their vehicle routes; monorail routing is stored separately from the ground surface. **Bridges are overlay decks, not ground surfaces:** Road Bridge, Rail Bridge, Monorail Bridge and the 2×1 Stone Footbridge are placed **on ocean blocks** (`cell.bridgeSurface`, ocean stays `cell.surface`), deck and markings at road height so both banks line up, piers dropping into the water; removing a bridge leaves the ocean. Legacy bridges placed on grass beside ocean still render/route, and ocean can be laid under them to convert them. No schema change — overlay is two `garden_items` rows sharing a cell, like monorail-over-road and crosswalk-over-road. Other ground surfaces remain exclusive — road, rail and
 fence never share a cell; the **`crossing` tile** is its own surface that *both*
 networks treat as drivable (cars/buses: road+crossing; trains: rail+crossing; jets: runway only — see
 `carries()`). **Crosswalks are a road overlay**: zebra markings sit on top of a road
@@ -109,6 +109,23 @@ onto chosen blocks:
   placed item, a **plant**, or a **structure** to move it; tap a placed item to
   **↻ Rotate** / **🗑 Remove** (remove refunds coins, since the balance is derived).
   Empty-block drags still orbit the camera. Invalid drops show a hint (`onInvalidDrop`).
+- **↩ Undo / ↪ Redo (Arrange, 20 steps):** snapshot history in
+  `pages/garden.js` over the controller's `getLayoutSnapshot()` /
+  `applyLayoutSnapshot()` (placed items with rotation + paint/style
+  metadata, plus plant positions). Every move/place/remove/rotate/restyle
+  is one coalesced step (animal re-homing included); purchases reset the
+  baseline and are not undoable. Undo/redo diff snapshots and persist the
+  difference: undoing a place returns the item to the tray, undoing a
+  remove re-buys it (new row id remapped through history, coins derived
+  so refund/charge stay exact), redoing a remove deletes + refunds again.
+  Buttons live in the Arrange toolbar; keyboard Ctrl/⌘+Z and
+  Ctrl/⌘+Shift+Z / Ctrl+Y in Arrange mode (not while typing). Read-only
+  Visit Garden has no history. Undo during a bulk Place-now chain disarms
+  the chain (remaining items stay in the tray).
+- **In-context help (?):** `showContextHelp("garden" | "shop" | "arrange")`
+  in `js/lib/help.js` — short visual cards per surface. Garden topbar ?
+  opens garden help (with a hand-off to the earn/rank help), the shop
+  header and Arrange toolbar have their own ? buttons.
 - **Large buildings** reserve their full centered footprint: Gas Station and Restaurant are 2×3; Basketball Court is 3×6; City Hall and Church are 2×2; Store is 1×2; Museum is 6×5; Supermarket, School with Playground, Ferry Terminal, Library, Parkade, Castle, and Apartment Building are 5×5; Mountain is 8×8. Apartment Buildings cost 300 coins; a Mountain costs 100 coins. The school includes a playground model. The ferry terminal requires three contiguous ocean blocks along one edge and turns its three visible berths toward them. Every footprint cell is reserved, selectable, and included in field bounds. Street Labels occupy one cell, use a green sign, and can be customized from the selected-item panel; the text is stored on that garden item.
 - **Highway** tiles look distinct from local roads but join the same road network, so cars and buses use either kind of tile.
 - **Trails** cost the same as a Road (5 coins), connect visually to adjacent Trail tiles, and are pedestrian-only; vehicles cannot drive on them.
@@ -127,8 +144,7 @@ onto chosen blocks:
   of at least 10 runway blocks** (`runwayInfo`). Valid segments draw runway
   threshold/centre markings in either axis and blink edge lights at night.
 - **Ocean playset:** Ocean Blocks form the boat network, Beach Blocks mark the shoreline, and Boats
-  and Ferries sail across connected ocean cells. Road Bridges and Rail Bridges join only their matching network
-  and must touch ocean cells. Cars may be placed on Parking Lots; each occupied parking space adds
+  and Ferries sail across connected ocean cells. Road Bridges and Rail Bridges are placed on ocean blocks and join only their matching network across both banks (cars/trains cross the deck); the Stone Footbridge spans ocean/trail/sidewalk/beach and pedestrians cross it between trail/sidewalk banks. Boats sail under elevated monorail bridges but low road/rail/footbridge decks block the channel, so boats route around them. Cars may be placed on Parking Lots; each occupied parking space adds
   one derived coin to the wallet. Car paint is stable per purchased car (red, blue, or green).
 - **Pedestrians and crosswalks:** Pedestrians keep persisted home cells for Arrange mode and
   their fence-connected roaming area, but start on a random free Sidewalk or Trail cell each
@@ -310,7 +326,7 @@ onto chosen blocks:
 - **Decor extras** (`decor: true` in the shop, `buildDecor` models): Pink
   Dinosaur (80🪙), Duck (30🪙, may sit on water/ocean/beach), Street Lamp
   (25🪙, glows at night), Park Bench (30🪙), Round Tree (40🪙), Palm Tree
-  (40🪙), Stone Footbridge (60🪙, 2×1, may span trail/sidewalk/water/beach),
+  (40🪙), Stone Footbridge (60🪙, 2×1, may span ocean/trail/sidewalk/water/beach, pedestrians cross),
   Windsock (25🪙), Life Ring Post (20🪙) and Seagull (20🪙). Bought into the
   tray like squishies; footprint reserved/selectable/in bounds; grass by
   default plus each item's `decorSurfaces`; rotate in Arrange mode.

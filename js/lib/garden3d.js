@@ -109,7 +109,32 @@ const WALKER_SPEED_RANGES = {
     bear: [0.4, 0.65],
 };
 const MONORAIL_SURFACES = new Set(["monorail", "monorailbridge"]);
+// Bridge overlay surfaces: a bridge is a deck OVER a ground surface (ocean),
+// not a replacement for it — same layered model as monorail-over-road and
+// crosswalk-over-road. cell.surface stays "ocean", cell.bridgeSurface carries
+// the deck, so removing the bridge leaves the ocean behind. Legacy bridges
+// placed on grass (pre-overlay) keep surface="roadbridge"/"railbridge" and
+// also set bridgeSurface, so routing/rendering treat both forms alike.
+const BRIDGE_SURFACES = new Set(["roadbridge", "railbridge"]);
 const cellKey = (c, r) => `${c}:${r}`;
+
+// Which vehicle network a cell carries, bridge overlays included. Pure and
+// exported for logic tests: road/rail decks over ocean carry cars/trains,
+// boats sail under elevated monorail bridges but low bridge decks block them.
+export function cellCarries(cell, vehSurf) {
+    if (!cell) return false;
+    if (vehSurf === "water") return cell.surface === "ocean" && !cell.bridgeSurface;
+    if (vehSurf === "monorail")
+        return cell.monorailSurface === "monorail" || cell.monorailSurface === "monorailbridge"
+            || cell.surface === "monorail" || cell.surface === "monorailbridge";
+    if (vehSurf === "road")
+        return ["road", "crossing", "parking", "roadbridge", "roundabout"].includes(cell.surface)
+            || cell.bridgeSurface === "roadbridge";
+    if (vehSurf === "rail")
+        return ["rail", "crossing", "railbridge"].includes(cell.surface)
+            || cell.bridgeSurface === "railbridge";
+    return cell.surface === vehSurf;
+}
 
 export function createGarden(canvas, opts = {}) {
     const words = opts.words || [];
@@ -3498,6 +3523,18 @@ export function createGarden(canvas, opts = {}) {
                     monorailCode: it.code,
                     monorailItemId: it.id,
                 });
+            } else if (info?.surface && BRIDGE_SURFACES.has(info.surface)) {
+                const existing = cells.get(cellKey(it.col, it.row));
+                const onWater = ["ocean", "water", "beach"].includes(existing?.surface);
+                set(it.col, it.row, {
+                    // On water the ocean stays the ground surface and the
+                    // bridge is an overlay deck; on grass (legacy) the
+                    // bridge itself is the surface.
+                    ...(onWater ? {} : { surface: info.surface, code: it.code }),
+                    bridgeSurface: info.surface,
+                    bridgeCode: it.code,
+                    bridgeItemId: it.id,
+                });
             } else if (info?.surface) {
                 const existing = cells.get(cellKey(it.col, it.row));
                 const monorailSurface =
@@ -3513,6 +3550,11 @@ export function createGarden(canvas, opts = {}) {
                         occupant: isSquishy(it.code) ? "squishy" : "structure",
                         code: it.code,
                         ref: it.id,
+                        // Footbridge deck overlays ocean/trail/sidewalk; the
+                        // ground surface underneath is preserved (set merges).
+                        ...(it.code === "footbridge"
+                            ? { bridgeSurface: "footbridge", bridgeCode: it.code, bridgeItemId: it.id }
+                            : {}),
                     });
             } else if (it.code === "rollercoaster") {
                 // 4x3 footprint reserves its cells, but a coaster placed before
@@ -3910,16 +3952,7 @@ export function createGarden(canvas, opts = {}) {
     // A car drives road OR crossing; a train drives rail OR crossing (the Level
     // Crossing tile belongs to both networks — Decision #10 stays one-surface).
     // Runways are separate airport surfaces and only jets use them.
-    const carries = (surface, vehSurf) =>
-        surface === vehSurf ||
-        (vehSurf === "road" && ["crossing", "parking", "roadbridge", "roundabout"].includes(surface)) ||
-        (vehSurf === "rail" && ["crossing", "railbridge"].includes(surface)) ||
-        (vehSurf === "monorail" && surface === "monorailbridge") ||
-        (vehSurf === "water" && surface === "ocean");
-    const carriesCell = (cell, vehSurf) =>
-        vehSurf === "monorail"
-            ? carries(cell?.monorailSurface || cell?.surface, vehSurf)
-            : carries(cell?.surface, vehSurf);
+    const carriesCell = cellCarries; // pure helper above, bridge overlays included
     function trackNeighbours(c, r, vehSurf) {
         const here = currentCells.get(cellKey(c, r));
         if (here?.roundaboutCenter) return [];
@@ -3940,7 +3973,7 @@ export function createGarden(canvas, opts = {}) {
         const start = cellKey(a.c, a.r);
         const goal = cellKey(b.c, b.r);
         if (start === goal) return true;
-        if (!carries(currentCells.get(start)?.surface, "rail") || !carries(currentCells.get(goal)?.surface, "rail"))
+        if (!carriesCell(currentCells.get(start), "rail") || !carriesCell(currentCells.get(goal), "rail"))
             return false;
         const seen = new Set([start]);
         const q = [a];
@@ -4834,14 +4867,26 @@ export function createGarden(canvas, opts = {}) {
         if (cell?.surface === "beach") addBeachTile(x, z, c, r, adjacentSurface(c, r, "ocean", cells));
         if (cell?.crosswalk && cell.surface === "road")
             addCrosswalkTile(x, z, adjacentTrack(c, r, "road", cells));
+        // Bridge deck overlaying ocean: same road/rail tile (markings flush
+        // with both banks) + railed bridge structure with piers into water.
+        if (cell?.bridgeSurface === "roadbridge" && cell.surface !== "roadbridge") {
+            addRoadTile(x, z, adjacentTrack(c, r, "road", cells), { curbs: false });
+            addBridgeTile(x, z, adjacentTrack(c, r, "road", cells), "road");
+        }
+        if (cell?.bridgeSurface === "railbridge" && cell.surface !== "railbridge") {
+            addBridgeTile(x, z, adjacentTrack(c, r, "rail", cells), "rail");
+            addRailTile(x, z, adjacentTrack(c, r, "rail", cells), true);
+        }
     }
     function cellTileTemplate(cell, c, r, cells) {
         const mask = (a) => (a.n ? 8 : 0) | (a.s ? 4 : 0) | (a.e ? 2 : 0) | (a.w ? 1 : 0);
         const surf = cell.surface;
-        let key = surf + "|" + (cell.code || "") + "|" + (cell.crosswalk ? 1 : 0) + "|" + (cell.roundaboutCenter ? 1 : 0);
-        if (["road", "roadbridge", "crossing", "roundabout"].includes(surf))
+        let key = surf + "|" + (cell.code || "") + "|" + (cell.crosswalk ? 1 : 0) + "|" + (cell.roundaboutCenter ? 1 : 0)
+            + "|" + (cell.bridgeSurface || "");
+        if (["road", "roadbridge", "crossing", "roundabout"].includes(surf) || cell.bridgeSurface === "roadbridge")
             key += "|r" + mask(adjacentTrack(c, r, "road", cells));
-        if (["rail", "railbridge", "crossing"].includes(surf)) key += "|t" + mask(adjacentTrack(c, r, "rail", cells));
+        if (["rail", "railbridge", "crossing"].includes(surf) || cell.bridgeSurface === "railbridge")
+            key += "|t" + mask(adjacentTrack(c, r, "rail", cells));
         if (surf === "trail") key += "|p" + mask(adjacentTrack(c, r, "trail", cells)) + "|" + c + "," + r;
         if (surf === "sidewalk")
             key += "|s" + mask(adjacentTrack(c, r, "sidewalk", cells)) + "r" + mask(adjacentTrack(c, r, "road", cells));
@@ -4993,10 +5038,10 @@ export function createGarden(canvas, opts = {}) {
                 ]) {
                     const nk = cellKey(c + dc, r + dr);
                     const s = currentCells.get(nk)?.surface;
-                    if (s === "rail" || s === "crossing") stationRailCells.add(nk);
+                    if (carriesCell(currentCells.get(nk), "rail")) stationRailCells.add(nk);
                     if (isMonorailStation(cell.code) && carriesCell(currentCells.get(nk), "monorail"))
                         stationMonorailCells.add(nk);
-                    if (s === "road" || s === "crossing") stationRoadCells.add(nk);
+                    if (carriesCell(currentCells.get(nk), "road")) stationRoadCells.add(nk);
                 }
             }
         }
@@ -5476,7 +5521,7 @@ export function createGarden(canvas, opts = {}) {
                 [-1, 0],
             ].some(([dc, dr]) => {
                 const next = cells.get(cellKey(c + dc, r + dr));
-                return roadNeighbour(next) || next?.surface === "roadbridge";
+                return roadNeighbour(next) || next?.surface === "roadbridge" || next?.bridgeSurface === "roadbridge";
             });
             return nextToRoad ? { ok: true } : { ok: false, reason: "A sidewalk must touch a road." };
         }
@@ -5509,10 +5554,16 @@ export function createGarden(canvas, opts = {}) {
                 if (
                     (target.occupant && target.occupant !== "animal") ||
                     target.crosswalk ||
+                    target.bridgeSurface ||
                     (target.monorailSurface && !["duck", "footbridge"].includes(code)) ||
                     (target.surface && !allowed.has(target.surface))
                 )
-                    return { ok: false, reason: "That decor needs clear ground for its whole footprint." };
+                    return {
+                        ok: false,
+                        reason: code === "footbridge"
+                            ? "A footbridge spans ocean, trail, sidewalk or beach — both ends need clear ground."
+                            : "That decor needs clear ground for its whole footprint.",
+                    };
             }
             return { ok: true };
         }
@@ -5544,11 +5595,16 @@ export function createGarden(canvas, opts = {}) {
             const overlapsCompatibleTrack =
                 (wantsMonorail && ["road", "rail", "crossing", "roadbridge", "railbridge"].includes(cell?.surface)) ||
                 (wantsRoadOrRail && hasMonorail);
+            // Ocean can be laid under an existing (legacy) bridge deck, or
+            // under a footbridge, turning it into a bridge-over-ocean.
+            const oceanUnderBridge =
+                ["ocean", "water"].includes(trackSurface) &&
+                (!!cell?.bridgeSurface || ["roadbridge", "railbridge"].includes(cell?.surface));
             const duplicateMonorail = wantsMonorail && hasMonorail;
             if (
                 cell &&
-                ((occupantBlocks(cell, kind) && !tunnelTrack) ||
-                    (isHardSurface(cell.surface) && !overlapsCompatibleTrack) ||
+                ((occupantBlocks(cell, kind) && !tunnelTrack && !oceanUnderBridge) ||
+                    (isHardSurface(cell.surface) && !overlapsCompatibleTrack && !oceanUnderBridge) ||
                     duplicateMonorail)
             ) {
                 return {
@@ -5587,14 +5643,23 @@ export function createGarden(canvas, opts = {}) {
             return { ok: true };
         }
         if (kind === "bridge") {
+            // Bridge deck overlays an ocean block (ocean stays underneath);
+            // monorail bridge may also overlay road/rail. Legacy grass
+            // placement beside ocean still works as a bank approach.
+            const onWater = ["ocean", "water", "beach"].includes(cell?.surface);
             const monorailOverlay =
                 code === "monorailbridge" &&
-                ["road", "rail", "crossing", "roadbridge", "railbridge"].includes(cell?.surface);
+                (onWater || ["road", "rail", "crossing", "roadbridge", "railbridge"].includes(cell?.surface)
+                    || !!cell?.bridgeSurface);
+            const bridgeOverlay = BRIDGE_SURFACES.has(SHOP[code]?.surface) && onWater;
             const duplicateMonorail =
                 code === "monorailbridge" && (!!cell?.monorailSurface || MONORAIL_SURFACES.has(cell?.surface));
             if (
                 cell &&
-                (occupantBlocks(cell, kind) || (isHardSurface(cell.surface) && !monorailOverlay) || duplicateMonorail)
+                (occupantBlocks(cell, kind) ||
+                    cell.bridgeSurface ||
+                    (isHardSurface(cell.surface) && !monorailOverlay && !bridgeOverlay) ||
+                    duplicateMonorail)
             )
                 return { ok: false, reason: "That block is taken." };
             const nextToOcean = [
@@ -5603,7 +5668,9 @@ export function createGarden(canvas, opts = {}) {
                 [1, 0],
                 [-1, 0],
             ].some(([dc, dr]) => ["ocean", "water"].includes(cells.get(cellKey(c + dc, r + dr))?.surface));
-            return nextToOcean ? { ok: true } : { ok: false, reason: "A bridge must touch ocean blocks." };
+            return onWater || nextToOcean
+                ? { ok: true }
+                : { ok: false, reason: "Place a bridge on ocean blocks, connecting the banks." };
         }
         if (kind === "crosswalk") {
             if (cell?.surface !== "road")
@@ -5622,6 +5689,8 @@ export function createGarden(canvas, opts = {}) {
         }
         if (kind === "boat") {
             if (cell?.surface !== "ocean") return { ok: false, reason: "A boat needs an ocean block." };
+            if (cell.bridgeSurface)
+                return { ok: false, reason: "A low bridge blocks that ocean block — boats sail under monorail bridges only." };
             if (occupantBlocks(cell, kind))
                 return { ok: false, reason: "That ocean block already has something on it." };
             return { ok: true };
@@ -5846,7 +5915,7 @@ export function createGarden(canvas, opts = {}) {
     function pedestrianPathNodes() {
         const nodes = new Map();
         for (const [key, cell] of currentCells) {
-            if (WALKWAY_SURFACES.has(cell.surface)) {
+            if (WALKWAY_SURFACES.has(cell.surface) || cell.bridgeSurface === "footbridge") {
                 const [c, r] = key.split(":").map(Number);
                 nodes.set(key, { c, r });
             }
@@ -6345,6 +6414,18 @@ export function createGarden(canvas, opts = {}) {
             (it) => it.code === "crosswalk" && it.col === col && it.row === row,
         );
         if (crosswalk) return { kind: "item", it: crosswalk };
+        // Bridge deck over ocean: select/remove the bridge first; the ocean
+        // block underneath remains and is selectable on the next tap.
+        const bridge = placedItems.find(
+            (it) =>
+                ["roadbridge", "railbridge", "monorailbridge", "footbridge"].includes(it.code) &&
+                ((it.col === col && it.row === row) ||
+                    (it.code === "footbridge" &&
+                        footprintCells(it.code, it.col, it.row, it.rotation || 0).some(
+                            (spot) => spot.col === col && spot.row === row,
+                        ))),
+        );
+        if (bridge) return { kind: "item", it: bridge };
         const cellHere = currentCells.get(cellKey(col, row));
         if (cellHere?.occupant === "plant") return { kind: "plant", wordId: cellHere.ref };
         for (const it of placedItems) {
@@ -7493,7 +7574,10 @@ export function createGarden(canvas, opts = {}) {
                 w.pos.x = nx;
                 w.pos.z = nz;
             }
-            w.pos.y = TOP;
+            // Rise over a footbridge arch, settle back to ground after.
+            const walkerCell = currentCells.get(cellKey(colFromWorld(w.pos.x), rowFromWorld(w.pos.z)));
+            const desiredY = walkerCell?.bridgeSurface === "footbridge" ? TOP + 0.34 : TOP;
+            w.pos.y += (desiredY - w.pos.y) * Math.min(1, dt * 4);
             const dx = w.target.x - w.pos.x,
                 dz = w.target.z - w.pos.z;
             const arrived = Math.hypot(dx, dz) < 0.12;
@@ -7980,6 +8064,51 @@ export function createGarden(canvas, opts = {}) {
         return url;
     }
 
+    // ── Layout snapshot / restore (Arrange undo/redo) ─────────────────────
+    // Snapshot = placed items (position, rotation, paint/style metadata)
+    // + plant positions. Tray (unplaced) items are page state, not scene
+    // state. applyLayoutSnapshot rebuilds the scene from a snapshot
+    // without firing persistence callbacks — the page diffs snapshots and
+    // persists the difference itself.
+    function getLayoutSnapshot() {
+        return {
+            items: placedItems
+                .filter((it) => it.col != null && it.row != null)
+                .map((it) => ({
+                    id: it.id, code: it.code, col: it.col, row: it.row,
+                    rotation: it.rotation || 0, paint: it.paint || null,
+                    airline: it.airline || null, coating: it.coating || null,
+                    custom_label: it.custom_label || null,
+                }))
+                .sort((a, b) => String(a.id).localeCompare(String(b.id))),
+            plants: [...plantsModel.entries()]
+                .filter(([, pl]) => pl.col != null && pl.row != null)
+                .map(([wordId, pl]) => ({ wordId, col: pl.col, row: pl.row }))
+                .sort((a, b) => String(a.wordId).localeCompare(String(b.wordId))),
+        };
+    }
+    function applyLayoutSnapshot(snapshot) {
+        if (!snapshot) return false;
+        placedItems = (snapshot.items || []).map((it) => ({ ...it }));
+        for (const pl of snapshot.plants || []) {
+            const entry = plantsModel.get(pl.wordId);
+            if (entry) { entry.col = pl.col; entry.row = pl.row; }
+        }
+        selectedId = null;
+        pendingPlace = null;
+        vehicleState.clear(); // vehicles re-anchor on their restored cells
+        resetAnimalWalkers();
+        computeBounds(true); // keep world origin: no camera jump on undo
+        currentCells = computeCells();
+        applyQuality();
+        buildGround();
+        buildPlants(true);
+        buildItems();
+        buildHoliday();
+        renderer.shadowMap.needsUpdate = true;
+        return true;
+    }
+
     function dispose() {
         cancelSquishPress(false);
         cancelAnimationFrame(raf);
@@ -8036,5 +8165,7 @@ export function createGarden(canvas, opts = {}) {
         beginSetCenterMode,
         cancelSetCenterMode,
         shopThumbnail,
+        getLayoutSnapshot,
+        applyLayoutSnapshot,
     };
 }

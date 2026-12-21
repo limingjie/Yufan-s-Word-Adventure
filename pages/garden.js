@@ -22,7 +22,7 @@ import { createGarden, isRotatableCode } from "../js/lib/garden3d.js";
 import { shopList, SHOP, isPlaceable } from "../js/lib/coins.js";
 import { runAfterActivity } from "../js/lib/awards.js";
 import { toast, celebrateEvents, actionToast } from "../js/lib/celebrate.js";
-import { showEarnHelp, coinIcon } from "../js/lib/help.js";
+import { showEarnHelp, showContextHelp, coinIcon } from "../js/lib/help.js";
 import { ensureStarted, stopMusic, audioIcon, mountAudioControls, setAudioTheme } from "../js/lib/audio.js";
 import { BUN_COLORS, BUN_LIDS, BUN_FACES, parseBunVariant, formatBunVariant, bunVariantLabel } from "../js/lib/squishies.js?v=bun1";
 import { pronButtonsHtml, bindPronButtons } from "../js/lib/lookup.js";
@@ -141,6 +141,28 @@ export async function render(container, visitId = null) {
     // Free-roaming decorations only (sky critters / gnome) still passed by code.
     const decorCodes = items.filter((i) => !isGround(i.item_code)).map((i) => i.item_code);
 
+    // ── Arrange undo/redo history ─────────────────────────────────────────
+    // Snapshot-based: baseline = layout after the last edit; each edit
+    // pushes the previous baseline (cap 20). Edits are detected in the
+    // layout callbacks below and coalesced per tick, so one drag/rotate/
+    // restyle/remove (plus any animal re-homing it triggers) is one step.
+    // Purchases reset the baseline instead of becoming undoable steps.
+    // Read-only visits never build history.
+    const HISTORY_CAP = 20;
+    let undoStack = [];
+    let redoStack = [];
+    let historyBaseline = null;
+    let suppressHistory = true; // until the scene + baseline exist
+    let historyTimer = 0;
+    let historyBusy = false;
+    const pendingDbOps = new Set();
+    const trackDb = (promise) => {
+        if (!promise?.catch) return promise;
+        pendingDbOps.add(promise);
+        promise.catch(() => {}).finally(() => pendingDbOps.delete(promise));
+        return promise;
+    };
+
     // Recomputed live after an in-garden review (word objects are shared with `words`).
     const countsHtml = () => {
         const raw = gardenStats(words);
@@ -183,7 +205,10 @@ export async function render(container, visitId = null) {
                            <a class="btn btn-secondary btn-sm" href="${visitBackHref}">← Leaderboard</a>
                            ${viewerIsParent ? "" : `<a class="btn btn-secondary btn-sm" href="#/learner/garden">🏡 My garden</a>`}`
                         : `<span id="waterSlot">${waterCtaHtml()}</span>
-                           <button id="arrangeBtn" class="btn btn-secondary btn-sm">✋ Arrange</button>`}
+                           <button id="arrangeBtn" class="btn btn-secondary btn-sm">✋ Arrange</button>
+                           <button id="undoBtn" class="btn btn-secondary btn-sm gt-history-btn" style="display:none" disabled title="Undo last arrange step (Ctrl/⌘+Z)" aria-label="Undo">↩ <span class="gt-history-label">Undo</span></button>
+                           <button id="redoBtn" class="btn btn-secondary btn-sm gt-history-btn" style="display:none" disabled title="Redo (Ctrl/⌘+Shift+Z)" aria-label="Redo">↪ <span class="gt-history-label">Redo</span></button>
+                           <button id="arrangeHelpBtn" class="help-btn" style="display:none" title="Arrange help" aria-label="Arrange help">?</button>`}
                 </div>
             </div>
 
@@ -272,7 +297,9 @@ export async function render(container, visitId = null) {
                 if (!readOnly && homes.length) setPlantPositions(homes).catch(() => {});
             },
             onPlantMoved: (wordId, col, row) => {
-                if (!readOnly) setPlantPosition(wordId, col, row).catch(() => {});
+                if (readOnly) return;
+                trackDb(setPlantPosition(wordId, col, row));
+                captureHistory();
             },
             onItemMoved: (id, col, row, rotation, metadata = {}) => {
                 if (readOnly) return;
@@ -284,12 +311,14 @@ export async function render(container, visitId = null) {
                     if (metadata.airline != null) stored.airline = metadata.airline;
                     if (metadata.coating != null) stored.coating = metadata.coating;
                 }
-                placeGardenItem(id, col, row, rotation, {
+                if (stored) { stored.col = col; stored.grid_row = row; }
+                trackDb(placeGardenItem(id, col, row, rotation, {
                     paint: metadata.paint ?? stored?.paint ?? null,
                     airline: metadata.airline ?? stored?.airline ?? null,
                     coating: metadata.coating ?? stored?.coating ?? null,
                     custom_label: metadata.custom_label ?? stored?.custom_label ?? null,
-                }).catch(() => {});
+                }));
+                captureHistory();
                 if (unplaced.some((u) => u.id === id)) {
                     unplaced = unplaced.filter((u) => u.id !== id);
                     renderTray();
@@ -302,6 +331,9 @@ export async function render(container, visitId = null) {
             onSetCenterModeChange: (active) => setNavCenterActive(active),
         });
         bindGardenNav();
+        historyBaseline = controller.getLayoutSnapshot();
+        suppressHistory = readOnly;
+        syncHistoryButtons();
     }
 
     function setNavCenterActive(active) {
@@ -432,6 +464,7 @@ export async function render(container, visitId = null) {
         document.removeEventListener("visibilitychange", onSkyVisibility);
         document.removeEventListener("keydown", onRotateKey);
         document.removeEventListener("keydown", onPlaceKey);
+        document.removeEventListener("keydown", onHistoryKey);
         document.querySelector(".celebrate-action-card")?.remove();
         cleanupClimateControls();
         stopFireworks();
@@ -441,7 +474,8 @@ export async function render(container, visitId = null) {
     globalThis.addEventListener("hashchange", cleanupGarden);
 
     // ── Top-bar buttons: help + sound controls popover ─────────────────────────
-    document.getElementById("helpBtn")?.addEventListener("click", () => showEarnHelp({ sun: sunData.sun, rank }));
+    document.getElementById("helpBtn")?.addEventListener("click", () =>
+        showContextHelp("garden", { onEarnHelp: () => showEarnHelp({ sun: sunData.sun, rank }) }));
     document.getElementById("gtStatsBtn")?.addEventListener("click", (e) => {
         const open = e.currentTarget.classList.toggle("open");
         e.currentTarget.setAttribute("aria-expanded", open ? "true" : "false");
@@ -1031,6 +1065,172 @@ export async function render(container, visitId = null) {
 
     const arrangeBtn = document.getElementById("arrangeBtn");
     arrangeBtn?.addEventListener("click", () => setArrange(!arrangeOn));
+    document.getElementById("undoBtn")?.addEventListener("click", () => applyHistory("undo"));
+    document.getElementById("redoBtn")?.addEventListener("click", () => applyHistory("redo"));
+    document.getElementById("arrangeHelpBtn")?.addEventListener("click", () => showContextHelp("arrange"));
+    // Ctrl/⌘+Z undo, Ctrl/⌘+Shift+Z or Ctrl+Y redo — Arrange mode only,
+    // never while typing (street-label input keeps its own text undo).
+    const onHistoryKey = (e) => {
+        if (readOnly || !arrangeOn || !(e.metaKey || e.ctrlKey) || e.altKey) return;
+        if (e.target.closest?.("input, select, textarea")) return;
+        const key = e.key.toLowerCase();
+        if (key === "z" && !e.shiftKey) { e.preventDefault(); applyHistory("undo"); }
+        else if ((key === "z" && e.shiftKey) || key === "y") { e.preventDefault(); applyHistory("redo"); }
+    };
+    document.addEventListener("keydown", onHistoryKey);
+
+    function syncHistoryButtons() {
+        const undoBtn = document.getElementById("undoBtn");
+        const redoBtn = document.getElementById("redoBtn");
+        if (undoBtn) {
+            undoBtn.disabled = readOnly || historyBusy || !undoStack.length;
+            undoBtn.title = undoStack.length
+                ? `Undo last arrange step (${undoStack.length} available, Ctrl/⌘+Z)`
+                : "Nothing to undo";
+        }
+        if (redoBtn) {
+            redoBtn.disabled = readOnly || historyBusy || !redoStack.length;
+            redoBtn.title = redoStack.length
+                ? `Redo (${redoStack.length} available, Ctrl/⌘+Shift+Z)`
+                : "Nothing to redo";
+        }
+    }
+    // Called from every layout callback; coalesced so the several
+    // callbacks one edit can fire (move + animal re-home + crosswalk
+    // reconcile during refresh) become a single history step, snapshotted
+    // after the edit fully settles.
+    function captureHistory() {
+        if (readOnly || suppressHistory || !controller || !historyBaseline) return;
+        clearTimeout(historyTimer);
+        historyTimer = setTimeout(flushHistoryCapture, 0);
+    }
+    function flushHistoryCapture() {
+        clearTimeout(historyTimer);
+        historyTimer = 0;
+        if (readOnly || suppressHistory || !controller || !historyBaseline) return;
+        const current = controller.getLayoutSnapshot();
+        if (JSON.stringify(current) === JSON.stringify(historyBaseline)) return;
+        undoStack.push(historyBaseline);
+        if (undoStack.length > HISTORY_CAP) undoStack.shift();
+        redoStack = [];
+        historyBaseline = current;
+        syncHistoryButtons();
+    }
+    const cloneSnapshot = (snap) => JSON.parse(JSON.stringify(snap));
+    function remapHistoryId(oldId, newId) {
+        const fix = (snap) => snap?.items.forEach((it) => { if (it.id === oldId) it.id = newId; });
+        undoStack.forEach(fix); redoStack.forEach(fix); fix(historyBaseline);
+    }
+    function syncWallet() {
+        const walletEl = document.getElementById("coinWallet");
+        if (walletEl) walletEl.textContent = balance;
+    }
+    // Apply one undo/redo step: diff target vs current snapshot, persist
+    // the difference, then rebuild the scene from the target. Direction
+    // disambiguates absence: undoing a place sends the item back to the
+    // tray; redoing a remove deletes it again (refund). Undoing a remove
+    // re-buys the item (new row id, remapped through history) and places
+    // it back — coins are derived, so delete/refund and re-buy/charge
+    // stay exact.
+    async function applyHistory(direction) {
+        if (readOnly || historyBusy || !controller) return;
+        flushHistoryCapture();
+        const from = direction === "undo" ? undoStack : redoStack;
+        const to = direction === "undo" ? redoStack : undoStack;
+        if (!from.length) return;
+        const target = cloneSnapshot(from[from.length - 1]);
+        const current = cloneSnapshot(historyBaseline);
+        historyBusy = true;
+        suppressHistory = true;
+        syncHistoryButtons();
+        try {
+            await Promise.allSettled([...pendingDbOps]);
+            disarmPlace();
+            const targetById = new Map(target.items.map((it) => [it.id, it]));
+            const currentById = new Map(current.items.map((it) => [it.id, it]));
+            // Items appearing in the target: place from tray, or re-buy
+            // one that was removed (undo of 🗑 Remove).
+            for (const it of target.items) {
+                if (currentById.has(it.id)) continue;
+                let stored = items.find((i) => i.id === it.id);
+                if (!stored) {
+                    const res = await buyGardenItems(it.code, 1, it.paint ? { paint: it.paint } : {});
+                    const newId = res.ids[0];
+                    balance = res.balance;
+                    itemCounts.set(it.code, (itemCounts.get(it.code) || 0) + 1);
+                    stored = { id: newId, item_code: it.code, col: null, grid_row: null, rotation: 0, paint: it.paint || null };
+                    items.push(stored);
+                    remapHistoryId(it.id, newId);
+                    it.id = newId;
+                }
+                await placeGardenItem(it.id, it.col, it.row, it.rotation || 0, {
+                    paint: it.paint || null, airline: it.airline || null,
+                    coating: it.coating || null, custom_label: it.custom_label || null,
+                });
+                Object.assign(stored, { col: it.col, grid_row: it.row, rotation: it.rotation || 0,
+                    paint: it.paint || null, airline: it.airline || null,
+                    coating: it.coating || null, custom_label: it.custom_label || null });
+                unplaced = unplaced.filter((u) => u.id !== it.id);
+            }
+            // Items vanishing from the target: tray (undo place) or
+            // delete + refund (redo remove).
+            for (const it of current.items) {
+                if (targetById.has(it.id)) continue;
+                const stored = items.find((i) => i.id === it.id);
+                if (direction === "undo" && isPlaceable(it.code)) {
+                    await placeGardenItem(it.id, null, null, it.rotation || 0, {
+                        paint: it.paint || null, airline: it.airline || null,
+                        coating: it.coating || null, custom_label: it.custom_label || null,
+                    });
+                    if (stored) { stored.col = null; stored.grid_row = null; }
+                    if (!unplaced.some((u) => u.id === it.id))
+                        unplaced.push({ id: it.id, code: it.code, paint: it.paint || null });
+                } else {
+                    await removeGardenItem(it.id);
+                    items = items.filter((i) => i.id !== it.id);
+                    itemCounts.set(it.code, Math.max(0, (itemCounts.get(it.code) || 1) - 1));
+                    balance += SHOP[it.code]?.cost || 0;
+                    unplaced = unplaced.filter((u) => u.id !== it.id);
+                }
+            }
+            // Items in both but changed: move / rotate / restyle back.
+            for (const it of target.items) {
+                const cur = currentById.get(it.id) || current.items.find((c) => c.id === it.id);
+                if (!cur || JSON.stringify(cur) === JSON.stringify(it)) continue;
+                await placeGardenItem(it.id, it.col, it.row, it.rotation || 0, {
+                    paint: it.paint || null, airline: it.airline || null,
+                    coating: it.coating || null, custom_label: it.custom_label || null,
+                });
+                const stored = items.find((i) => i.id === it.id);
+                if (stored) Object.assign(stored, { col: it.col, grid_row: it.row, rotation: it.rotation || 0,
+                    paint: it.paint || null, airline: it.airline || null,
+                    coating: it.coating || null, custom_label: it.custom_label || null });
+            }
+            // Plants that moved.
+            const currentPlants = new Map(current.plants.map((pl) => [pl.wordId, pl]));
+            const movedPlants = target.plants.filter((pl) => {
+                const cur = currentPlants.get(pl.wordId);
+                return cur && (cur.col !== pl.col || cur.row !== pl.row);
+            });
+            if (movedPlants.length) await setPlantPositions(movedPlants);
+            controller.applyLayoutSnapshot(target);
+            from.pop();
+            to.push(current);
+            if (to.length > HISTORY_CAP) to.shift();
+            historyBaseline = target;
+            selectedItemId = null;
+            panel.style.display = "none";
+            if (arrangeOn) renderTray();
+            syncWallet();
+            toast(direction === "undo" ? "↩ Undone" : "↪ Redone");
+        } catch {
+            toast(direction === "undo" ? "Could not undo that." : "Could not redo that.");
+        } finally {
+            historyBusy = false;
+            suppressHistory = readOnly;
+            syncHistoryButtons();
+        }
+    }
 
     function setArrange(on) {
         if (readOnly) return;
@@ -1039,6 +1239,11 @@ export async function render(container, visitId = null) {
         controller?.setArrangeMode(arrangeOn);
         arrangeBtn.textContent = arrangeOn ? "✓ Done" : "✋ Arrange";
         arrangeBtn.classList.toggle("btn-primary", arrangeOn);
+        for (const id of ["undoBtn", "redoBtn", "arrangeHelpBtn"]) {
+            const btn = document.getElementById(id);
+            if (btn) btn.style.display = arrangeOn ? "" : "none";
+        }
+        syncHistoryButtons();
         tray.style.display = arrangeOn ? "flex" : "none";
         panel.style.display = "none";
         popup.style.display = "none";
@@ -1232,8 +1437,12 @@ export async function render(container, visitId = null) {
     async function onItemRemoved(id) {
         panel.style.display = "none";
         const row = items.find((i) => i.id === id);
+        captureHistory();
         try {
-            await removeGardenItem(id);
+            await trackDb(removeGardenItem(id));
+            // Drop the row locally too: undo of this remove must re-buy it
+            // (new id) rather than "placing" a deleted row.
+            items = items.filter((i) => i.id !== id);
             if (row) {
                 itemCounts.set(row.item_code, Math.max(0, (itemCounts.get(row.item_code) || 1) - 1));
                 balance += SHOP[row.item_code]?.cost || 0; // derived balance refunds on delete
@@ -1256,7 +1465,7 @@ export async function render(container, visitId = null) {
     document.addEventListener("pointerdown", function shopOutside(e) {
         if (!drawer.isConnected) { document.removeEventListener("pointerdown", shopOutside, true); return; }
         if (drawer.style.display === "none") return;
-        if (e.target.closest("#shopDrawer, #shopBtn, .celebrate-action-card")) return;
+        if (e.target.closest("#shopDrawer, #shopBtn, .celebrate-action-card, .help-overlay")) return;
         closeShop();
     }, true);
     document.getElementById("shopBtn")?.addEventListener("click", () => {
@@ -1317,10 +1526,10 @@ export async function render(container, visitId = null) {
                 <button class="shop-step" data-code="${it.code}" data-d="-1" aria-label="Fewer">−</button>
                 <span class="shop-qty" data-code="${it.code}">${n}</span>
                 <button class="shop-step" data-code="${it.code}" data-d="1" aria-label="More">+</button></div>
-                <button class="btn btn-primary btn-sm shop-buy" data-code="${it.code}" aria-label="Buy ${esc(it.name)}${n > 1 ? ` ×${n}` : ""} for ${n * it.cost} coins">Buy${n > 1 ? ` ×${n}` : ""} · ${coinIcon()} ${n * it.cost}</button>
+                <button class="btn btn-primary btn-sm shop-buy" data-code="${it.code}" aria-label="Buy ${esc(it.name)}${n > 1 ? ` ×${n}` : ""} for ${n * it.cost} coins"><span class="shop-buy-word">Buy</span>${n > 1 ? ` ×${n}` : ""} · ${coinIcon()} ${n * it.cost}</button>
             </div>`;
         } else {
-            btn = `<button class="btn btn-primary btn-sm shop-buy" data-code="${it.code}" aria-label="Buy ${esc(it.name)} for ${it.cost} coins">Buy · ${coinIcon()} ${it.cost}</button>`;
+            btn = `<button class="btn btn-primary btn-sm shop-buy" data-code="${it.code}" aria-label="Buy ${esc(it.name)} for ${it.cost} coins"><span class="shop-buy-word">Buy</span> · ${coinIcon()} ${it.cost}</button>`;
         }
         const tag =
             it.type === "theme"
@@ -1362,6 +1571,7 @@ export async function render(container, visitId = null) {
                 <div class="shop-head-row">
                     <strong>🛒 Garden Shop</strong>
                     <span class="coin-chip">${coinIcon()} ${balance}</span>
+                    <button id="shopHelpBtn" class="help-btn shop-help-btn" title="Shop help" aria-label="Shop help">?</button>
                     <button id="shopClose" class="modal-close" style="margin-left:auto" aria-label="Close shop">✕</button>
                 </div>
                 <input id="shopSearch" type="search" placeholder="Search shop…" value="${esc(shopQuery)}" aria-label="Search shop">
@@ -1373,6 +1583,7 @@ export async function render(container, visitId = null) {
             inp.focus();
             inp.setSelectionRange(inp.value.length, inp.value.length);
         }
+        drawer.querySelector("#shopHelpBtn")?.addEventListener("click", () => showContextHelp("shop"));
         drawer.querySelector("#shopClose").addEventListener("click", () => {
             drawer.style.display = "none";
         });
@@ -1417,6 +1628,8 @@ export async function render(container, visitId = null) {
 
     async function buy(code, requestedQuantity = 1) {
         if (readOnly) return;
+        flushHistoryCapture();
+        suppressHistory = true;
         try {
             const info = SHOP[code];
             const oneOff = !!info.oneOff || info.type === "theme" || info.type === "booster";
@@ -1494,6 +1707,9 @@ export async function render(container, visitId = null) {
                       ? "Already in your garden."
                       : "Could not buy that.",
             );
+        } finally {
+            if (controller) historyBaseline = controller.getLayoutSnapshot();
+            suppressHistory = readOnly;
         }
     }
 }
