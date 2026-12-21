@@ -10,6 +10,7 @@ import {
 } from "../js/db.js";
 import { runAfterActivity } from "../js/lib/awards.js";
 import { celebrateEvents, comboPopup } from "../js/lib/celebrate.js";
+import { playPronunciation, pronButtonsHtml, bindPronButtons } from "../js/lib/lookup.js";
 import { DEFAULT_LEARNER_SETTINGS, missionThreshold } from "../js/lib/missions.js";
 import {
     MODALITIES, testTypeFor, clozeSentence, parseWordList, modalityForLevel,
@@ -720,7 +721,9 @@ export async function startMixed(container, allWords, opts = {}) {
     }
 
     function speak(word, rate = 0.85) {
-        if (word.audio_url_us) { new Audio(word.audio_url_us).play().catch(() => tts(word.word, rate)); return; }
+        // Broken/404 audio falls back to TTS inside playPronunciation;
+        // rate only applies to the TTS path via speakWord default.
+        if (word.audio_url_us) { playPronunciation(word.word, "en-US", word.audio_url_us); return; }
         tts(word.word, rate);
     }
     function tts(text, rate = 0.85) {
@@ -788,9 +791,9 @@ export async function startMixed(container, allWords, opts = {}) {
                     btn.style.border = "2px solid #c92a42";
                     btn.insertAdjacentHTML("afterbegin", '<span style="font-weight:800">✗ </span>');
                 }
-                document.getElementById("feedback").textContent = opt.correct
-                    ? (item.retry ? "✓ Got it this time!" : "✓ Correct!")
-                    : `✗ Answer: ${item.word.word} — you'll see it again soon.`;
+                document.getElementById("feedback").innerHTML = pronButtonsHtml(item.word) + " " +
+                    (opt.correct ? (item.retry ? "✓ Got it this time!" : "✓ Correct!")
+                        : `✗ Answer: ${item.word.word} — you'll see it again soon.`);
                 finishAnswer(item, opt.correct);
             });
             grid.appendChild(btn);
@@ -824,9 +827,9 @@ export async function startMixed(container, allWords, opts = {}) {
             answered = true;
             const isCorrect = input.value.trim().toLowerCase() === item.word.word.toLowerCase();
             input.disabled = true; check.disabled = true;
-            document.getElementById("feedback").textContent = isCorrect
-                ? (item.retry ? "✓ Got it this time!" : "✓ Correct!")
-                : `✗ Answer: ${item.word.word} — you'll see it again soon.`;
+            document.getElementById("feedback").innerHTML = pronButtonsHtml(item.word) + " " +
+                (isCorrect ? (item.retry ? "✓ Got it this time!" : "✓ Correct!")
+                    : `✗ Answer: ${item.word.word} — you'll see it again soon.`);
             finishAnswer(item, isCorrect);
         };
         check.addEventListener("click", submit);
@@ -844,7 +847,7 @@ export async function startMixed(container, allWords, opts = {}) {
                     <div style="display:flex;gap:0.5rem;justify-content:center;flex-wrap:wrap;margin:1rem 0">
                         <button id="playBtn" class="btn btn-secondary" type="button">🔊 Hear it</button>
                         <button id="slowBtn" class="btn btn-secondary" type="button">🐢 Slow</button>
-                    </div>
+                    </div><div style="margin:0.35rem 0">${pronButtonsHtml(w)}</div>
                     ${w.example_sentence ? `<p style="color:#555;font-style:italic">"${esc(w.example_sentence)}"</p>` : ""}
                     <div id="feedback" role="status" style="min-height:1.5rem;font-weight:700"></div>
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;margin-top:0.75rem">
@@ -867,6 +870,7 @@ export async function startMixed(container, allWords, opts = {}) {
     }
 
     function renderQ() {
+        bindPronButtons(container);
         const item = queue[idx];
         const w = item.word;
         const distractors = shuffle(allWords.filter(x => x.id !== w.id)).slice(0, 3);
@@ -877,7 +881,7 @@ export async function startMixed(container, allWords, opts = {}) {
                     <div style="display:flex;gap:0.5rem;justify-content:center;margin:0.75rem 0">
                         <button id="playBtn" class="btn btn-primary" type="button">🔊 Play again</button>
                         <button id="slowBtn" class="btn btn-secondary" type="button">🐢 Slow</button>
-                    </div>`,
+                    </div><div style="text-align:center;margin:0.35rem 0">${pronButtonsHtml(w)}</div>`,
                     [{ text: w.word, correct: true }, ...distractors.map(d => ({ text: d.word, correct: false }))]);
                 break;
             case "cloze": {
@@ -898,7 +902,7 @@ export async function startMixed(container, allWords, opts = {}) {
                 const pool = shuffle(allWords.flatMap(x => parseWordList(x.synonyms))).filter(x => x !== answer).slice(0, 3);
                 while (pool.length < 3) pool.push(FALLBACK_WORDS[pool.length]);
                 choiceQuestion(item, `
-                    <div class="review-word" style="text-align:center">${esc(w.word)}</div>
+                    <div class="review-word" style="text-align:center">${esc(w.word)}</div><div style="text-align:center;margin:0.35rem 0">${pronButtonsHtml(w)}</div>
                     <p style="color:#666;text-align:center">Which word means ${useAntonym ? "the <strong>opposite</strong>" : "almost the <strong>same</strong>"}?</p>`,
                     [{ text: answer, correct: true }, ...pool.map(t => ({ text: t, correct: false }))]);
                 break;
@@ -913,7 +917,7 @@ export async function startMixed(container, allWords, opts = {}) {
             default: { // meaning
                 const options = buildOptions(w, allWords);
                 choiceQuestion(item, `
-                    <div class="review-word" style="text-align:center">${esc(w.word)}</div>
+                    <div class="review-word" style="text-align:center">${esc(w.word)}</div><div style="text-align:center;margin:0.35rem 0">${pronButtonsHtml(w)}</div>
                     <p style="color:#666;text-align:center">Which definition is correct?</p>`,
                     options.map(o => ({ text: o.text, correct: o.id === w.id })));
             }

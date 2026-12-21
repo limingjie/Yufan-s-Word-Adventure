@@ -8,13 +8,14 @@ import {
     updateWord,
     getLearnerSettings,
     getDailyProgress,
+    getTodayWordStatus,
 } from "../js/db.js";
 import { getCurrentUser } from "../js/auth.js";
 import { renderLibraryPrompt } from "../js/lib/library-ui.js";
 import { srsLabel, srsBadgeClass } from "../js/lib/srs.js";
 import { runAfterActivity } from "../js/lib/awards.js";
 import { celebrateEvents } from "../js/lib/celebrate.js";
-import { lookupWord, prefetchLookup, speakWord } from "../js/lib/lookup.js";
+import { lookupWord, prefetchLookup, speakWord, playPronunciation, pronButtonsHtml, bindPronButtons, ldoceUrl } from "../js/lib/lookup.js";
 
 const PARTS_OF_SPEECH = [
     "noun",
@@ -47,6 +48,18 @@ export async function render(container) {
             </div>
             <div id="libraryPromptTop" style="margin-bottom:0.75rem"></div>
             <input type="search" id="searchInput" placeholder="Search words…" style="width:100%;margin-bottom:0.5rem">
+            <div style="display:flex;gap:0.5rem;flex-wrap:wrap;align-items:center;margin-bottom:0.5rem">
+                <span class="view-toggle" role="tablist" aria-label="Word scope">
+                    <button id="scopeToday" type="button">📅 Today</button>
+                    <button id="scopeAll" type="button">All</button>
+                </span>
+                <span class="view-toggle" role="tablist" aria-label="View mode">
+                    <button id="viewCards" type="button">Cards</button>
+                    <button id="viewTable" type="button">📋 All Words</button>
+                </span>
+                <select id="levelFilter" aria-label="Filter by level" style="min-height:36px"><option value="">All levels</option>${[0,1,2,3,4,5].map((l)=>`<option value="${l}">Level ${l}</option>`).join("")}</select>
+                <select id="catFilter" aria-label="Filter by category" style="min-height:36px"><option value="">All categories</option></select>
+            </div>
             <div id="dateFilterChip" style="display:none;align-items:center;gap:0.5rem;margin-bottom:0.5rem;padding:0.35rem 0.75rem;background:#e8f0fe;border-radius:20px;font-size:0.82rem;color:#1a56db">
                 <span id="dateFilterLabel">📅</span>
                 <button id="clearDateFilter" style="background:none;border:none;cursor:pointer;font-size:1.1rem;line-height:1;color:#1a56db;padding:0;margin-left:auto">×</button>
@@ -93,6 +106,7 @@ export async function render(container) {
                     <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
                         <button id="drawerPronUS" class="pron-chip pron-chip-us" style="display:none">🔊 US</button>
                         <button id="drawerPronUK" class="pron-chip pron-chip-uk" style="display:none">🔊 UK</button>
+                        <a id="drawerLdoce" class="pron-source" href="#" target="_blank" rel="noopener noreferrer" style="display:none">Longman ↗</a>
                     </div>
                 </div>
                 <div id="drawerFormsRow" style="display:none;margin-bottom:0.5rem">
@@ -161,6 +175,13 @@ export async function render(container) {
     }
     refreshLibraryPrompts();
     let currentSort = "date";
+    let scope = sessionStorage.getItem("wordScope") === "today" ? "today" : "all";
+    sessionStorage.removeItem("wordScope");
+    let viewMode = scope === "today" ? "table" : "cards";
+    let tablePage = 0;
+    const PAGE_SIZE = 50;
+    let todayStatus = new Map();
+    getTodayWordStatus().then((m) => { todayStatus = m; if (scope === "today") redraw(); }).catch(() => {});
     let editingWordId = null;
     let lookupResult = null; // null | 'found' | 'not_found'
     let audioUrlUK = null;
@@ -217,6 +238,13 @@ export async function render(container) {
         if (dateFilter) {
             words = words.filter((w) => w.created_at && localYMD(new Date(w.created_at)) === dateFilter);
         }
+        if (scope === "today") {
+            words = words.filter((w) => w.created_at && localYMD(new Date(w.created_at)) === todayStr);
+        }
+        const lf = document.getElementById("levelFilter")?.value;
+        if (lf !== "" && lf != null) words = words.filter((w) => (w.review_level ?? 0) === Number(lf));
+        const cf = document.getElementById("catFilter")?.value;
+        if (cf) words = words.filter((w) => (w.category || "general") === cf);
         return words;
     }
 
@@ -224,6 +252,7 @@ export async function render(container) {
         const words = filteredWords();
         const list = document.getElementById("wordList");
         if (!list) return;
+        bindPronButtons(list); // sole .play-btn handler (cards + table); idempotent
 
         const countEl = document.getElementById("wordCount");
         if (countEl) {
@@ -242,6 +271,42 @@ export async function render(container) {
             return;
         }
 
+        syncViewToggles();
+        if (viewMode === "table") {
+            const sorted = [...words].sort((a, b) =>
+                currentSort === "alpha" ? a.word.localeCompare(b.word)
+                : currentSort === "level" ? (b.review_level || 0) - (a.review_level || 0)
+                : String(b.created_at || "").localeCompare(String(a.created_at || "")));
+            const pages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
+            tablePage = Math.min(tablePage, pages - 1);
+            const pageWords = sorted.slice(tablePage * PAGE_SIZE, (tablePage + 1) * PAGE_SIZE);
+            const st = (w, type, icon) => {
+                const m = todayStatus.get(w.id)?.[type];
+                if (!m) return `<span title="${type}: not yet today" style="opacity:.35">${icon} –</span>`;
+                return `<span title="${type}: ${m.correct}/${m.tries} correct today">${icon} ${m.correct ? "✓" : "✗"}${m.tries > 1 ? `×${m.tries}` : ""}</span>`;
+            };
+            list.innerHTML = `
+            <div class="all-words-wrap"><table class="all-words-table">
+                <thead><tr><th>Word</th><th>Pronounce</th><th>中文</th><th>Level</th><th>Category</th><th>Added</th>${scope === "today" ? "<th>Today: review · meaning · spelling</th>" : ""}</tr></thead>
+                <tbody>${pageWords.map((w) => `<tr>
+                    <td><strong>${esc(w.word)}</strong>${w.ipa ? `<div style="color:#888;font-size:.78rem">${esc(String(w.ipa).split("$")[0])}</div>` : ""}</td>
+                    <td>${pronButtonsHtml(w)}</td>
+                    <td>${esc(w.chinese_definition || "")}</td>
+                    <td><span class="srs-badge ${srsBadgeClass(w.review_level ?? 0)}">${srsLabel(w.review_level ?? 0)}</span></td>
+                    <td>${esc(w.category || "general")}</td>
+                    <td>${w.created_at ? esc(localYMD(new Date(w.created_at))) : ""}</td>
+                    ${scope === "today" ? `<td style="white-space:nowrap">${st(w, "review", "💧")} ${st(w, "meaning", "📖")} ${st(w, "spelling", "✏️")}</td>` : ""}
+                </tr>`).join("")}</tbody></table></div>
+            <div style="display:flex;gap:.5rem;align-items:center;justify-content:center;margin:.6rem 0">
+                <button id="pagePrev" class="btn btn-secondary btn-sm" ${tablePage === 0 ? "disabled" : ""}>← Prev</button>
+                <span style="font-size:.85rem;color:#666">Page ${tablePage + 1} / ${pages} · ${sorted.length} words</span>
+                <button id="pageNext" class="btn btn-secondary btn-sm" ${tablePage >= pages - 1 ? "disabled" : ""}>Next →</button>
+            </div>`;
+            document.getElementById("pagePrev")?.addEventListener("click", () => { tablePage--; redraw(); });
+            document.getElementById("pageNext")?.addEventListener("click", () => { tablePage++; redraw(); });
+            bindPronButtons(list);
+            return;
+        }
         if (currentSort === "alpha") {
             const sorted = [...words].sort((a, b) => a.word.localeCompare(b.word));
             list.innerHTML = sorted.map(wordCard).join("");
@@ -280,6 +345,24 @@ export async function render(container) {
             if (expandedCards.has(c.dataset.id)) c.classList.add("expanded");
         });
     }
+
+    function syncViewToggles() {
+        const set = (id, on) => document.getElementById(id)?.classList.toggle("active", on);
+        set("scopeToday", scope === "today"); set("scopeAll", scope === "all");
+        set("viewCards", viewMode === "cards"); set("viewTable", viewMode === "table");
+        const cat = document.getElementById("catFilter");
+        if (cat && cat.options.length === 1) {
+            [...new Set(allWords.map((w) => w.category || "general"))].sort()
+                .forEach((c) => cat.insertAdjacentHTML("beforeend", `<option value="${esc(c)}">${esc(c)}</option>`));
+        }
+    }
+    const setScope = (v) => { scope = v; tablePage = 0; if (v === "today") viewMode = "table"; redraw(); };
+    document.getElementById("scopeToday").addEventListener("click", () => setScope("today"));
+    document.getElementById("scopeAll").addEventListener("click", () => setScope("all"));
+    document.getElementById("viewCards").addEventListener("click", () => { viewMode = "cards"; redraw(); });
+    document.getElementById("viewTable").addEventListener("click", () => { viewMode = "table"; tablePage = 0; redraw(); });
+    document.getElementById("levelFilter").addEventListener("change", () => { tablePage = 0; redraw(); });
+    document.getElementById("catFilter").addEventListener("change", () => { tablePage = 0; redraw(); });
 
     // ── Sort dropdown ─────────────────────────────────────────────────────────
     const SORT_LABELS = { date: "📅 By Date", alpha: "A–Z", level: "⭐ By Level" };
@@ -445,12 +528,7 @@ export async function render(container) {
 
     document.getElementById("wordList").addEventListener("click", async (e) => {
         if (handleGroupToggle(e)) return;
-        const playBtn = e.target.closest(".play-btn");
-        if (playBtn) {
-            e.stopPropagation();
-            playAudio(playBtn.dataset.src);
-            return;
-        }
+        if (e.target.closest(".play-btn")) return; // handled by bindPronButtons
         if (handleMoreToggle(e)) return;
         if (await handleDeleteBtn(e)) return;
         if (handleEditBtn(e)) return;
@@ -463,7 +541,7 @@ export async function render(container) {
         }
     });
 
-    document.getElementById("searchInput").addEventListener("input", redraw);
+    document.getElementById("searchInput").addEventListener("input", () => { tablePage = 0; redraw(); });
     document.getElementById("clearDateFilter").addEventListener("click", () => {
         dateFilter = null;
         updateDateChip();
@@ -746,6 +824,7 @@ export async function render(container) {
         ukBtn.textContent = r.ukIpa ? `🔊 UK ${r.ukIpa}` : "🔊 UK";
         usBtn.dataset.src = audioUrlUS || ""; ukBtn.dataset.src = audioUrlUK || "";
         usBtn.dataset.word = r.word; ukBtn.dataset.word = r.word;
+        const ld = document.getElementById("drawerLdoce"); if (ld) { ld.href = ldoceUrl(r.word); ld.style.display = "inline"; }
         usBtn.style.display = "inline-flex"; ukBtn.style.display = "inline-flex";
         panel.style.display = "block";
     }
@@ -914,8 +993,8 @@ export async function render(container) {
             editedFields.add(id); drawerDirty = true;
         }));
     document.getElementById("drawerSaveBtn").addEventListener("click", drawerSave);
-    document.getElementById("drawerPronUK").addEventListener("click", (e) => { const b = e.currentTarget; if (b.dataset.src) playAudio(b.dataset.src); else speakWord(b.dataset.word || document.getElementById("drawerWordInput").value, "en-GB"); });
-    document.getElementById("drawerPronUS").addEventListener("click", (e) => { const b = e.currentTarget; if (b.dataset.src) playAudio(b.dataset.src); else speakWord(b.dataset.word || document.getElementById("drawerWordInput").value, "en-US"); });
+    document.getElementById("drawerPronUK").addEventListener("click", (e) => { const b = e.currentTarget; playPronunciation(b.dataset.word || document.getElementById("drawerWordInput").value, "en-GB", b.dataset.src, b); });
+    document.getElementById("drawerPronUS").addEventListener("click", (e) => { const b = e.currentTarget; playPronunciation(b.dataset.word || document.getElementById("drawerWordInput").value, "en-US", b.dataset.src, b); });
     document.getElementById("drawerMoreBtn").addEventListener("click", () => {
         const sec = document.getElementById("drawerMoreSection");
         const btn = document.getElementById("drawerMoreBtn");
@@ -933,9 +1012,7 @@ export async function render(container) {
 
 
 
-function playAudio(src) {
-    new Audio(src).play().catch(() => {});
-}
+
 
 
 
@@ -982,10 +1059,7 @@ function ipaBodyHtml(w) {
 function wordCardPronRow(w) {
     const parts = [];
     if (w.part_of_speech) parts.push(`<em style="color:#888;font-size:0.8rem">${esc(w.part_of_speech)}</em>`);
-    if (w.audio_url_us)
-        parts.push(`<button class="play-btn pron-chip pron-chip-us" data-src="${esc(w.audio_url_us)}">🔊 US</button>`);
-    if (w.audio_url_uk)
-        parts.push(`<button class="play-btn pron-chip pron-chip-uk" data-src="${esc(w.audio_url_uk)}">🔊 UK</button>`);
+    parts.push(pronButtonsHtml(w));
     if (!parts.length) return "";
     const dot = '<span style="color:#ccc;font-size:0.7rem">·</span>';
     const sep = " " + dot + " ";

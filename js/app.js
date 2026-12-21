@@ -9,7 +9,7 @@ const LEARNER_ROUTES = new Set([
     '/learner/tiny-lander', '/learner/achievements', '/learner/leaderboard', '/learner/settings',
 ]);
 
-const PARENT_ROUTES = new Set(['/parent/dashboard', '/parent/words', '/parent/activity', '/parent/settings']);
+const PARENT_ROUTES = new Set(['/parent/dashboard', '/parent/words', '/parent/activity', '/parent/leaderboard', '/parent/settings']);
 
 // Thunks so bundler-free dynamic import with static strings works in all browsers
 const ROUTES = {
@@ -29,6 +29,7 @@ const ROUTES = {
     '/parent/dashboard':     () => import('../pages/parent-dashboard.js'),
     '/parent/words':         () => import('../pages/parent-words.js'),
     '/parent/activity':      () => import('../pages/parent-activity.js'),
+    '/parent/leaderboard': () => import('../pages/leaderboard.js'),
     '/parent/settings':      () => import('../pages/settings.js'),
 };
 
@@ -140,7 +141,7 @@ function renderNavbar(profile) {
     // Home missions / Garden, and Awards from the Home header medal chip.
     // Library earned a tab (2026-12-20, Mingjie): 57 packs crowded Home.
     const links = profile.role === 'parent'
-        ? [{ href: '/parent/dashboard', label: 'Dashboard' }, { href: '/parent/words', label: 'Word Lists' }, { href: '/parent/activity', label: 'Activity' }]
+        ? [{ href: '/parent/dashboard', label: 'Dashboard' }, { href: '/parent/words', label: 'Word Lists' }, { href: '/parent/activity', label: 'Activity' }, { href: '/parent/leaderboard', label: 'Leaderboard' }]
         : [
             { href: '/learner/home',        label: 'Home' },
             { href: '/learner/words',       label: 'My Words' },

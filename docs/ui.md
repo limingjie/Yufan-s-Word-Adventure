@@ -117,10 +117,35 @@ manual save below today's goal the drawer suggests a Library top-up.
 Nav fit: iPhone collapses to the hamburger menu (<=768px); <=1024px
 tightens link padding and <=900px hides the username so five tabs +
 Settings stay on one row on iPad portrait.
-Library extend (2026-12-20): Home missions area carries a prominent
-full-width "📚 Add words from Library" button; My Words header has
+Library extend (2026-12-20): My Words header has
 "📚 Add from Library" beside + Add Word. Library tab gains an
 "Extend the library" panel (Create/import + Template), ⭐ My Packs
 group first, custom cards with Edit/Export/Delete, and a pack editor
 sheet (name/icon/subtitle/level, paste list or JSON, file import,
 AI-prompt copy helper), all 44px+ and iPhone-stacked.
+
+### Rich Leaderboard
+
+- Learner progress cards (2 columns on wider screens, 1 column on iPhone)
+  show avatar/name, gardener rank + Sunlight progress, coins, total/mastered
+  words, streak, today's added words and mission completion, Retention 7d+,
+  garden plants/items, badges/latest badge names, last-active day, accuracy,
+  and a 7-day words+tests activity bar chart.
+- Period tabs are All time / This week / Today; the sort menu can rank by
+  Sunlight, week/today activity, words, mastered, streak, coins, missions,
+  or retention. Tabs and sort controls are at least 44px tall.
+- Privacy: learners see public learners plus themselves; parents see all.
+  No email is selected. Daily goals are own/parent-only in RLS, so another
+  learner's mission count is labelled as an estimate using standard goals.
+
+Home priority card (2026-12-20, Mingjie): Today's Words, Add from
+Library, and the mission list merge into ONE card. Primary CTA is the
+next best action in priority order — add words (Open Library with the
+recommended pack, Add manually secondary) until the daily target,
+then review today's words, meaning/spelling/bonus quiz, older-word
+practice, and finally Tiny Lander / Garden / bonus words when all
+missions are done. All missions stay visible as a compact checklist
+(status, current/target, accuracy, mini bar; locked rows inert,
+unlocked rows tappable). 📅 Today's Words (N) is retained as a
+secondary link. Separate Tiny Lander / first-squishy cards are gone;
+their state is the primary CTA or a footer note inside the card.

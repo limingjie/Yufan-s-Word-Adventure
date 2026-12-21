@@ -56,10 +56,10 @@ export const SHOP = {
     // --- Decor extras (soft rounded placeables; drag from the tray) ---
     pinkdino: { name: "Pink Dinosaur", icon: "🦕", cost: 80, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], desc: "A cute pink dinosaur for the lawn" },
     duck: { name: "Duck", icon: "🦆", cost: 30, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], decorSurfaces: ["water", "ocean", "beach"], desc: "Floats on a pond or ocean, or sits on the beach" },
-    lamppost: { name: "Street Lamp", icon: "💡", cost: 25, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], decorSurfaces: ["sidewalk", "trail"], desc: "Glows warm at night" },
-    bench: { name: "Park Bench", icon: "🪑", cost: 30, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], decorSurfaces: ["sidewalk", "trail"], desc: "A cosy bench by the path" },
-    roundtree: { name: "Round Tree", icon: "🌳", cost: 40, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], desc: "A round leafy shade tree" },
-    palmtree: { name: "Palm Tree", icon: "🌴", cost: 40, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], decorSurfaces: ["beach"], desc: "Beach vibes, anywhere" },
+    lamppost: { bulkBuy: true, name: "Street Lamp", icon: "💡", cost: 25, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], decorSurfaces: ["sidewalk", "trail"], desc: "Glows warm at night" },
+    bench: { bulkBuy: true, name: "Park Bench", icon: "🪑", cost: 30, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], decorSurfaces: ["sidewalk", "trail"], desc: "A cosy bench by the path" },
+    roundtree: { bulkBuy: true, name: "Round Tree", icon: "🌳", cost: 40, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], desc: "A round leafy shade tree" },
+    palmtree: { bulkBuy: true, name: "Palm Tree", icon: "🌴", cost: 40, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], decorSurfaces: ["beach"], desc: "Beach vibes, anywhere" },
     footbridge: { name: "Stone Footbridge", icon: "🌉", cost: 60, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [2, 1], decorSurfaces: ["trail", "sidewalk", "water", "beach"], desc: "2×1 arched bridge — rotate in Arrange" },
     windsock: { name: "Windsock", icon: "🎏", cost: 25, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], desc: "Shows the garden breeze" },
     lifering: { name: "Life Ring Post", icon: "🛟", cost: 20, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], decorSurfaces: ["beach", "sidewalk"], desc: "Safety first by the water" },
@@ -236,7 +236,7 @@ export const SHOP = {
         footprint: [5, 5],
         desc: "5×5 footprint",
     },
-    streetlabel: {
+    streetlabel: { bulkBuy: true,
         name: "Street Label",
         icon: "🪧",
         cost: 20,
@@ -338,7 +338,7 @@ export const SHOP = {
     },
 
     // --- Paths and infrastructure: buy many, drag onto blocks, rearrange any time ---
-    road: {
+    road: { bulkBuy: true,
         name: "Road",
         icon: "🛣️",
         cost: 5,
@@ -349,7 +349,7 @@ export const SHOP = {
         surface: "road",
         desc: "A path tile — roads auto-connect",
     },
-    trail: {
+    trail: { bulkBuy: true,
         name: "Trail",
         icon: "🌿",
         cost: 5,
@@ -360,7 +360,7 @@ export const SHOP = {
         surface: "trail",
         desc: "A pedestrian-only path tile — trails auto-connect",
     },
-    sidewalk: {
+    sidewalk: { bulkBuy: true,
         name: "Sidewalk",
         icon: "🚶",
         cost: 1,
@@ -371,7 +371,7 @@ export const SHOP = {
         surface: "sidewalk",
         desc: "A sidewalk block beside a road — sidewalks auto-connect",
     },
-    highway: {
+    highway: { bulkBuy: true,
         name: "Highway",
         icon: "🛣️",
         cost: 10,
@@ -382,7 +382,7 @@ export const SHOP = {
         surface: "road",
         desc: "A marked highway tile — joins the road network",
     },
-    rail: {
+    rail: { bulkBuy: true,
         name: "Rail",
         icon: "🛤️",
         cost: 5,
@@ -393,7 +393,7 @@ export const SHOP = {
         surface: "rail",
         desc: "A track tile — rails auto-connect",
     },
-    monorailtrack: {
+    monorailtrack: { bulkBuy: true,
         name: "Monorail Track",
         icon: "🚝",
         cost: 7,
@@ -404,7 +404,7 @@ export const SHOP = {
         surface: "monorail",
         desc: "An elevated single-rail track — monorail tiles auto-connect",
     },
-    monorailbridge: {
+    monorailbridge: { bulkBuy: true,
         name: "Monorail Bridge",
         icon: "🌉",
         cost: 18,
@@ -415,7 +415,7 @@ export const SHOP = {
         surface: "monorailbridge",
         desc: "Carries monorail track across ocean blocks",
     },
-    crossing: {
+    crossing: { bulkBuy: true,
         name: "Level Crossing",
         icon: "🚸",
         cost: 8,
@@ -426,7 +426,7 @@ export const SHOP = {
         surface: "crossing",
         desc: "Road + rail cross here — cars and trains share it",
     },
-    fence: {
+    fence: { bulkBuy: true,
         name: "Fence",
         icon: "🪵",
         cost: 1,
@@ -437,7 +437,7 @@ export const SHOP = {
         surface: "fence",
         desc: "Fence tile — fences auto-connect",
     },
-    runway: {
+    runway: { bulkBuy: true,
         name: "Runway Block",
         icon: "🛫",
         cost: 6,
@@ -448,7 +448,7 @@ export const SHOP = {
         surface: "runway",
         desc: "Airport runway tile — connect 10 straight blocks for takeoff",
     },
-    roundabout: {
+    roundabout: { bulkBuy: true,
         name: "4-Way Roundabout",
         icon: "🔄",
         cost: 45,
@@ -459,7 +459,7 @@ export const SHOP = {
         surface: "roundabout",
         desc: "A 3×3 road circle with four connected entries",
     },
-    ocean: {
+    ocean: { bulkBuy: true,
         name: "Ocean Block",
         icon: "🌊",
         cost: 7,
@@ -470,7 +470,7 @@ export const SHOP = {
         surface: "ocean",
         desc: "A deep-water tile for boats and bridges",
     },
-    beach: {
+    beach: { bulkBuy: true,
         name: "Beach Block",
         icon: "🏖️",
         cost: 5,
@@ -481,7 +481,7 @@ export const SHOP = {
         surface: "beach",
         desc: "A sandy shoreline tile",
     },
-    parking: {
+    parking: { bulkBuy: true,
         name: "Parking Lot",
         icon: "🅿️",
         cost: 9,
@@ -492,7 +492,7 @@ export const SHOP = {
         surface: "parking",
         desc: "Park a car here to earn a coin",
     },
-    roadbridge: {
+    roadbridge: { bulkBuy: true,
         name: "Road Bridge",
         icon: "🌉",
         cost: 14,
@@ -503,7 +503,7 @@ export const SHOP = {
         surface: "roadbridge",
         desc: "Carries roads across ocean blocks",
     },
-    railbridge: {
+    railbridge: { bulkBuy: true,
         name: "Rail Bridge",
         icon: "🚆",
         cost: 14,
@@ -768,7 +768,7 @@ export const SHOP = {
         vehicle: "monorail",
         desc: "Glides along monorail track and stops at monorail stations",
     },
-    crosswalk: {
+    crosswalk: { bulkBuy: true,
         name: "Crosswalk",
         icon: "🚶",
         cost: 8,
@@ -804,7 +804,7 @@ export const SHOP = {
     squish_butter: { name: "Butter Bar Squishy", icon: "🧈", cost: 150, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [5, 1], desc: "5×1 with a bite taken out · tap to squish · rotate in Arrange" },
     squish_panda: { name: "Giant Panda Squishy", icon: "🐼", cost: 200, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [3, 3], desc: "3×3 · tap to squish" },
     squish_cat: { name: "Giant Cat Squishy", icon: "🐱", cost: 200, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [3, 3], desc: "3×3 · tap to meow, hold to purr" },
-    squish_bun: { name: "Glitter Bun Squishy", icon: "🥟", cost: 35, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [1, 1], desc: "1×1 steamer bun · pick a colour & style · tap to squish" },
+    squish_bun: { name: "Glitter Bun Squishy", icon: "🥟", cost: 35, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [1, 1], desc: "1×1 steamer bun · customise after placing · tap to squish" },
 
     // --- Themes and boosters (cosmetic only — deliberately do NOT touch SRS/mastery) ---
     sunnyday: {
@@ -869,4 +869,17 @@ export function isPlaceable(itemCode) {
 
 export function isSquishy(itemCode) {
     return !!SHOP[itemCode]?.squishy;
+}
+
+// Bulk-buy evaluation (2026-12-20): only goods genuinely bought many at
+// once keep the quantity stepper — connecting/surface tiles that form
+// networks or areas (roads, rail, monorail, runway, ocean/beach, fence,
+// crossings, bridges, parking, roundabout), street furniture planted in
+// rows (lamps, benches, round/palm trees) and street labels (one per
+// street). Everything else buys one at a time: buildings, stations,
+// vehicles, animals, attractions, squishies, decor landmarks/critters,
+// themes and hints — repeat purchases are still allowed, just one per
+// Buy tap, so a stray stepper can never drain coins on a big item.
+export function isBulkBuy(itemCode) {
+    return !!SHOP[itemCode]?.bulkBuy;
 }

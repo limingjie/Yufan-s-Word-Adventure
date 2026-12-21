@@ -82,6 +82,21 @@ export async function render(container) {
                 <button id="replayTourBtn" class="btn btn-secondary">👋 Replay welcome tour</button>
             </div>
 
+            <div class="card" style="margin-bottom:1rem">
+                <h3 style="margin:0 0 0.75rem">Pronunciation &amp; credits</h3>
+                <p style="font-size:0.88rem;color:#666;margin:0;line-height:1.6">
+                    🔊 Real-voice US/UK recordings come from
+                    <a href="https://en.wiktionary.org/" target="_blank" rel="noopener noreferrer">Wiktionary</a> /
+                    <a href="https://commons.wikimedia.org/" target="_blank" rel="noopener noreferrer">Wikimedia Commons</a>
+                    contributors under Creative Commons licenses (each recording's author &amp; license are
+                    shown by its pronunciation chips and on its Commons file page), via the
+                    <a href="https://api.opendictionary.dev/" target="_blank" rel="noopener noreferrer">Open Dictionary API</a>.
+                    If no recording exists, Google Dictionary audio or your device voice is used.
+                    Word data also from Wiktionary (CC BY-SA). Longman (LDOCE) is linked for reference only —
+                    its audio is not embedded.
+                </p>
+            </div>
+
             <div class="card">
                 <h3 style="margin:0 0 0.75rem">Privacy</h3>
                 <label style="display:flex;align-items:center;gap:0.75rem;cursor:pointer;font-weight:400">

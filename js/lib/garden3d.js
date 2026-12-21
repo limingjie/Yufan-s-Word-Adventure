@@ -7774,19 +7774,21 @@ export function createGarden(canvas, opts = {}) {
         const box = new THREE.Box3().setFromObject(model);
         const centre = box.getCenter(new THREE.Vector3());
         const size = box.getSize(new THREE.Vector3());
-        const radius = Math.max(size.x, size.y, size.z, 0.6);
+        // Bounding-sphere radius so tall/wide models (bunny ears, toast)
+        // fit whole in frame instead of cropping at the thumb edge.
+        const radius = Math.max(size.length() / 2, 0.6);
         groundDisc.scale.setScalar(radius * 0.85);
         groundDisc.position.x = centre.x; groundDisc.position.z = centre.z;
         groundDisc.position.y = box.min.y - 0.02;
-        const cam = new THREE.PerspectiveCamera(38, 4 / 3, 0.1, 100);
-        const distT = radius * 2.6;
+        const cam = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
+        const distT = (radius / Math.sin((38 * Math.PI / 180) / 2)) * 1.08;
         cam.position.set(centre.x + distT * 0.72, centre.y + distT * 0.58, centre.z + distT * 0.72);
         cam.lookAt(centre.x, centre.y, centre.z);
         const prevPR = renderer.getPixelRatio();
         let url = null;
         try {
             renderer.setPixelRatio(1);
-            renderer.setSize(192, 144, false);
+            renderer.setSize(192, 192, false);
             renderer.render(sceneT, cam);
             url = canvas.toDataURL("image/png");
         } catch { url = null; }

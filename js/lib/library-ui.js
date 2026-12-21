@@ -17,7 +17,7 @@ import {
     enrichCommunityPack, loadCachedCommunityPacks, localPacksPendingMigration,
     migrateLocalPacks, dismissMigration, MAX_DB_PACK_WORDS, autoMigrateInBackground,
 } from "./community-packs.js";
-import { lookupWord } from "./lookup.js";
+import { lookupWord, pronButtonsHtml, bindPronButtons } from "./lookup.js";
 
 export const escHtml = (t) =>
     String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -389,7 +389,7 @@ export async function mountWordLibrary(root, { user, settings, daily }) {
             const owned = topicExisting.has(word.toLowerCase());
             return `<label class="pack-word${owned ? " owned" : ""}">
                 <input type="checkbox" value="${escHtml(word)}" ${owned ? "checked disabled" : ""}>
-                <span class="pack-word-main"><strong>${escHtml(word)}</strong> <span class="pack-word-zh">${escHtml(zh)}</span>
+                ${pronButtonsHtml(word, { single: true })}<span class="pack-word-main"><strong>${escHtml(word)}</strong> <span class="pack-word-zh">${escHtml(zh)}</span>
                 <span class="pack-word-ex">${escHtml(example)}</span></span>
                 ${owned ? '<span class="topic-badge">✓ added</span>' : ""}
             </label>`;
@@ -409,6 +409,7 @@ export async function mountWordLibrary(root, { user, settings, daily }) {
             <button class="btn btn-primary pack-browser-add" disabled>Add selected</button>
         </div>`;
         document.body.appendChild(overlay);
+        bindPronButtons(overlay);
         const boxes = [...overlay.querySelectorAll('input[type="checkbox"]:not(:disabled)')];
         const addBtn = overlay.querySelector(".pack-browser-add");
         const sync = () => {

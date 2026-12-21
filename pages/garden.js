@@ -23,6 +23,7 @@ import { toast, celebrateEvents } from "../js/lib/celebrate.js";
 import { showEarnHelp, coinIcon } from "../js/lib/help.js";
 import { ensureStarted, stopMusic, audioIcon, mountAudioControls, setAudioTheme } from "../js/lib/audio.js";
 import { BUN_COLORS, BUN_LIDS, BUN_FACES, parseBunVariant, formatBunVariant, bunVariantLabel } from "../js/lib/squishies.js?v=bun1";
+import { pronButtonsHtml, bindPronButtons } from "../js/lib/lookup.js";
 import { loadClimate, saveClimate, resolveSky, localHour, resolveHoliday, HOLIDAY_INFO, holidayTier } from "../js/lib/sky.js";
 
 export async function render(container) {
@@ -184,6 +185,7 @@ export async function render(container) {
                 </div>
                 <p id="popupDef" style="font-size:0.88rem;color:#555;margin:0 0 0.2rem"></p>
                 <p id="popupChi" style="font-size:0.9rem;margin:0 0 0.65rem"></p>
+                <div id="popupPron" style="margin:0 0 0.65rem"></div>
                 <div id="popupActions"></div>
             </div>
 
@@ -862,6 +864,8 @@ export async function render(container) {
         const actions = document.getElementById("popupActions");
 
         document.getElementById("popupWord").textContent = word.word;
+        document.getElementById("popupPron").innerHTML = pronButtonsHtml(word);
+        bindPronButtons(popup);
         document.getElementById("popupLevel").textContent = srsLabel(level);
         defEl.textContent = primaryDef;
         chiEl.textContent = word.chinese_definition ? "🇨🇳 " + word.chinese_definition : "";
@@ -1099,6 +1103,17 @@ export async function render(container) {
 
     // ── Shop drawer ─────────────────────────────────────────────────────────
     const drawer = document.getElementById("shopDrawer");
+    const closeShop = () => { drawer.style.display = "none"; };
+    // Click/tap in the garden or on toolbar/nav controls hides the shop;
+    // clicks inside the sheet (and the Shop button itself) do not. A drag
+    // orbit starting outside also closes it on pointerdown — the sheet
+    // would cover the garden being orbited anyway.
+    document.addEventListener("pointerdown", function shopOutside(e) {
+        if (!drawer.isConnected) { document.removeEventListener("pointerdown", shopOutside, true); return; }
+        if (drawer.style.display === "none") return;
+        if (e.target.closest("#shopDrawer, #shopBtn")) return;
+        closeShop();
+    }, true);
     document.getElementById("shopBtn").addEventListener("click", () => {
         drawer.style.display = drawer.style.display === "none" ? "block" : "none";
         if (drawer.style.display === "block") {
@@ -1121,12 +1136,11 @@ export async function render(container) {
         ["themes", "🌗 Themes & Boosters"],
     ];
     let shopCat = "all";
-    // Glitter bun picker: colour + lid + face chosen before buying; each
-    // bought bun keeps its own variant (paint column) and can be restyled
-    // later in Arrange.
-    let bunPick = { color: "iridescent", lid: "ajar", face: "happy" };
+    // Glitter bun: bought in the default variant; colour/lid/face are
+    // customised after placing, in Arrange (keeps the shop card simple).
+    const BUN_DEFAULT = { color: "iridescent", lid: "ajar", face: "happy" };
     let shopQuery = "";
-    const shopQty = new Map(); // code -> stepper quantity (cheap repeatables)
+    const shopQty = new Map(); // code -> stepper quantity (bulkBuy tiles/furniture only)
     let shopThumbObserver = null;
     function shopCard(it) {
         const qty = itemCounts.get(it.code) || 0;
@@ -1144,9 +1158,11 @@ export async function render(container) {
                     : `<span class="shop-owned">Owned ✓</span>`;
         } else if (short > 0) {
             btn = `<button class="btn btn-secondary btn-sm shop-buy" data-code="${it.code}" disabled>Need ${short} more coins</button>`;
-        } else if (!oneOff && it.cost <= 25) {
-            // Stepper only on cheap repeatables (roads/fences/tiles…): no
-            // number input, so no iOS keyboard pops over the sheet.
+        } else if (it.bulkBuy) {
+            // Stepper only on bulkBuy goods (connecting tiles, lamps,
+            // trees, street labels — see coins.js isBulkBuy): everything
+            // else buys one per tap. No number input, so no iOS keyboard
+            // pops over the sheet.
             const n = Math.min(shopQty.get(it.code) || 1, Math.max(1, Math.floor(balance / it.cost)));
             shopQty.set(it.code, n);
             btn = `<div class="shop-buy-row"><div class="shop-stepper">
@@ -1164,18 +1180,10 @@ export async function render(container) {
                 : it.type === "booster"
                   ? ' <span class="shop-tag">booster</span>'
                   : "";
-        const bunPicker =
-            it.code === "squish_bun"
-                ? `<div class="bun-picker">
-                    <div class="bun-row">${BUN_COLORS.map((c) => `<button class="bun-swatch${bunPick.color === c.id ? " active" : ""}" data-bun-pick-color="${c.id}" title="${c.label}" aria-label="${c.label}" style="background:${c.css}"></button>`).join("")}</div>
-                    <div class="bun-row">${BUN_LIDS.map((l) => `<button class="bun-mini${bunPick.lid === l.id ? " active" : ""}" data-bun-pick-lid="${l.id}">${l.label.replace("Lid ", "")}</button>`).join("")}</div>
-                    <div class="bun-row">${BUN_FACES.map((fc) => `<button class="bun-mini${bunPick.face === fc.id ? " active" : ""}" data-bun-pick-face="${fc.id}">${fc.label}</button>`).join("")}</div>
-                    <div class="bun-pick-label">${esc(bunVariantLabel(formatBunVariant(bunPick)))}</div>
-                  </div>`
-                : "";
+        const bunPicker = it.code === "squish_bun" ? `<div class="bun-pick-label">🎨 Customise colour & style after placing</div>` : "";
         return `
             <div class="shop-item ${qty > 0 ? "owned" : ""}${it.code === "squish_bun" ? " shop-item-bun" : ""}">
-                <div class="shop-thumb shop-ic-${it.type === "theme" ? "theme" : it.type === "booster" ? "booster" : it.cat || "decor"}" data-code="${it.code}"${it.code === "squish_bun" ? ` data-variant="${formatBunVariant(bunPick)}"` : ""}>
+                <div class="shop-thumb shop-ic-${it.type === "theme" ? "theme" : it.type === "booster" ? "booster" : it.cat || "decor"}" data-code="${it.code}"${it.code === "squish_bun" ? ` data-variant="${formatBunVariant(BUN_DEFAULT)}"` : ""}>
                     <span class="shop-thumb-emoji">${it.icon}</span>
                     <span class="shop-badges">${fp}${ownedBadge}</span>
                 </div>
@@ -1235,13 +1243,6 @@ export async function render(container) {
                 shopQty.set(code, Math.max(1, Math.min(max, (shopQty.get(code) || 1) + Number(b.dataset.d))));
                 renderShop();
             }));
-        drawer.querySelectorAll("[data-bun-pick-color], [data-bun-pick-lid], [data-bun-pick-face]").forEach((b) =>
-            b.addEventListener("click", () => {
-                if (b.dataset.bunPickColor) bunPick.color = b.dataset.bunPickColor;
-                if (b.dataset.bunPickLid) bunPick.lid = b.dataset.bunPickLid;
-                if (b.dataset.bunPickFace) bunPick.face = b.dataset.bunPickFace;
-                renderShop(); // thumbnail + label follow the pick
-            }));
         drawer.querySelectorAll(".shop-buy").forEach((b) =>
             b.addEventListener("click", () => buy(b.dataset.code, shopQty.get(b.dataset.code) || 1)));
         drawer.querySelectorAll(".shop-theme").forEach((b) =>
@@ -1271,8 +1272,8 @@ export async function render(container) {
         try {
             const info = SHOP[code];
             const oneOff = !!info.oneOff || info.type === "theme" || info.type === "booster";
-            const quantity = oneOff ? 1 : Math.max(1, Math.min(999, Number.parseInt(requestedQuantity, 10) || 1));
-            const paint = code === "squish_bun" ? formatBunVariant(bunPick) : null;
+            const quantity = info.bulkBuy ? Math.max(1, Math.min(999, Number.parseInt(requestedQuantity, 10) || 1)) : 1;
+            const paint = code === "squish_bun" ? formatBunVariant(BUN_DEFAULT) : null;
             const res = await buyGardenItems(code, quantity, paint ? { paint } : {});
             balance = res.balance;
             owned.add(code);

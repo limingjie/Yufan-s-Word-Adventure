@@ -42,7 +42,7 @@
 │   ├── garden.js
 │   ├── tiny-lander.js       — Tiny Lander daily reward game (iPad-first canvas, multi-touch, DB timer)
 │   ├── achievements.js
-│   ├── leaderboard.js       — Sunlight / mastered / streaks / words leaderboards
+│   ├── leaderboard.js       — rich learner progress cards + period/sort rankings
 │   ├── compare.js           — head-to-head comparison (learner-vs-learner)
 │   ├── settings.js          — learner privacy settings
 │   ├── parent-dashboard.js  — per-learner stats, daily missions + history, compare
@@ -76,7 +76,7 @@ Hash-based. `app.js` listens to `hashchange` and `DOMContentLoaded`.
 | `#/learner/garden` | Word Garden | Learner |
 | `#/learner/tiny-lander` | Tiny Lander Reward Game | Learner — **no nav tab** (reached from Home card under Today's Missions) |
 | `#/learner/achievements` | Medals & Badges | Learner — **no nav tab** (reached from the Home header medal chip) |
-| `#/learner/leaderboard` | Leaderboard (Sunlight / Mastered / Streaks / Words) | Learner |
+| `#/learner/leaderboard` | Rich progress leaderboard (All time / Week / Today + sort) | Learner |
 | `#/learner/compare/:id` | Head-to-Head Comparison | Learner + Parent |
 | `#/learner/settings` | Settings (profile, password, privacy) | Learner |
 | `#/parent/settings` | Settings (profile, password, privacy) | Parent |

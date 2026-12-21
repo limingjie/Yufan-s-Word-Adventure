@@ -12,7 +12,7 @@ import {
     getContributionCalendar,
 } from "../js/db.js";
 import { getRankInfo, getRankProgress } from "../js/lib/growth.js";
-import { buildMissions, renderMissionList, allMissionsDone, dynamicTargets } from "../js/lib/missions.js";
+import { buildMissions, allMissionsDone, dynamicTargets } from "../js/lib/missions.js";
 import { totalStarsEarned, formatRemainingTime } from "../js/lib/tiny-lander.js";
 import { showEarnHelp } from "../js/lib/help.js";
 import { renderLibraryPrompt } from "../js/lib/library-ui.js";
@@ -85,7 +85,7 @@ export async function render(container) {
 
     const missions = buildMissions(daily, settings);
     const allDone = allMissionsDone(missions);
-    const landerCardHtml = buildTinyLanderHomeCard(missions, allDone, landerProgress);
+    const priorityCardHtml = buildPriorityCard({ missions, allDone, daily, settings, sunData, coins, retention, landerProgress });
 
     const sunChip = rankInfo.next ? `☀️ ${sun} / ${rankInfo.next.minSun}` : `☀️ ${sun} · Max!`;
 
@@ -135,33 +135,24 @@ export async function render(container) {
                 </div>
             </div>
 
-            <!-- Daily missions -->
-            <div style="margin:1.1rem 0">
-                <div class="section-label">Today's Missions ${allDone ? "🎉" : ""}</div>
-                <div style="font-size:0.82rem;color:#777;margin:-0.35rem 0 0.65rem">
-                    Goal: ${settings.dailyNewWords}+ new · ${dynamicTargets(daily.wordsAdded, settings).effectiveOlderTarget} older today · pass at ${settings.missionPassPct}%${dynamicTargets(daily.wordsAdded, settings).bonusWords ? ` · +${dynamicTargets(daily.wordsAdded, settings).bonusWords} bonus 🎉 (+${sunData.bonus?.today?.extraCoins || 0} bonus 🪙/☀️ today)` : ' · bonus words earn extra ⭐'}
-                </div>
-                ${allDone ? `<div class="all-done-banner">🎉 All missions complete — amazing work!</div>` : ""}
-                <div id="libraryPrompt"><a href="#/learner/library" class="library-prompt library-add-btn"><span class="library-prompt-icon">📚</span><span class="library-prompt-info"><strong>📚 Add words from Library</strong><span class="library-prompt-sub">Word packs for every level →</span></span></a></div>
-                ${renderMissionList(missions)}
-                ${retention?.pct != null && retention.total >= 5 ? `<div style="font-size:0.82rem;color:#777;margin-top:0.5rem">🧠 Remembering older words: <strong>${retention.pct}%</strong> first-try (words from 7+ days ago)</div>` : ""}
-                ${landerCardHtml}
-            </div>
-
-            <!-- First squishy goal -->
-            <a href="#/learner/garden" class="tl-home-card squishy-goal-card">
-                <div class="tl-home-icon">🧸</div>
-                <div class="tl-home-info">
-                    <div class="tl-home-title">First goal: a squishy! <span class="tl-home-tag">Garden Shop</span></div>
-                    <div class="tl-home-sub">You have 🪙 ${coins.balance} — squishies start at 15 coins. Finish missions, earn coins, pick your favourite.</div>
-                </div>
-                <div class="tl-home-right">→</div>
-            </a>
+            <!-- One prioritized task card: next action + compact mission checklist -->
+            ${priorityCardHtml}
         </div>`;
 
     // ---- Mission actions (locked cards are non-interactive divs and skipped) ----
     const MISSION_ACTIONS = {
         add: () => openAddChooser(),
+        addLibrary: () => { location.hash = "#/learner/library"; },
+        addManual: () => {
+            sessionStorage.setItem("openAddDrawer", "true");
+            location.hash = "#/learner/words";
+        },
+        todayWords: () => {
+            sessionStorage.setItem("wordScope", "today");
+            location.hash = "#/learner/words";
+        },
+        garden: () => { location.hash = "#/learner/garden"; },
+        tinyLander: () => { location.hash = "#/learner/tiny-lander"; },
         reviewNew: () => {
             sessionStorage.setItem("reviewScope", "new");
             location.hash = "#/learner/review";
@@ -182,14 +173,22 @@ export async function render(container) {
             location.hash = "#/learner/curve-drill";
         },
     };
-    container.querySelectorAll("button.mission-card").forEach((card) => {
-        card.addEventListener("click", () => MISSION_ACTIONS[card.dataset.key]?.());
+    container.querySelectorAll("[data-priority-action]").forEach((el) => {
+        el.addEventListener("click", () => MISSION_ACTIONS[el.dataset.priorityAction]?.());
     });
 
     // Add mission offers both routes: Library packs or a manual word.
     let libraryRec = null;
-    renderLibraryPrompt(document.getElementById("libraryPrompt"), { user, settings, daily, prominent: true })
-        .then((rec) => { libraryRec = rec; }).catch(() => {});
+    // Recommendation only (no separate Library card): it names the pack in
+    // the priority card's primary CTA / add chooser when it arrives.
+    renderLibraryPrompt(document.createElement("div"), { user, settings, daily, prominent: true })
+        .then((rec) => {
+            libraryRec = rec;
+            const sub = container.querySelector("#priorityLibrarySub");
+            if (rec && sub) {
+                sub.textContent = `Continue ${rec.pack.name} · ${rec.done}/${rec.pack.words.length} done · ${daily.wordsAdded}/${settings.dailyNewWords} today`;
+            }
+        }).catch(() => {});
 
     function openAddChooser() {
         document.querySelector(".add-chooser-overlay")?.remove();
@@ -463,50 +462,127 @@ function localYMD(d) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-function buildTinyLanderHomeCard(missions, allDone, progress) {
-    const stars = totalStarsEarned(progress?.stars_by_level);
-    const secondsLeft = Math.max(0, Number(progress?.secondsLeft ?? 600));
-    const currentLevel = progress?.current_level || 1;
-    const remainingCount = missions.filter((m) => !m.done).length;
+function buildPriorityCard({ missions, allDone, daily, settings, sunData, coins, retention, landerProgress }) {
+    const dyn = dynamicTargets(daily.wordsAdded, settings);
+    const doneCount = missions.filter((m) => m.done).length;
+    const remainingCount = missions.length - doneCount;
+    const secondsLeft = Math.max(0, Number(landerProgress?.secondsLeft ?? 600));
+    const stars = totalStarsEarned(landerProgress?.stars_by_level);
+    const currentLevel = landerProgress?.current_level || 1;
 
-    if (!allDone) {
-        return `
-            <a href="#/learner/tiny-lander" class="tl-home-card tl-home-locked">
-                <div class="tl-home-icon">🚀</div>
-                <div class="tl-home-info">
-                    <div class="tl-home-title">Tiny Lander <span class="tl-home-tag">Daily Reward · 10 min</span></div>
-                    <div class="tl-home-sub">
-                        Complete ${remainingCount} more mission${remainingCount === 1 ? "" : "s"} today to unlock
-                    </div>
-                </div>
-                <div class="tl-home-right">🔒</div>
-            </a>`;
+    // Next best action, in priority order. Adding stays first until the
+    // full daily target is reached (mission pass threshold may unlock
+    // practice earlier, but topping up to target is still the best step).
+    let primary;
+    if (daily.wordsAdded < settings.dailyNewWords) {
+        const left = settings.dailyNewWords - daily.wordsAdded;
+        primary = {
+            action: "addLibrary", icon: "📚",
+            eyebrow: "Next up · Step 1",
+            title: `Add ${left} more new word${left === 1 ? "" : "s"}`,
+            sub: `Continue in the Library · ${daily.wordsAdded}/${settings.dailyNewWords} today`,
+            subId: "priorityLibrarySub", cta: "Open Library →",
+        };
+    } else {
+        const next = missions.find((m) => m.key !== "add" && !m.done && !m.locked && !m.disabled);
+        if (next) {
+            const step = next.key === "reviewNew" ? 2 : next.key === "reviewCurve" ? 4 : 3;
+            primary = {
+                action: next.key, icon: next.icon,
+                eyebrow: `Next up · Step ${step}`,
+                title: next.title + (next.subtitleSuffix ? ` ${next.subtitleSuffix}` : ""),
+                sub: `${next.current}/${next.target} done${next.accuracy != null ? ` · 🎯 ${next.accuracy}%` : ""}`,
+                cta: `${next.cta} →`,
+            };
+        } else if (allDone && secondsLeft > 0) {
+            primary = {
+                action: "tinyLander", icon: "🚀", eyebrow: "All missions complete 🎉",
+                title: "Play Tiny Lander",
+                sub: `⏱️ ${formatRemainingTime(secondsLeft)} left · Level ${currentLevel} · ⭐ ${stars}`,
+                cta: "Play →",
+            };
+        } else {
+            primary = {
+                action: "garden", icon: "🌻", eyebrow: "All missions complete 🎉",
+                title: "Visit your Garden",
+                sub: `🪙 ${coins.balance} to spend · squishies start at 15 coins`,
+                cta: "Open Garden →",
+            };
+        }
     }
 
-    if (secondsLeft <= 0) {
-        return `
-            <a href="#/learner/tiny-lander" class="tl-home-card tl-home-used">
-                <div class="tl-home-icon">🌙</div>
-                <div class="tl-home-info">
-                    <div class="tl-home-title">Tiny Lander <span class="tl-home-tag">Level ${currentLevel} · ⭐ ${stars}</span></div>
-                    <div class="tl-home-sub">Today's 10 minutes are used up — see you tomorrow!</div>
-                </div>
-                <div class="tl-home-right">0:00</div>
-            </a>`;
+    const todayLink = daily.wordsAdded > 0
+        ? `<button type="button" class="priority-link" data-priority-action="todayWords">📅 Today's Words (${daily.wordsAdded})</button>` : "";
+    let secondary = "";
+    if (primary.action === "addLibrary") {
+        secondary = `<button type="button" class="priority-link" data-priority-action="addManual">✏️ Add manually</button>${todayLink}${allDone ? `<button type="button" class="priority-link" data-priority-action="tinyLander">🚀 Tiny Lander unlocked</button>` : ""}`;
+    } else if (allDone) {
+        secondary = `${primary.action === "tinyLander" ? `<button type="button" class="priority-link" data-priority-action="garden">🌻 Garden · 🪙 ${coins.balance}</button>` : `<button type="button" class="priority-link" data-priority-action="tinyLander">🚀 Tiny Lander</button>`}
+            <button type="button" class="priority-link" data-priority-action="addLibrary">⭐ Bonus words</button>${todayLink}`;
+    } else {
+        secondary = `${todayLink}<button type="button" class="priority-link" data-priority-action="addLibrary">⭐ Bonus words</button>
+            <button type="button" class="priority-link" data-priority-action="garden">🌻 Garden</button>`;
     }
 
-    return `
-        <a href="#/learner/tiny-lander" class="tl-home-card tl-home-unlocked">
-            <div class="tl-home-icon">🚀</div>
-            <div class="tl-home-info">
-                <div class="tl-home-title">Tiny Lander <span class="tl-home-tag">Unlocked!</span></div>
-                <div class="tl-home-sub">
-                    ⏱️ ${formatRemainingTime(secondsLeft)} left · Level ${currentLevel} · ⭐ ${stars}
-                </div>
-                <div class="tl-home-cta">Play Tiny Lander →</div>
+    const rows = missions.map((m) => priorityCheckRow(m, primary)).join("");
+    const goalLine = `Goal: ${settings.dailyNewWords}+ new · ${dyn.effectiveOlderTarget} older today · pass at ${settings.missionPassPct}%`
+        + (dyn.bonusWords
+            ? ` · +${dyn.bonusWords} bonus 🎉 (+${sunData.bonus?.today?.extraCoins || 0} bonus 🪙/☀️ today)`
+            : " · bonus words earn extra ⭐");
+    const landerNote = !allDone
+        ? `🚀 Tiny Lander unlocks after ${remainingCount} more mission${remainingCount === 1 ? "" : "s"}`
+        : secondsLeft <= 0 ? "🌙 Tiny Lander's 10 minutes are used up today" : "";
+
+    return `<section class="priority-card${allDone ? " priority-card-done" : ""}" aria-label="Today's missions">
+        <div class="priority-head">
+            <div>
+                <div class="priority-title">Today's Missions ${allDone ? "🎉" : ""}</div>
+                <div class="priority-goal">${goalLine}</div>
             </div>
-            <div class="tl-home-right">▶</div>
-        </a>`;
+            <div class="priority-count">${doneCount}/${missions.length}</div>
+        </div>
+        <div class="priority-next">
+            <div class="priority-next-icon">${primary.icon}</div>
+            <div class="priority-next-info">
+                <div class="priority-eyebrow">${primary.eyebrow}</div>
+                <div class="priority-next-title">${esc(primary.title)}</div>
+                <div class="priority-next-sub"${primary.subId ? ` id="${primary.subId}"` : ""}>${esc(primary.sub)}</div>
+            </div>
+            <button type="button" class="btn btn-primary priority-cta" data-priority-action="${primary.action}">${primary.cta}</button>
+        </div>
+        <div class="priority-checklist">${rows}</div>
+        <div class="priority-links">${secondary}</div>
+        ${retention?.pct != null && retention.total >= 5 ? `<div class="priority-foot">🧠 Remembering older words: <strong>${retention.pct}%</strong> first-try (words from 7+ days ago)</div>` : ""}
+        ${landerNote ? `<div class="priority-foot">${landerNote}</div>` : ""}
+    </section>`;
+}
+
+function priorityCheckRow(m, primary) {
+    const isNext = !m.done && (m.key === primary.action || (m.key === "add" && primary.action === "addLibrary"));
+    const state = m.done ? "complete" : m.locked ? "locked" : isNext ? "active" : "available";
+    const status = m.done ? "✅" : m.locked ? "🔒" : isNext ? "▶" : "○";
+    const pct = m.target > 0 ? Math.min(100, Math.round((m.current / m.target) * 100)) : m.done ? 100 : 0;
+    let progress;
+    if (m.disabled) progress = m.emptyLabel;
+    else if (m.locked) progress = `Add ${m.unlockTarget} words first`;
+    else if (m.target === 0) progress = m.emptyLabel || "All caught up ✨";
+    else progress = `${m.current} / ${m.target}${m.done ? " ✨" : ""}`;
+    if (!m.locked && m.accuracy != null) {
+        progress += ` · 🎯 ${m.accuracy}%${m.attempts ? ` · ${m.attempts} ${m.attempts === 1 ? "try" : "tries"}` : ""}`;
+    }
+    const title = m.title + (m.subtitleSuffix ? ` <span class="mission-suffix">${m.subtitleSuffix}</span>` : "");
+    const inner = `<span class="priority-check-status">${status}</span>
+        <span class="priority-check-icon">${m.icon}</span>
+        <span class="priority-check-info">
+            <span class="priority-check-title">${title}</span>
+            <span class="priority-check-sub">${progress}${m.note && !m.locked ? ` · ${m.note}` : ""}</span>
+            <span class="mission-bar-wrap priority-check-bar"><span class="mission-bar-fill" style="width:${pct}%"></span></span>
+        </span>
+        ${!m.locked && !m.disabled ? `<span class="priority-check-go">${m.done ? "Practice more" : m.cta} →</span>` : ""}`;
+    if (m.locked || m.disabled) {
+        return `<div class="priority-check-row mission-${state}" data-key="${m.key}">${inner}</div>`;
+    }
+    return `<button type="button" class="priority-check-row mission-${state}" data-key="${m.key}" data-priority-action="${m.key}">${inner}</button>`;
 }
 
 function esc(str) {

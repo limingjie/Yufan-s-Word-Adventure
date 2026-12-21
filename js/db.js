@@ -1228,6 +1228,27 @@ export async function getFirstAttemptRetention(userId) {
  * deck. Coins are unchanged — there are simply fewer attempts to earn from.
  * See pages/quiz.js.
  */
+/** Per-word today status: Map<word_id,{review,meaning,spelling,listening:{tries,correct}}>. */
+export async function getTodayWordStatus() {
+    const user = await getCurrentUser();
+    const out = new Map();
+    if (!user) return out;
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+    const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString();
+    const rows = await fetchAllRows(supabase.from("test_results")
+        .select("word_id, test_type, correct").eq("user_id", user.id)
+        .gte("tested_at", start).lt("tested_at", end));
+    for (const r of rows) {
+        if (!out.has(r.word_id)) out.set(r.word_id, {});
+        const m = out.get(r.word_id);
+        m[r.test_type] ??= { tries: 0, correct: 0 };
+        m[r.test_type].tries++;
+        if (r.correct) m[r.test_type].correct++;
+    }
+    return out;
+}
+
 export async function getTodayAttemptCounts(testType) {
     const user = await getCurrentUser();
     if (!user) return new Map();

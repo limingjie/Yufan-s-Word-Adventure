@@ -198,7 +198,7 @@ RLS permits learners to `SELECT` only their own row and parents (`is_parent()`) 
 - `tiny_lander_heartbeat(p_local_date date)` → `int` (seconds left today, `0..600`): validates `p_local_date` is within 1 day of server `CURRENT_DATE`, resets `play_seconds_used = 0` when `play_date <> p_local_date`, adds elapsed server time capped at `15` seconds per call, and returns `600 - play_seconds_used`.
 - `tiny_lander_save(p_state jsonb)` → `jsonb`: clamps ranges (`level` `1..999`, `lives` `0..9`, scores `>= 0`), enforces monotonic `highest_level`, `best_score`, and per-level `stars_by_level` (`0..3`), sanitizes `resume_state`, and cannot modify `play_date`, `play_seconds_used`, or `last_heartbeat_at`.
 
-**RLS:** Enable RLS on all tables. Core policy: users can only read/write rows where `user_id = auth.uid()`. Parent role gets additional read-only access to learner data. Public leaderboard policies allow reading `profiles` and `achievements` where `is_public = true`.
+**RLS:** Enable RLS on all tables. Core policy: users can only read/write rows where `user_id = auth.uid()`. Parent role gets additional read-only access to learner data. Public leaderboard policies allow reading public learners' `profiles`, `words`, `review_schedule`, `test_results`, `achievements`, `garden_items`, and `garden_plants` where `is_public = true`. The rich leaderboard paginates history queries (`fetchAllRows`) so >1000 words/tests are not truncated. `learner_settings` remains own/parent-only, so another learner's daily goal is not exposed.
 
 
 ### `custom_word_packs` (Community Lists, 2026-12-20)

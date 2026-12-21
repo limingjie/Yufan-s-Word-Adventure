@@ -270,10 +270,8 @@ separate tab so the learning page is not crowded.
 Mingjie: explicit add-from-library button on the first page, and a
 way to extend the library.
 
-- Home missions area now has a prominent full-width
-  "📚 Add words from Library" button (recommended pack, progress,
-  remaining-to-goal) above the mission list; the old compact card
-  below missions is gone. My Words header gains a
+- Home missions area is one prioritized task card (below): the old
+  compact card below missions is gone. My Words header gains a
   "📚 Add from Library" button beside + Add Word (wraps full-width
   on iPhone). Add-mission chooser and drawer prompts unchanged.
 - Custom packs (`js/lib/custom-packs.js`, ⭐ My Packs group, first in
@@ -354,3 +352,11 @@ the user.
 - One-time setup by Mingjie: run `sql/tmp_custom_packs.sql` in the
   Supabase SQL Editor, delete the tmp file, refresh — migration then
   happens by itself on each learner's next visit.
+
+## Home priority card (2026-12-20)
+
+Tasks are prioritized on Home in one card: incomplete work first
+(add → review new → quizzes → older practice), rewards (Tiny Lander,
+Garden, bonus words) only as the primary action once missions are
+complete. Mission rules/targets unchanged; this is presentation and
+ordering only (`buildPriorityCard` in `pages/learner-home.js`).

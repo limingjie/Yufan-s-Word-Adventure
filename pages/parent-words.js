@@ -1,7 +1,7 @@
 import { supabase } from '../js/supabase.js';
 import { srsLabel, srsBadgeClass } from '../js/lib/srs.js';
 import { loadLearnersSorted } from '../js/lib/parent-stats.js';
-import { lookupWord, prefetchLookup, speakWord } from '../js/lib/lookup.js';
+import { lookupWord, prefetchLookup, speakWord, playPronunciation, pronButtonsHtml, ldoceUrl } from '../js/lib/lookup.js';
 
 const PARTS_OF_SPEECH = ['noun','verb','adjective','adverb','pronoun','preposition','conjunction','interjection'];
 
@@ -91,6 +91,7 @@ export async function render(container) {
                     <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
                         <button id="drawerPronUS" class="pron-chip pron-chip-us" style="display:none">🔊 US</button>
                         <button id="drawerPronUK" class="pron-chip pron-chip-uk" style="display:none">🔊 UK</button>
+                        <a id="drawerLdoce" class="pron-source" href="#" target="_blank" rel="noopener noreferrer" style="display:none">Longman ↗</a>
                     </div>
                 </div>
                 <div id="drawerFormsRow" style="display:none;margin-bottom:0.5rem">
@@ -299,7 +300,7 @@ export async function render(container) {
     document.getElementById('wordList').addEventListener('click', async e => {
         if (handleGroupToggle(e)) return;
         const playBtn = e.target.closest('.play-btn');
-        if (playBtn) { e.stopPropagation(); playAudio(playBtn.dataset.src); return; }
+        if (playBtn) { e.stopPropagation(); playPronunciation(playBtn.dataset.word, playBtn.dataset.lang || 'en-US', playBtn.dataset.src, playBtn); return; }
         if (handleMoreToggle(e)) return;
         if (await handleDeleteBtn(e)) return;
         if (handleEditBtn(e)) return;
@@ -551,6 +552,7 @@ export async function render(container) {
         ukBtn.textContent = r.ukIpa ? `🔊 UK ${r.ukIpa}` : "🔊 UK";
         usBtn.dataset.src = audioUrlUS || ""; ukBtn.dataset.src = audioUrlUK || "";
         usBtn.dataset.word = r.word; ukBtn.dataset.word = r.word;
+        const ld = document.getElementById("drawerLdoce"); if (ld) { ld.href = ldoceUrl(r.word); ld.style.display = "inline"; }
         usBtn.style.display = "inline-flex"; ukBtn.style.display = "inline-flex";
         panel.style.display = "block";
     }
@@ -684,8 +686,8 @@ export async function render(container) {
             editedFields.add(id); drawerDirty = true;
         }));
     document.getElementById('drawerSaveBtn').addEventListener('click', drawerSave);
-    document.getElementById("drawerPronUS").addEventListener("click", (e) => { const b = e.currentTarget; if (b.dataset.src) playAudio(b.dataset.src); else speakWord(b.dataset.word || document.getElementById("drawerWordInput").value, "en-US"); });
-    document.getElementById("drawerPronUK").addEventListener("click", (e) => { const b = e.currentTarget; if (b.dataset.src) playAudio(b.dataset.src); else speakWord(b.dataset.word || document.getElementById("drawerWordInput").value, "en-GB"); });
+    document.getElementById("drawerPronUS").addEventListener("click", (e) => { const b = e.currentTarget; playPronunciation(b.dataset.word || document.getElementById("drawerWordInput").value, "en-US", b.dataset.src, b); });
+    document.getElementById("drawerPronUK").addEventListener("click", (e) => { const b = e.currentTarget; playPronunciation(b.dataset.word || document.getElementById("drawerWordInput").value, "en-GB", b.dataset.src, b); });
     document.getElementById('drawerMoreBtn').addEventListener('click', () => {
         const sec  = document.getElementById('drawerMoreSection');
         const open = sec.style.display !== 'none';
@@ -702,7 +704,7 @@ export async function render(container) {
 
 
 
-function playAudio(src) { new Audio(src).play().catch(() => {}); }
+
 
 
 
@@ -733,8 +735,7 @@ function ipaBodyHtml(w) {
 function wordCardPronRow(w) {
     const parts = [];
     if (w.part_of_speech) parts.push(`<em style="color:#888;font-size:0.8rem">${esc(w.part_of_speech)}</em>`);
-    if (w.audio_url_us)   parts.push(`<button class="play-btn pron-chip pron-chip-us" data-src="${esc(w.audio_url_us)}">🔊 US</button>`);
-    if (w.audio_url_uk)   parts.push(`<button class="play-btn pron-chip pron-chip-uk" data-src="${esc(w.audio_url_uk)}">🔊 UK</button>`);
+    parts.push(pronButtonsHtml(w));
     if (!parts.length) return '';
     const dot = '<span style="color:#ccc;font-size:0.7rem">·</span>';
     return `<span style="display:inline-flex;align-items:center;gap:0.3rem;flex-wrap:nowrap">${dot} ${parts.join(' ' + dot + ' ')}</span>`;
