@@ -241,18 +241,23 @@ export async function getWords(options = {}) {
  * Page through results so learners with >1000 words do not lose mastered rows
  * from the tail of the dataset.
  */
-export async function getWordsWithSRS() {
-    const user = await getCurrentUser();
-    if (!user) throw new Error("Not authenticated");
+export async function getWordsWithSRS(userId) {
+    if (!userId) {
+        const user = await getCurrentUser();
+        if (!user) throw new Error("Not authenticated");
+        userId = user.id;
+    }
 
     const wordsQuery = supabase
         .from("words")
         .select("*")
-        .eq("user_id", user.id)
+        .eq("user_id", userId)
         .is("deleted_at", null)
-        .order("created_at", { ascending: false });
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: false });
 
-    const scheduleQuery = supabase.from("review_schedule").select("word_id,review_level").eq("user_id", user.id);
+    const scheduleQuery = supabase.from("review_schedule").select("word_id,review_level").eq("user_id", userId)
+        .order("word_id", { ascending: true });
 
     const [wordsData, scheduleData] = await Promise.all([fetchAllRows(wordsQuery), fetchAllRows(scheduleQuery)]);
 
@@ -819,38 +824,99 @@ export async function getUserCoins() {
     return { earned, spent, balance: earned - spent, bonus };
 }
 
-export async function getGardenItems() {
-    const user = await getCurrentUser();
-    if (!user) return [];
+export async function getGardenItems(userId) {
+    if (!userId) {
+        const user = await getCurrentUser();
+        if (!user) return [];
+        userId = user.id;
+    }
     const result = await getAllGardenItemRows(
-        user.id,
+        userId,
         "id, item_code, col, grid_row, rotation, paint, airline, coating, custom_label, created_at",
     );
     if (!result.error) return result.data || [];
     // Keep older deployments usable until the consolidated schema is applied.
     if (result.error.code !== "42703") throw result.error;
     const previous = await getAllGardenItemRows(
-        user.id,
+        userId,
         "id, item_code, col, grid_row, rotation, paint, airline, coating, created_at",
     );
     if (!previous.error) return (previous.data || []).map((item) => ({ ...item, custom_label: null }));
     if (previous.error.code !== "42703") throw previous.error;
-    const legacy = await getAllGardenItemRows(user.id, "id, item_code, col, grid_row, rotation, paint, created_at");
+    const legacy = await getAllGardenItemRows(userId, "id, item_code, col, grid_row, rotation, paint, created_at");
     if (legacy.error) throw legacy.error;
     return (legacy.data || []).map((item) => ({ ...item, airline: null, coating: null, custom_label: null }));
 }
 
 // Plant positions — { word_id, col, grid_row }. A word missing here has no home
 // block yet; the garden auto-assigns one and persists it via setPlantPositions.
-export async function getGardenPlants() {
+export async function getGardenPlants(userId) {
+    if (!userId) {
+        const user = await getCurrentUser();
+        if (!user) return [];
+        userId = user.id;
+    }
+    // Paginated: a big garden has >1000 plants and a plain select truncates.
+    return fetchAllRows(
+        supabase
+            .from("garden_plants")
+            .select("word_id, col, grid_row")
+            .eq("user_id", userId)
+            .order("word_id", { ascending: true }),
+    );
+}
+
+/**
+ * Read-only Visit Garden data for another learner.
+ *
+ * Visibility is learner-controlled and private by default: `garden_public`
+ * (separate from leaderboard `is_public`) must be true for another learner
+ * to visit. RLS enforces the same rule on garden_items/garden_plants (and
+ * grants words/review_schedule reads for the plant popup only when the
+ * garden is public); the parent and the owner can always read. If the
+ * column does not exist yet (tmp SQL not run), garden_public reads as
+ * false — private — never as public.
+ *
+ * Returns { profile, canVisit, words, items, plantRows, sun }.
+ * profile is null when RLS hides the row entirely (private learner).
+ */
+export async function getGardenVisitData(ownerId) {
     const user = await getCurrentUser();
-    if (!user) return [];
-    const { data, error } = await supabase
-        .from("garden_plants")
-        .select("word_id, col, grid_row")
-        .eq("user_id", user.id);
+    if (!user || !ownerId) return { profile: null, canVisit: false, words: [], items: [], plantRows: [], sun: 0 };
+
+    const cols = "id, role, display_name, avatar_color, avatar_emoji, is_public, garden_public";
+    let { data: profile, error } = await supabase
+        .from("profiles").select(cols).eq("id", ownerId).maybeSingle();
+    if (error && (error.code === "42703" || error.code === "PGRST204")) {
+        // garden_public column not installed yet: treat as private.
+        ({ data: profile, error } = await supabase
+            .from("profiles")
+            .select("id, role, display_name, avatar_color, avatar_emoji, is_public")
+            .eq("id", ownerId).maybeSingle());
+        if (profile) profile = { ...profile, garden_public: false };
+    }
     if (error) throw error;
-    return data || [];
+    if (!profile || profile.role !== "learner")
+        return { profile: null, canVisit: false, words: [], items: [], plantRows: [], sun: 0 };
+
+    const isSelf = profile.id === user.id;
+    let isParentViewer = false;
+    if (!isSelf && profile.garden_public !== true) {
+        const { data: me } = await supabase
+            .from("profiles").select("role").eq("id", user.id).maybeSingle();
+        isParentViewer = me?.role === "parent";
+    }
+    const canVisit = isSelf || isParentViewer || profile.garden_public === true;
+    if (!canVisit)
+        return { profile, canVisit: false, words: [], items: [], plantRows: [], sun: 0 };
+
+    const [words, items, plantRows, stats] = await Promise.all([
+        getWordsWithSRS(ownerId),
+        getGardenItems(ownerId),
+        getGardenPlants(ownerId),
+        calculateUserStats(ownerId),
+    ]);
+    return { profile, canVisit: true, words, items, plantRows, sun: stats?.totalSun || 0 };
 }
 
 /** Upsert one plant's block position. */

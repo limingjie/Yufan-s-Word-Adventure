@@ -39,9 +39,7 @@ export async function render(container) {
         getCurrentUser(),
         getCurrentProfile(),
         // Never select email or other private profile fields for this page.
-        supabase.from('profiles')
-            .select('id,display_name,avatar_color,avatar_emoji,is_public')
-            .eq('role', 'learner'),
+        fetchLearnerProfiles(),
     ]);
 
     if (learnersResult.error) {
@@ -124,6 +122,7 @@ export async function render(container) {
             <div id="leaderboardBody"></div>
             <p class="leaderboard-privacy-note">
                 🔒 Private learners are hidden from other learners${isParent ? ' — as parent, you can see everyone' : ''}.
+                Gardens are private by default; a learner chooses in Settings whether others may visit.
                 Daily goals are exact for you${isParent ? ' and every learner' : ''}; another learner’s goal is private,
                 so their mission count is estimated with the standard goal.
             </p>
@@ -138,7 +137,7 @@ export async function render(container) {
             ? `<p class="leaderboard-error">⚠️ Some progress couldn't load — those cards may be incomplete.</p>`
             : '';
         body.innerHTML = errorNote + `<div class="leaderboard-card-grid">${
-            sorted.map((row, index) => learnerCard(row, index, user?.id, activePeriod)).join('')
+            sorted.map((row, index) => learnerCard(row, index, user?.id, activePeriod, isParent)).join('')
         }</div>`;
 
         container.querySelectorAll('[data-period]').forEach((tab) => {
@@ -162,6 +161,21 @@ export async function render(container) {
     });
 
     renderCards();
+}
+
+// garden_public: learner-controlled Visit Garden visibility, private by
+// default, separate from leaderboard is_public. Graceful before the column
+// exists (tmp SQL not run): every garden reads as private.
+async function fetchLearnerProfiles() {
+    const cols = 'id,display_name,avatar_color,avatar_emoji,is_public,garden_public';
+    const result = await supabase.from('profiles').select(cols).eq('role', 'learner');
+    if (!result.error) return result;
+    if (result.error.code !== '42703' && result.error.code !== 'PGRST204') return result;
+    const fallback = await supabase.from('profiles')
+        .select('id,display_name,avatar_color,avatar_emoji,is_public')
+        .eq('role', 'learner');
+    if (fallback.data) fallback.data = fallback.data.map((l) => ({ ...l, garden_public: false }));
+    return fallback;
 }
 
 async function fetchVisibleSettings(ids, currentUserId, isParent) {
@@ -467,8 +481,21 @@ function compareRows(a, b, sortKey) {
         || String(a.display_name || '').localeCompare(String(b.display_name || ''));
 }
 
-function learnerCard(row, index, currentUserId, period) {
+function learnerCard(row, index, currentUserId, period, isParent = false) {
     const isMe = row.id === currentUserId;
+    // Garden visibility is the owner's choice (garden_public, default off).
+    // Parent and owner always see it; everyone else only when turned on.
+    // When private, garden-derived numbers (plants/items, coins left) are
+    // masked instead of showing misleading zeroes from RLS-hidden rows.
+    const gardenVisible = isParent || isMe || row.garden_public === true;
+    const visitHref = isParent
+        ? `#/parent/garden/visit/${encodeURIComponent(row.id)}`
+        : `#/learner/garden/visit/${encodeURIComponent(row.id)}`;
+    const visitHtml = isMe
+        ? `<a class="btn btn-secondary btn-sm leaderboard-visit" href="#/learner/garden">🏡 My garden</a>`
+        : gardenVisible
+            ? `<a class="btn btn-primary btn-sm leaderboard-visit" href="${visitHref}">🏡 Visit garden</a>`
+            : `<span class="leaderboard-private-garden" title="This learner has not turned on garden visiting">🔒 Private garden</span>`;
     const initial = (row.display_name || '?').trim().charAt(0).toUpperCase() || '?';
     const face = row.avatar_emoji || initial;
     const medal = index === 0 ? '🥇' : index === 1 ? '🥈' : index === 2 ? '🥉' : `#${index + 1}`;
@@ -530,14 +557,18 @@ function learnerCard(row, index, currentUserId, period) {
             </div>
 
             <div class="leaderboard-stat-grid">
-                ${stat('🪙', `${fmt(row.coins)} left`, `Coins · ${fmt(row.coinsEarned)} earned total`)}
+                ${gardenVisible
+                    ? stat('🪙', `${fmt(row.coins)} left`, `Coins · ${fmt(row.coinsEarned)} earned total`)
+                    : stat('🪙', '🔒', `Coins left private · ${fmt(row.coinsEarned)} earned total`)}
                 ${stat('📚', fmt(row.words), 'Total words')}
                 ${stat('⭐', fmt(row.mastered), 'Mastered')}
                 ${stat('🔥', `${fmt(row.streak)}d`, 'Streak')}
                 ${stat('🌱', targetText, row.settingsExact ? 'New today / goal' : 'New today')}
                 ${stat('✅', missionText, 'Missions today')}
                 ${stat('🧠', retentionText, 'Retention 7d+')}
-                ${stat('🏡', `${fmt(row.gardenPlants)} / ${fmt(row.gardenItems)}`, 'Plants / items')}
+                ${gardenVisible
+                    ? stat('🏡', `${fmt(row.gardenPlants)} / ${fmt(row.gardenItems)}`, 'Plants / items')
+                    : stat('🏡', '🔒', 'Garden private')}
                 ${stat('🔁', fmt(row.todayReviews), 'Reviews today')}
             </div>
 
@@ -552,8 +583,9 @@ function learnerCard(row, index, currentUserId, period) {
 
             <footer class="leaderboard-card-foot">
                 <span>🎯 ${row.accuracy == null ? '—' : `${row.accuracy}%`} review accuracy · ${fmt(row.testsTaken)} reviews</span>
-                <span>🌿 ${fmt(row.placedGardenItems)} placed in garden</span>
+                <span>${gardenVisible ? `🌿 ${fmt(row.placedGardenItems)} placed in garden` : '🔒 Garden is private'}</span>
             </footer>
+            <div class="leaderboard-visit-row">${visitHtml}</div>
             ${latestBadges ? `<div class="leaderboard-badges">${latestBadges}</div>` : ''}
             ${row.statsError ? '<p class="leaderboard-error">Some progress could not load.</p>' : ''}
         </article>`;

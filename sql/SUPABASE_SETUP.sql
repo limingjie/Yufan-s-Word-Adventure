@@ -30,9 +30,14 @@ CREATE TABLE IF NOT EXISTS profiles (
   avatar_color  text DEFAULT '#007BFF',
   avatar_emoji  text DEFAULT NULL,
   is_public     boolean DEFAULT true,
+  garden_public boolean NOT NULL DEFAULT false,
   created_at    timestamptz DEFAULT now(),
   updated_at    timestamptz DEFAULT now()
 );
+
+-- Visit Garden visibility: learner-controlled, PRIVATE by default, separate
+-- from leaderboard is_public. Existing rows get false (private).
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS garden_public boolean NOT NULL DEFAULT false;
 
 ALTER TABLE profiles ENABLE ROW LEVEL SECURITY;
 
@@ -43,6 +48,11 @@ CREATE POLICY "users_select_own_profile"
 CREATE POLICY "anyone_select_public_learners"
   ON profiles FOR SELECT
   USING (is_public = true AND role = 'learner');
+
+DROP POLICY IF EXISTS "anyone_select_garden_public_learners" ON profiles;
+CREATE POLICY "anyone_select_garden_public_learners"
+  ON profiles FOR SELECT
+  USING (garden_public = true AND role = 'learner');
 
 CREATE POLICY "users_update_own_profile"
   ON profiles FOR UPDATE
@@ -184,6 +194,14 @@ CREATE POLICY "public_learner_words_readable"
   ON words FOR SELECT
   USING (user_id IN (SELECT id FROM profiles WHERE is_public = true AND role = 'learner'));
 
+-- Plant popup in a visited garden: words readable only when the owner
+-- turned garden visiting on (opt-in; settings copy says visitors can tap
+-- plants to see the word). No write access is granted.
+DROP POLICY IF EXISTS "garden_public_learner_words_readable" ON words;
+CREATE POLICY "garden_public_learner_words_readable"
+  ON words FOR SELECT
+  USING (user_id IN (SELECT id FROM profiles WHERE garden_public = true AND role = 'learner'));
+
 -- ============================================================================
 -- 3. REVIEW_SCHEDULE
 -- ============================================================================
@@ -230,6 +248,12 @@ CREATE POLICY "parent_can_write_review_schedule"
 CREATE POLICY "public_learner_review_schedule_readable"
   ON review_schedule FOR SELECT
   USING (user_id IN (SELECT id FROM profiles WHERE is_public = true AND role = 'learner'));
+
+-- Plant growth level in a visited garden (same opt-in as words above).
+DROP POLICY IF EXISTS "garden_public_learner_review_schedule_readable" ON review_schedule;
+CREATE POLICY "garden_public_learner_review_schedule_readable"
+  ON review_schedule FOR SELECT
+  USING (user_id IN (SELECT id FROM profiles WHERE garden_public = true AND role = 'learner'));
 
 -- ============================================================================
 -- 4. TEST_RESULTS
@@ -415,9 +439,13 @@ CREATE POLICY "users_delete_own_garden_items"
   ON garden_items FOR DELETE
   USING (user_id = auth.uid());
 
-CREATE POLICY "public_learner_garden_items_readable"
+-- Garden contents follow garden_public ONLY (not leaderboard is_public):
+-- a public leaderboard profile does not expose a private garden.
+DROP POLICY IF EXISTS "public_learner_garden_items_readable" ON garden_items;
+DROP POLICY IF EXISTS "garden_public_learner_garden_items_readable" ON garden_items;
+CREATE POLICY "garden_public_learner_garden_items_readable"
   ON garden_items FOR SELECT
-  USING (user_id IN (SELECT id FROM profiles WHERE is_public = true AND role = 'learner'));
+  USING (user_id IN (SELECT id FROM profiles WHERE garden_public = true AND role = 'learner'));
 
 CREATE POLICY "parent_select_learner_garden_items"
   ON garden_items FOR SELECT
@@ -444,9 +472,11 @@ CREATE POLICY "users_rw_own_garden_plants"
   USING (user_id = auth.uid())
   WITH CHECK (user_id = auth.uid());
 
-CREATE POLICY "public_learner_garden_plants_readable"
+DROP POLICY IF EXISTS "public_learner_garden_plants_readable" ON garden_plants;
+DROP POLICY IF EXISTS "garden_public_learner_garden_plants_readable" ON garden_plants;
+CREATE POLICY "garden_public_learner_garden_plants_readable"
   ON garden_plants FOR SELECT
-  USING (user_id IN (SELECT id FROM profiles WHERE is_public = true AND role = 'learner'));
+  USING (user_id IN (SELECT id FROM profiles WHERE garden_public = true AND role = 'learner'));
 
 CREATE POLICY "parent_select_learner_garden_plants"
   ON garden_plants FOR SELECT

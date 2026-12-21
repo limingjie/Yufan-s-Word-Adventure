@@ -12,7 +12,9 @@ import {
     setPlantPositions,
     placeGardenItem,
     removeGardenItem,
+    getGardenVisitData,
 } from "../js/db.js";
+import { getCurrentProfile } from "../js/auth.js";
 import { getRankInfo } from "../js/lib/growth.js";
 import { gardenStats } from "../js/lib/garden.js";
 import { srsLabel } from "../js/lib/srs.js";
@@ -26,17 +28,56 @@ import { BUN_COLORS, BUN_LIDS, BUN_FACES, parseBunVariant, formatBunVariant, bun
 import { pronButtonsHtml, bindPronButtons } from "../js/lib/lookup.js";
 import { loadClimate, saveClimate, resolveSky, localHour, resolveHoliday, HOLIDAY_INFO, holidayTier } from "../js/lib/sky.js";
 
-export async function render(container) {
-    container.innerHTML = `<div class="empty-state"><div class="empty-icon">🌱</div><p>Growing your garden…</p></div>`;
+/**
+ * render(container)          — my own garden (editable)
+ * render(container, visitId) — read-only Visit Garden for another learner.
+ *   Learner-controlled visibility, private by default (profiles.garden_public);
+ *   the parent and the owner can always view. Read-only means: orbit/zoom and
+ *   tap squishies/plants (word popup + pronunciation) only — no shop, arrange,
+ *   review, climate/settings writes, and no layout persistence callbacks.
+ */
+export async function render(container, visitId = null) {
+    const readOnly = !!visitId;
+    container.innerHTML = `<div class="empty-state"><div class="empty-icon">🌱</div><p>${readOnly ? "Opening their garden…" : "Growing your garden…"}</p></div>`;
 
-    const [words, dueRows, sunData, coins, items, plantRows] = await Promise.all([
-        getWordsWithSRS(),
-        getWordsForReviewToday(),
-        getUserSunlight(),
-        getUserCoins(),
-        getGardenItems(),
-        getGardenPlants(),
-    ]);
+    let visitProfile = null;
+    let viewerIsParent = false;
+    let words, dueRows, sunData, coins, items, plantRows;
+    if (readOnly) {
+        const [visit, me] = await Promise.all([getGardenVisitData(visitId), getCurrentProfile()]);
+        if (!visit.canVisit) {
+            const back = me?.role === "parent" ? "#/parent/leaderboard" : "#/learner/leaderboard";
+            const who = visit.profile?.display_name ? `${esc(visit.profile.display_name)}'s garden` : "This garden";
+            container.innerHTML = `
+                <div class="empty-state">
+                    <div class="empty-icon">🔒</div>
+                    <h3>${who} is private</h3>
+                    <p>Gardens are private unless the learner turns on
+                       “Let other learners visit my garden” in Settings.</p>
+                    <a href="${back}" class="btn btn-primary" style="margin-top:1rem">← Back to Leaderboard</a>
+                </div>`;
+            return;
+        }
+        visitProfile = visit.profile;
+        viewerIsParent = me?.role === "parent";
+        words = visit.words;
+        dueRows = [];
+        sunData = { sun: visit.sun };
+        coins = { balance: 0 };
+        items = visit.items;
+        plantRows = visit.plantRows;
+    } else {
+        [words, dueRows, sunData, coins, items, plantRows] = await Promise.all([
+            getWordsWithSRS(),
+            getWordsForReviewToday(),
+            getUserSunlight(),
+            getUserCoins(),
+            getGardenItems(),
+            getGardenPlants(),
+        ]);
+    }
+    const ownerName = visitProfile?.display_name || "Learner";
+    const visitBackHref = viewerIsParent ? "#/parent/leaderboard" : "#/learner/leaderboard";
 
     const dueIds = new Set(dueRows.map((r) => r.word_id));
     const wordById = new Map(words.map((w) => [w.id, w]));
@@ -46,7 +87,12 @@ export async function render(container) {
     items.forEach((i) => itemCounts.set(i.item_code, (itemCounts.get(i.item_code) || 0) + 1));
     let balance = coins.balance;
     // Sky follows local time (Auto) + chosen weather; see js/lib/sky.js.
-    let climate = loadClimate(owned);
+    // Visiting: the owner's climate choice lives in their browser
+    // (localStorage), so show the neutral Auto sky/holiday and never read
+    // or write the visitor's own climate settings here.
+    let climate = readOnly
+        ? { sky: "auto", weather: "clear", candy: false, catsdogs: false, holiday: "auto", fireworks: true }
+        : loadClimate(owned);
     if (climate.sky === "night" && !owned.has("night")) climate.sky = "auto";
     let forcedHour = null; // test hook only
     const currentSky = () =>
@@ -123,16 +169,20 @@ export async function render(container) {
                         <span class="gt-sun">☀️ ${sunData.sun}</span>
                         <span class="gt-counts">${countsHtml()}</span>
                     </button>
-                    <button id="climateBtn" class="btn btn-secondary btn-sm gt-icon-btn" title="Sky & weather" aria-label="Sky and weather controls" aria-haspopup="dialog" aria-expanded="false">${skyState.icon}</button>
+                    ${readOnly ? "" : `<button id="climateBtn" class="btn btn-secondary btn-sm gt-icon-btn" title="Sky & weather" aria-label="Sky and weather controls" aria-haspopup="dialog" aria-expanded="false">${skyState.icon}</button>`}
                     <span style="flex:1"></span>
-                    <span class="gt-coin" title="Coins"><span class="gt-coin-dot" aria-hidden="true"></span><b id="coinWallet">${balance}</b></span>
-                    <button id="shopBtn" class="btn btn-secondary btn-sm gt-icon-btn" aria-label="Shop">🛒<span class="gt-label"> Shop</span></button>
+                    ${readOnly ? "" : `<span class="gt-coin" title="Coins"><span class="gt-coin-dot" aria-hidden="true"></span><b id="coinWallet">${balance}</b></span>
+                    <button id="shopBtn" class="btn btn-secondary btn-sm gt-icon-btn" aria-label="Shop">🛒<span class="gt-label"> Shop</span></button>`}
                     <button id="musicBtn" class="btn btn-secondary btn-sm gt-icon-btn" title="Sound controls" aria-haspopup="dialog" aria-expanded="false">${audioIcon()}</button>
-                    <button id="helpBtn" class="help-btn" title="How to earn">?</button>
+                    ${readOnly ? "" : `<button id="helpBtn" class="help-btn" title="How to earn">?</button>`}
                 </div>
                 <div class="gt-row gt-actions">
-                    <span id="waterSlot">${waterCtaHtml()}</span>
-                    <button id="arrangeBtn" class="btn btn-secondary btn-sm">✋ Arrange</button>
+                    ${readOnly
+                        ? `<span class="gt-visit-banner">👀 Visiting ${esc(ownerName)}'s garden · read-only</span>
+                           <a class="btn btn-secondary btn-sm" href="${visitBackHref}">← Leaderboard</a>
+                           ${viewerIsParent ? "" : `<a class="btn btn-secondary btn-sm" href="#/learner/garden">🏡 My garden</a>`}`
+                        : `<span id="waterSlot">${waterCtaHtml()}</span>
+                           <button id="arrangeBtn" class="btn btn-secondary btn-sm">✋ Arrange</button>`}
                 </div>
             </div>
 
@@ -150,9 +200,13 @@ export async function render(container) {
 
             ${
                 words.length === 0
-                    ? `<div class="garden-empty"><div style="font-size:3rem">🌱</div>
-                     <p>Add words and review them to grow your garden!</p>
-                     <a href="#/learner/words" class="btn btn-primary">Add your first word</a></div>`
+                    ? readOnly
+                        ? `<div class="garden-empty"><div style="font-size:3rem">🌱</div>
+                         <p>${esc(ownerName)} hasn't planted any words yet.</p>
+                         <a href="${visitBackHref}" class="btn btn-primary">← Back to Leaderboard</a></div>`
+                        : `<div class="garden-empty"><div style="font-size:3rem">🌱</div>
+                         <p>Add words and review them to grow your garden!</p>
+                         <a href="#/learner/words" class="btn btn-primary">Add your first word</a></div>`
                     : `<canvas id="gardenCanvas" class="garden-canvas"></canvas>`
             }
 
@@ -211,13 +265,16 @@ export async function render(container) {
             holiday: activeHoliday,
             sunlight: sunData.sun,
             onPlantClick: (id) => showPlantPopup(wordById.get(id)),
+            // Read-only visit: layout callbacks never persist (arrange mode
+            // is unreachable, and auto-assigned homes stay visual only).
             onAssignHomes: (homes) => {
-                if (homes.length) setPlantPositions(homes).catch(() => {});
+                if (!readOnly && homes.length) setPlantPositions(homes).catch(() => {});
             },
             onPlantMoved: (wordId, col, row) => {
-                setPlantPosition(wordId, col, row).catch(() => {});
+                if (!readOnly) setPlantPosition(wordId, col, row).catch(() => {});
             },
             onItemMoved: (id, col, row, rotation, metadata = {}) => {
+                if (readOnly) return;
                 const stored = items.find((i) => i.id === id);
                 if (stored) {
                     stored.rotation = Number(rotation ?? stored.rotation ?? 0);
@@ -237,8 +294,8 @@ export async function render(container) {
                     renderTray();
                 }
             },
-            onItemRemoved: (id) => onItemRemoved(id),
-            onSelectItem: (id) => showItemPanel(id),
+            onItemRemoved: (id) => { if (!readOnly) onItemRemoved(id); },
+            onSelectItem: (id) => { if (!readOnly) showItemPanel(id); },
             onInvalidDrop: (reason) => toast(reason),
             onSetCenterModeChange: (active) => setNavCenterActive(active),
         });
@@ -380,13 +437,15 @@ export async function render(container) {
     globalThis.addEventListener("hashchange", cleanupGarden);
 
     // ── Top-bar buttons: help + sound controls popover ─────────────────────────
-    document.getElementById("helpBtn").addEventListener("click", () => showEarnHelp({ sun: sunData.sun, rank }));
+    document.getElementById("helpBtn")?.addEventListener("click", () => showEarnHelp({ sun: sunData.sun, rank }));
     document.getElementById("gtStatsBtn")?.addEventListener("click", (e) => {
         const open = e.currentTarget.classList.toggle("open");
         e.currentTarget.setAttribute("aria-expanded", open ? "true" : "false");
     });
     const cleanupAudioControls = mountAudioControls(document.getElementById("musicBtn"));
-    const cleanupClimateControls = mountClimateControls(document.getElementById("climateBtn"));
+    const cleanupClimateControls = readOnly
+        ? () => {}
+        : mountClimateControls(document.getElementById("climateBtn"));
     // Sky tracks the clock: refresh every minute and when the tab returns.
     const skyTimer = setInterval(() => applySky(false), 60_000);
     const onSkyVisibility = () => {
@@ -411,7 +470,8 @@ export async function render(container) {
 
     function refreshTopbar() {
         document.querySelector(".gt-counts").innerHTML = countsHtml();
-        document.getElementById("waterSlot").innerHTML = waterCtaHtml();
+        const slot = document.getElementById("waterSlot");
+        if (slot) slot.innerHTML = waterCtaHtml();
     }
 
     // ── Sky & climate ──────────────────────────────────────────────────────
@@ -735,7 +795,7 @@ export async function render(container) {
         // (real local time) is free for everyone.
         if (next.sky === "night" && !owned.has("night")) return;
         climate = next;
-        saveClimate(climate);
+        if (!readOnly) saveClimate(climate);
         applySky(true);
     }
 
@@ -870,6 +930,14 @@ export async function render(container) {
         defEl.textContent = primaryDef;
         chiEl.textContent = word.chinese_definition ? "🇨🇳 " + word.chinese_definition : "";
 
+        if (readOnly) {
+            defEl.style.display = chiEl.style.display = "block";
+            actions.innerHTML =
+                `<span style="color:#64748b;font-size:0.85rem">👀 ${esc(ownerName)}'s plant · read-only visit</span>`;
+            popup.style.display = "block";
+            return;
+        }
+
         if (!isDue) {
             defEl.style.display = chiEl.style.display = "block";
             actions.innerHTML =
@@ -903,6 +971,7 @@ export async function render(container) {
     }
 
     async function handleGardenReview(word, correct) {
+        if (readOnly) return;
         popup.style.display = "none";
         const [newLevel] = await Promise.all([
             completeReview(word.id, correct),
@@ -921,7 +990,7 @@ export async function render(container) {
             maxCombo: correct ? 1 : 0,
         });
         balance = result.coins.balance;
-        document.getElementById("coinWallet").textContent = balance;
+        const walletEl = document.getElementById("coinWallet"); if (walletEl) walletEl.textContent = balance;
         document.querySelector(".gt-sun").textContent = `☀️ ${result.sun}`;
         celebrateEvents(result.events);
     }
@@ -951,6 +1020,7 @@ export async function render(container) {
     arrangeBtn?.addEventListener("click", () => setArrange(!arrangeOn));
 
     function setArrange(on) {
+        if (readOnly) return;
         arrangeOn = on && !!controller;
         controller?.setArrangeMode(arrangeOn);
         arrangeBtn.textContent = arrangeOn ? "✓ Done" : "✋ Arrange";
@@ -1092,7 +1162,7 @@ export async function render(container) {
             if (row) {
                 itemCounts.set(row.item_code, Math.max(0, (itemCounts.get(row.item_code) || 1) - 1));
                 balance += SHOP[row.item_code]?.cost || 0; // derived balance refunds on delete
-                document.getElementById("coinWallet").textContent = balance;
+                const walletEl = document.getElementById("coinWallet"); if (walletEl) walletEl.textContent = balance;
             }
             unplaced = unplaced.filter((u) => u.id !== id);
             toast("Removed — coins refunded.");
@@ -1114,7 +1184,7 @@ export async function render(container) {
         if (e.target.closest("#shopDrawer, #shopBtn")) return;
         closeShop();
     }, true);
-    document.getElementById("shopBtn").addEventListener("click", () => {
+    document.getElementById("shopBtn")?.addEventListener("click", () => {
         drawer.style.display = drawer.style.display === "none" ? "block" : "none";
         if (drawer.style.display === "block") {
             controller?.cancelSetCenterMode();
@@ -1269,6 +1339,7 @@ export async function render(container) {
     }
 
     async function buy(code, requestedQuantity = 1) {
+        if (readOnly) return;
         try {
             const info = SHOP[code];
             const oneOff = !!info.oneOff || info.type === "theme" || info.type === "booster";
@@ -1279,7 +1350,7 @@ export async function render(container) {
             owned.add(code);
             itemCounts.set(code, (itemCounts.get(code) || 0) + res.ids.length);
             res.ids.forEach((id) => items.push({ id, item_code: code, col: null, grid_row: null, rotation: 0, paint }));
-            document.getElementById("coinWallet").textContent = balance;
+            const walletEl = document.getElementById("coinWallet"); if (walletEl) walletEl.textContent = balance;
             if (SHOP[code]?.type === "theme") {
                 setClimate({ sky: code === "night" ? "night" : "auto" });
                 toast(

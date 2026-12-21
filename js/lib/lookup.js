@@ -1,3 +1,4 @@
+import { getPronAccent } from "./prefs.js";
 // lookup.js — fast parallel word lookup shared by My Words + Parent Words.
 // Races freedictionaryapi (Wiktionary) + dictionaryapi.dev + MyMemory zh +
 // Wiktionary zh concurrently, merging fields progressively (first good value
@@ -657,10 +658,16 @@ export function pronButtonsHtml(w, opts = {}) {
     const source = !opts.hideCredit && credit?.url ? `<small class="pron-source"><a href="${escAttr(credit.sourceUrl || "https://en.wiktionary.org/")}" target="_blank" rel="noopener noreferrer" title="${escAttr(credit.author ? `Recording by ${credit.author}` : "Recording source & license")}">Wiktionary${credit.license ? ` · ${escAttr(credit.license)}` : ""}</a></small>` : "";
     const btn = (lang, src, label, cls) =>
         `<button type="button" class="play-btn pron-chip ${cls}" data-word="${escAttr(word)}" data-lang="${lang}" data-src="${escAttr(src || "")}" aria-label="Hear ${escAttr(word)} (${label})">🔊 ${label}</button>`;
-    if (opts.single) return `<span class="pron-btns"${opts.hideCredit ? ' data-hide-credit="1"' : ""}>${btn("en-US", us, "", "pron-chip-us")}</span>`;
+    if (opts.single) {
+        const ukFirst = getPronAccent() === "UK";
+        return `<span class="pron-btns"${opts.hideCredit ? ' data-hide-credit="1"' : ""}>${ukFirst ? btn("en-GB", uk, "", "pron-chip-uk") : btn("en-US", us, "", "pron-chip-us")}</span>`;
+    }
     const usLabel = ipaParts[0] ? `US ${ipaParts[0]}` : "US";
     const ukLabel = ipaParts[1] ? `UK ${ipaParts[1]}` : "UK";
-    return `<span class="pron-btns"${opts.hideCredit ? ' data-hide-credit="1"' : ""}>${btn("en-US", us, usLabel, "pron-chip-us")}${btn("en-GB", uk, ukLabel, "pron-chip-uk")}${source}</span>`;
+    const chips = getPronAccent() === "UK"
+        ? btn("en-GB", uk, ukLabel, "pron-chip-uk pron-chip-pref") + btn("en-US", us, usLabel, "pron-chip-us")
+        : btn("en-US", us, usLabel, "pron-chip-us pron-chip-pref") + btn("en-GB", uk, ukLabel, "pron-chip-uk");
+    return `<span class="pron-btns"${opts.hideCredit ? ' data-hide-credit="1"' : ""}>${chips}${source}</span>`;
 }
 export function bindPronButtons(root = document) {
     if (!root || root.dataset?.pronBound) return;
