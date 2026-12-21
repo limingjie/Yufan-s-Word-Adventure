@@ -703,3 +703,56 @@ $$;
 
 REVOKE ALL ON FUNCTION public.tiny_lander_save(jsonb) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.tiny_lander_save(jsonb) TO authenticated;
+-- ============================================================================
+-- CUSTOM_WORD_PACKS — Community Lists (shared custom word lists)
+-- ============================================================================
+-- Learner/parent-created word lists stored in the database and shared
+-- with everyone by default ("<username>'s list" in the Word Library).
+-- words is a JSON array of [word, chinese, example] triples.
+
+CREATE TABLE IF NOT EXISTS custom_word_packs (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  owner_id    uuid NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  owner_name  text NOT NULL DEFAULT 'A learner',
+  name        text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 80),
+  icon        text NOT NULL DEFAULT '⭐',
+  subtitle    text NOT NULL DEFAULT '共享词单',
+  level       text NOT NULL DEFAULT 'Custom',
+  words       jsonb NOT NULL DEFAULT '[]'::jsonb
+              CHECK (jsonb_typeof(words) = 'array' AND jsonb_array_length(words) BETWEEN 1 AND 2000),
+  is_shared   boolean NOT NULL DEFAULT true,
+  created_at  timestamptz NOT NULL DEFAULT now(),
+  updated_at  timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_custom_word_packs_owner
+  ON custom_word_packs(owner_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_custom_word_packs_shared
+  ON custom_word_packs(is_shared, updated_at DESC);
+
+ALTER TABLE custom_word_packs ENABLE ROW LEVEL SECURITY;
+
+-- Read: shared lists for every signed-in user, plus your own private
+-- lists; parents can read all (moderation).
+DROP POLICY IF EXISTS "custom_packs_select_shared_own_parent" ON custom_word_packs;
+CREATE POLICY "custom_packs_select_shared_own_parent"
+  ON custom_word_packs FOR SELECT TO authenticated
+  USING (is_shared = true OR owner_id = auth.uid() OR public.is_parent());
+
+-- Create: only as yourself.
+DROP POLICY IF EXISTS "custom_packs_insert_own" ON custom_word_packs;
+CREATE POLICY "custom_packs_insert_own"
+  ON custom_word_packs FOR INSERT TO authenticated
+  WITH CHECK (owner_id = auth.uid());
+
+-- Edit/delete: your own lists; parents may manage any list.
+DROP POLICY IF EXISTS "custom_packs_update_own_or_parent" ON custom_word_packs;
+CREATE POLICY "custom_packs_update_own_or_parent"
+  ON custom_word_packs FOR UPDATE TO authenticated
+  USING (owner_id = auth.uid() OR public.is_parent())
+  WITH CHECK (owner_id = auth.uid() OR public.is_parent());
+
+DROP POLICY IF EXISTS "custom_packs_delete_own_or_parent" ON custom_word_packs;
+CREATE POLICY "custom_packs_delete_own_or_parent"
+  ON custom_word_packs FOR DELETE TO authenticated
+  USING (owner_id = auth.uid() OR public.is_parent());

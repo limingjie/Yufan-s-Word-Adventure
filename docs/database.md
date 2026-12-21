@@ -199,3 +199,23 @@ RLS permits learners to `SELECT` only their own row and parents (`is_parent()`) 
 - `tiny_lander_save(p_state jsonb)` → `jsonb`: clamps ranges (`level` `1..999`, `lives` `0..9`, scores `>= 0`), enforces monotonic `highest_level`, `best_score`, and per-level `stars_by_level` (`0..3`), sanitizes `resume_state`, and cannot modify `play_date`, `play_seconds_used`, or `last_heartbeat_at`.
 
 **RLS:** Enable RLS on all tables. Core policy: users can only read/write rows where `user_id = auth.uid()`. Parent role gets additional read-only access to learner data. Public leaderboard policies allow reading `profiles` and `achievements` where `is_public = true`.
+
+
+### `custom_word_packs` (Community Lists, 2026-12-20)
+```sql
+id          uuid  PRIMARY KEY DEFAULT gen_random_uuid()
+owner_id    uuid  REFERENCES profiles(id) ON DELETE CASCADE
+owner_name  text  -- display_name snapshot, shown as "<username>'s list"
+name        text  -- 1..80 chars
+icon        text  DEFAULT '⭐'
+subtitle    text  DEFAULT '共享词单'
+level       text  DEFAULT 'Custom'
+words       jsonb -- [[word, chinese, example], ...], 1..2000 entries
+is_shared   boolean DEFAULT true
+created_at / updated_at timestamptz
+```
+RLS: authenticated users SELECT shared lists + their own (parents all);
+INSERT only as self (`owner_id = auth.uid()`); UPDATE/DELETE own lists
+(parents may manage any). One-time setup: run `sql/tmp_custom_packs.sql`
+in the Supabase SQL Editor, then delete it (Decision 14); the same DDL
+is merged into `sql/SUPABASE_SETUP.sql`.

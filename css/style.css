@@ -4205,3 +4205,6 @@ body.tiny-lander-page .main-content {
   .library-extend-actions,.library-extend-actions .btn{width:100%}
   .library-header-btn{flex:1;justify-content:center}
 }
+.community-owner{font-size:.92rem;color:#0f766e;margin-top:.7rem}
+.pack-editor-share{display:flex;gap:.5rem;align-items:center;min-height:44px;font-weight:600}
+.community-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#0f766e;color:#fff;padding:.7rem 1rem;border-radius:999px;box-shadow:0 8px 24px rgba(0,0,0,.2);z-index:9999;font-weight:600;max-width:92vw;text-align:center}

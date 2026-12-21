@@ -4,12 +4,13 @@ import { getDailyProgress, getLearnerSettings } from "../js/db.js";
 import { mountWordLibrary } from "../js/lib/library-ui.js";
 import { ALL_PACKS } from "../js/lib/topics.js";
 import { loadCustomPacks } from "../js/lib/custom-packs.js";
+import { loadCachedCommunityPacks } from "../js/lib/community-packs.js";
 
 export async function render(container) {
     container.innerHTML = `<div class="empty-state"><div class="empty-icon">⏳</div><p>Loading…</p></div>`;
     const [user, settings] = await Promise.all([getCurrentUser(), getLearnerSettings()]);
     const daily = await getDailyProgress(user?.id, settings);
-    const allPacks = [...loadCustomPacks(user?.id), ...ALL_PACKS];
+    const allPacks = [...loadCachedCommunityPacks(user?.id), ...loadCustomPacks(user?.id), ...ALL_PACKS];
     const totalWords = allPacks.reduce((n, p) => n + p.words.length, 0);
     const leftToday = Math.max(0, settings.dailyNewWords - daily.wordsAdded);
 
@@ -25,7 +26,7 @@ export async function render(container) {
                     : `Today's goal is met 🎉 — anything you add now is bonus ⭐ and earns extra coins and Sunlight.`}
             </p>
             <div id="libraryRoot"></div>
-            <p class="library-foot">Prefer your own words? <a href="#/learner/words">Add a word manually →</a> · Extend the library with <strong>⭐ My Packs</strong> above: paste a list, import a file, or copy the AI topic prompt.</p>
+            <p class="library-foot">Prefer your own words? <a href="#/learner/words">Add a word manually →</a> · Extend the library with <strong>👥 Community Lists</strong> above: paste a list, import a file, copy the AI topic prompt, or create a list from your words — shared with everyone by default.</p>
         </div>`;
 
     await mountWordLibrary(container.querySelector("#libraryRoot"), { user, settings, daily });

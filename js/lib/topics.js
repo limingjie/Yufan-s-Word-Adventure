@@ -902,7 +902,7 @@ export const ALL_PACKS = [...PRIMARY_PACKS, ...TOPIC_PACKS, ...WIFE_PACKS, ...GR
  * library's finance/academic/IELTS packs in College & University.
  */
 export const PACK_GROUPS = [
-    { id: "mypacks", name: "My Packs", icon: "⭐", sub: "Your custom packs" },
+    { id: "community", name: "Community Lists", icon: "👥", sub: "Shared by learners & parents" },
     { id: "elementary", name: "Elementary School", icon: "🧸", sub: "Kindergarten–Grade 5" },
     { id: "middle", name: "Middle School", icon: "🎒", sub: "Grade 6–8" },
     { id: "secondary", name: "Secondary School", icon: "🗺️", sub: "Grade 9–12" },

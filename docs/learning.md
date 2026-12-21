@@ -314,7 +314,7 @@ group chips, filters, group order and level badges:
   AWL 1, IELTS Foundation and IELTS Speaking (4 packs).
 - 💬 **Daily Life & Adult**: daily-life packs plus the remaining
   everyday-communication packs (16 packs).
-- ⭐ My Packs unchanged, always first.
+- 👥 Community Lists first (see below).
 
 Pack ids are unchanged, so word progress and the category stored on
 added words are preserved; only grouping (`pack.group`) and the
@@ -323,3 +323,34 @@ level badge text are recategorized in `js/lib/topics.js`
 learner's stage: target >10/day Middle School first (son, Grade 7
 Academic Core first), target <=6/day Elementary first (friend),
 otherwise Daily Life & Adult then College & University (wife).
+
+
+## Community Lists: custom lists in the database (2026-12-20)
+
+Mingjie: a friend's parent added 1,000 words; load custom data into
+the database as "<username>'s list", share it to everyone, future
+lists always in the database, auto-load on refresh without impacting
+the user.
+
+- Table `custom_word_packs` (see `docs/database.md`); lists are
+  shared by default, owner can toggle 👥 Shared / 🔒 Private, edit
+  and delete are owner-only (parents may manage any). Library group
+  is 👥 Community Lists, sub-grouped by owner ("<username>'s list",
+  yours first); others browse/pick/add exactly like built-in packs.
+- Create/import/AI-prompt editor now saves to the database
+  (`js/lib/community-packs.js`); localStorage is only an offline
+  read cache, plus a local fallback if the table is not created yet.
+- **Silent auto-migration** on Home/Library load
+  (`autoMigrateInBackground`, fire-and-forget, small toast on
+  success): uploads legacy localStorage packs, and detects
+  bulk-added account words (custom category >= 20, or >= 50
+  non-built-in words added in one day, or a >= 100-word custom
+  category) and creates a shared "<username>'s list" from them.
+  Idempotent via owner+name+word-hash dedupe against the DB plus a
+  local done-marker; failures retry next refresh, no duplicates.
+- **📝 Create list from my words**: all words / last 7 or 30 days /
+  one category, up to 2,000 words per list, name defaults to
+  "<username>'s list", share toggle. Account words/plants unchanged.
+- One-time setup by Mingjie: run `sql/tmp_custom_packs.sql` in the
+  Supabase SQL Editor, delete the tmp file, refresh — migration then
+  happens by itself on each learner's next visit.

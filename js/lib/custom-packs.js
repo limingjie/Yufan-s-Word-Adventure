@@ -1,20 +1,20 @@
-// Custom Word Library packs — learner-created packs stored on this
-// device/browser only (localStorage, keyed by learner id; no schema
-// change, no sync). A parent can create/export a pack on their own
-// device and the learner imports the file; packs do not travel by
-// themselves. Shape matches built-in packs in topics.js:
-// { id, icon, name, zh, group:"mypacks", level, source, custom:true,
+// Custom Word Library pack parsing + legacy local packs. New lists
+// live in Supabase (js/lib/community-packs.js, shared by default);
+// localStorage packs here are only the pre-database copies awaiting
+// one-time migration, plus an offline fallback. Shape matches
+// built-in packs in topics.js:
+// { id, icon, name, zh, group:"community", level, source, custom:true,
 //   words: [[word, chinese, example], ...] } — chinese/example may be
 // "" and are filled by lookup when the word is added.
 
-export const CUSTOM_PACK_GROUP = { id: "mypacks", name: "My Packs", icon: "⭐" };
+export const CUSTOM_PACK_GROUP = { id: "community", name: "Community Lists", icon: "👥" };
 export const MAX_CUSTOM_PACK_WORDS = 200;
 
 const storageKey = (userId) => `wordAdventure.customPacks.v1:${userId || "anonymous"}`;
 const hasCjk = (s) => /[\u3400-\u9fff]/.test(String(s || ""));
 const clean = (s, max = 300) => String(s ?? "").trim().replace(/\s+/g, " ").slice(0, max);
 
-export function normalizeEntries(rawWords) {
+export function normalizeEntries(rawWords, maxWords = MAX_CUSTOM_PACK_WORDS) {
     const seen = new Set();
     const words = [];
     const errors = [];
@@ -30,7 +30,7 @@ export function normalizeEntries(rawWords) {
         if (seen.has(key)) continue;
         seen.add(key);
         words.push([word, clean(parts[1], 120), clean(parts[2], 300)]);
-        if (words.length >= MAX_CUSTOM_PACK_WORDS) break;
+        if (words.length >= maxWords) break;
     }
     return { words, errors };
 }
@@ -143,8 +143,8 @@ export function loadCustomPacks(userId) {
                 return {
                     id: String(p.id), icon: clean(p.icon, 8) || "⭐",
                     name: clean(p.name, 60) || "My Pack", zh: clean(p.zh, 40) || "我的词包",
-                    group: "mypacks", level: clean(p.level, 40) || "Custom",
-                    source: "My pack · saved on this device", custom: true, words,
+                    group: "community", level: clean(p.level, 40) || "Custom",
+                    source: "On this device · not uploaded yet", custom: true, local: true, mine: true, words,
                 };
             })
             .filter(Boolean);
@@ -164,15 +164,19 @@ export function upsertCustomPack(userId, fields, existingId = null) {
     const id = existingId || `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
     const pack = {
         id, icon: clean(fields.icon, 8) || "⭐", name: clean(fields.name, 60) || "My Pack",
-        zh: clean(fields.zh, 40) || "我的词包", group: "mypacks",
+        zh: clean(fields.zh, 40) || "我的词包", group: "community",
         level: clean(fields.level, 40) || "Custom",
-        source: "My pack · saved on this device", custom: true,
+        source: "On this device · not uploaded yet", custom: true, local: true, mine: true,
         words: normalizeEntries(fields.words).words,
     };
     const idx = packs.findIndex((p) => p.id === id);
     if (idx >= 0) packs[idx] = pack; else packs.unshift(pack);
     saveCustomPacks(userId, packs);
     return pack;
+}
+
+export function clearCustomPacks(userId) {
+    try { localStorage.removeItem(storageKey(userId)); } catch { /* ignore */ }
 }
 
 export function deleteCustomPack(userId, packId) {
