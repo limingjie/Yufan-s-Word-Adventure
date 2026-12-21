@@ -2,6 +2,8 @@ import { supabase } from '../js/supabase.js';
 import { srsLabel, srsBadgeClass } from '../js/lib/srs.js';
 import { loadLearnersSorted } from '../js/lib/parent-stats.js';
 import { lookupWord, prefetchLookup, speakWord, playPronunciation, pronButtonsHtml, ldoceUrl } from '../js/lib/lookup.js';
+import { cleanExample, sanitizeChinese } from '../js/lib/sense.js';
+import { mountExampleBackfill } from '../js/lib/example-backfill.js';
 
 const PARTS_OF_SPEECH = ['noun','verb','adjective','adverb','pronoun','preposition','conjunction','interjection'];
 
@@ -51,6 +53,7 @@ export async function render(container) {
                 <h2 style="margin:0">Word Lists</h2>
             </div>
             <div class="leaderboard-tabs" style="margin-bottom:0.75rem">${tabsHTML}</div>
+            <div id="exampleBackfill"></div>
             <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.75rem;flex-wrap:wrap">
                 <div style="position:relative">
                     <button id="sortBtn" class="btn btn-secondary btn-sm">📅 By Date ▾</button>
@@ -566,8 +569,8 @@ export async function render(container) {
         set("drawerIpa", data.ipa);
         set("drawerPos", data.part_of_speech);
         set("drawerEngDef", data.english_definition);
-        set("drawerChiDef", data.chinese_definition != null ? data.chinese_definition : null);
-        set("drawerExample", data.example_sentence);
+        set("drawerChiDef", sanitizeChinese(data.chinese_definition, data.word));
+        set("drawerExample", cleanExample(data.example_sentence));
         set("drawerSynonyms", data.synonyms);
         set("drawerAntonyms", data.antonyms);
         set("drawerQuotes", data.quotes);
@@ -580,8 +583,8 @@ export async function render(container) {
             ipa:                document.getElementById('drawerIpa').value.trim()      || null,
             part_of_speech:     document.getElementById('drawerPos').value             || null,
             english_definition: document.getElementById('drawerEngDef').value.trim()   || null,
-            chinese_definition: document.getElementById('drawerChiDef').value.trim()   || null,
-            example_sentence:   document.getElementById('drawerExample').value.trim()  || null,
+            chinese_definition: sanitizeChinese(document.getElementById('drawerChiDef').value, word),
+            example_sentence:   cleanExample(document.getElementById('drawerExample').value),
             synonyms:           document.getElementById('drawerSynonyms').value.trim() || null,
             antonyms:           document.getElementById('drawerAntonyms').value.trim() || null,
             quotes:             document.getElementById('drawerQuotes').value.trim()   || null,
@@ -646,6 +649,17 @@ export async function render(container) {
             return;
         }
 
+        const exampleRaw = document.getElementById('drawerExample').value.trim();
+        if (exampleRaw && !cleanExample(exampleRaw)) {
+            errEl.textContent = 'That example looks like a thesaurus list, not a sentence — please write a real example sentence or clear it.';
+            errEl.style.display = 'block';
+            return;
+        }
+        // Chinese-only on save (same rule as the learner drawer): strip
+        // any English so it cannot leak spelling-quiz answers.
+        document.getElementById('drawerChiDef').value =
+            sanitizeChinese(document.getElementById('drawerChiDef').value, word) || '';
+
         const btn = document.getElementById('drawerSaveBtn');
         btn.textContent = '…'; btn.disabled = true;
 
@@ -694,6 +708,8 @@ export async function render(container) {
         sec.style.display = open ? 'none' : 'block';
         document.getElementById('drawerMoreBtn').textContent = open ? 'More details ▾' : 'Less details ▴';
     });
+
+    mountExampleBackfill(document.getElementById('exampleBackfill'), { learners });
 
     await loadWords(activeLearner);
 }

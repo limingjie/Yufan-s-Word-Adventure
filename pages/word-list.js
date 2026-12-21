@@ -16,6 +16,7 @@ import { srsLabel, srsBadgeClass } from "../js/lib/srs.js";
 import { runAfterActivity } from "../js/lib/awards.js";
 import { celebrateEvents } from "../js/lib/celebrate.js";
 import { lookupWord, prefetchLookup, speakWord, playPronunciation, pronButtonsHtml, bindPronButtons, ldoceUrl } from "../js/lib/lookup.js";
+import { cleanExample, sanitizeChinese } from "../js/lib/sense.js";
 import { showLoading } from "../js/lib/loading.js";
 
 const PARTS_OF_SPEECH = [
@@ -829,8 +830,8 @@ export async function render(container) {
         set("drawerIpa", data.ipa);
         set("drawerPos", data.part_of_speech);
         set("drawerEngDef", data.english_definition);
-        set("drawerChiDef", data.chinese_definition != null ? zhOnly(data.chinese_definition) : null);
-        set("drawerExample", data.example_sentence);
+        set("drawerChiDef", sanitizeChinese(data.chinese_definition, data.word));
+        set("drawerExample", cleanExample(data.example_sentence));
         set("drawerSynonyms", data.synonyms);
         set("drawerAntonyms", data.antonyms);
         set("drawerQuotes", data.quotes);
@@ -870,8 +871,15 @@ export async function render(container) {
         // Mandatory fields: part of speech, definitions, Chinese.
         const posVal = document.getElementById("drawerPos").value;
         const engVal = document.getElementById("drawerEngDef").value.trim();
-        const chiVal = zhOnly(document.getElementById("drawerChiDef").value).trim();
+        const chiVal = sanitizeChinese(document.getElementById("drawerChiDef").value, word) || "";
         document.getElementById("drawerChiDef").value = chiVal;
+        const exampleRaw = document.getElementById("drawerExample").value.trim();
+        const exampleVal = cleanExample(exampleRaw);
+        if (exampleRaw && !exampleVal) {
+            errEl.textContent = "That example looks like a thesaurus list, not a sentence — please write a real example sentence or clear it.";
+            errEl.style.display = "block";
+            return;
+        }
         const missing = [];
         if (!posVal) missing.push("part of speech");
         if (!engVal) missing.push("a definition");
@@ -891,7 +899,7 @@ export async function render(container) {
             partOfSpeech: document.getElementById("drawerPos").value || null,
             englishDefinition: document.getElementById("drawerEngDef").value.trim() || null,
             chineseDefinition: document.getElementById("drawerChiDef").value.trim() || null,
-            exampleSentence: document.getElementById("drawerExample").value.trim() || null,
+            exampleSentence: exampleVal,
             synonyms: document.getElementById("drawerSynonyms").value.trim() || null,
             antonyms: document.getElementById("drawerAntonyms").value.trim() || null,
             quotes: document.getElementById("drawerQuotes").value.trim() || null,
@@ -1006,13 +1014,6 @@ export async function render(container) {
 
 
 
-
-// Keep only non-ASCII characters (Chinese chars + Chinese punctuation), dropping
-// any Latin letters/digits/ASCII punctuation. This stops English from leaking
-// into the Chinese field, which would give away spelling-quiz answers.
-function zhOnly(str) {
-    return String(str ?? "").replace(/[\x00-\x7F]/g, "");
-}
 
 function localYMD(d) {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;

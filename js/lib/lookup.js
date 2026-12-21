@@ -1,12 +1,27 @@
 import { getPronAccent } from "./prefs.js";
+import {
+    cleanChinese, cleanExample, chineseOverlap, isArchaicSense,
+    isFormOfDefinition, isThesaurusJunk, normalizePos, pickQuizDefinition,
+    sanitizeChinese,
+} from "./sense.js";
 // lookup.js — fast parallel word lookup shared by My Words + Parent Words.
 // Races freedictionaryapi (Wiktionary) + dictionaryapi.dev + MyMemory zh +
-// Wiktionary zh concurrently, merging fields progressively (first good value
-// wins, later sources only fill gaps). No API keys, no backend.
-// lookupWord(word, { onProgress, knownWords }) -> result; onProgress(snapshot)
-// fires as each source lands so the drawer fills in without waiting for all.
+// Wiktionary zh concurrently. Sense fields (POS / English definition /
+// Chinese / example / synonyms / antonyms / quotes) are taken ATOMICALLY
+// from ONE sense candidate of ONE source — never merged field-by-field
+// across sources or senses, which produced e.g. noun POS + adjective
+// definition + verb example for polysemes like "content". Non-sense
+// fields (IPA, audio, word forms for the chosen POS) still fill gaps
+// progressively. No API keys, no backend.
+// lookupWord(word, { onProgress, knownWords, preferredChinese,
+// preferredExample }) -> result; onProgress(snapshot) fires as each
+// source lands so the drawer fills in without waiting for all.
+// preferredChinese/Example (curated pack entry) bias sense choice so the
+// English side teaches the same sense as the curated Chinese/example.
 
-const CACHE_KEY = "lookupCache:v5"; // v5: Wiktionary/Wikimedia real-voice audio preferred; v4 dropped broken dictionaryapi.dev media URLs
+export { cleanChinese };
+
+const CACHE_KEY = "lookupCache:v6"; // v6: same-sense bundles (v5 cached mixed-sense fields); v5 Wiktionary/Wikimedia real-voice audio preferred
 const CACHE_TTL_MS = 7 * 24 * 3600 * 1000;
 const memCache = new Map();
 
@@ -208,19 +223,113 @@ export function prefetchPronunciation(word, lang = "en-US") {
 export const ldoceUrl = (word) =>
     `https://www.ldoceonline.com/dictionary/${encodeURIComponent(String(word || "").trim().toLowerCase().replace(/\s+/g, "-"))}`;
 
-// Chinese sanity: must contain CJK, not be the English word, not mostly Latin.
-export function cleanChinese(text, word) {
+// ── Same-sense candidates ───────────────────────────────────────────────
+// Each dictionary sense becomes one candidate carrying ONLY its own POS,
+// definition, Chinese translation, example, synonyms/antonyms and quotes.
+// Archaic/obsolete/dated and form-of senses are dropped here, thesaurus
+// junk examples and non-CJK Chinese never enter a candidate. The race
+// below applies the best candidate atomically (chooseSenseCandidate).
+
+function cleanDefinitionText(text) {
     if (!text) return null;
-    let s = String(text).trim();
-    const slash = s.indexOf("/");
-    if (slash >= 0 && /[\u4e00-\u9fff]/.test(s.slice(slash + 1))) s = s.slice(slash + 1).trim();
-    if (!/[\u4e00-\u9fff]/.test(s)) return null;
-    if (s.toLowerCase() === word.toLowerCase()) return null;
-    if (/發音|发音|音標|音标|幫助|帮助|國際|国际/.test(s) || s.length > 24) return null; // Wiktionary meta lines
-    const latin = (s.match(/[a-zA-Z]/g) || []).length;
-    const cjk = (s.match(/[\u4e00-\u9fff]/g) || []).length;
-    if (latin > cjk * 2) return null;
-    return s.replace(/[a-zA-Z]+/g, "").replace(/\s+/g, " ").trim() || null;
+    const s = String(text)
+        .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
+        .replace(/\[\[([^\]]+)\]\]/g, "$1")
+        .replace(/\{\{[^}]*\}\}/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    if (s.length < 4 || !/[A-Za-z]/.test(s)) return null;
+    if (isArchaicSense(s) || isFormOfDefinition(s) || isThesaurusJunk(s)) return null;
+    return s;
+}
+
+function cleanWordList(values, word, max) {
+    const seen = new Set();
+    for (const v of values ?? []) {
+        const s = String(typeof v === "string" ? v : (v?.word ?? v?.text ?? "")).trim();
+        if (!s || s.toLowerCase() === word || isThesaurusJunk(s) || s.length > 40) continue;
+        seen.add(s);
+        if (seen.size >= max) break;
+    }
+    return seen.size ? [...seen].join(", ") : null;
+}
+
+function firstCleanExample(examples) {
+    for (const ex of examples ?? []) {
+        const text = typeof ex === "string" ? ex : (ex?.text ?? ex?.example ?? ex?.sentence);
+        const clean = cleanExample(text);
+        if (clean) return clean;
+    }
+    return null;
+}
+
+function senseChinese(translations, word) {
+    for (const t of translations ?? []) {
+        const code = String(t?.language?.code ?? t?.languageCode ?? "").toLowerCase();
+        const name = String(t?.language?.name ?? t?.language ?? "").toLowerCase();
+        if (!code.startsWith("zh") && !code.startsWith("cmn")
+            && !name.includes("chinese") && !name.includes("mandarin")) continue;
+        const zh = cleanChinese(t?.word ?? t?.text ?? t?.translation, word);
+        if (zh) return zh;
+    }
+    return null;
+}
+
+function makeCandidate(base) {
+    const definition = cleanDefinitionText(base.definition);
+    if (!definition) return null;
+    const pos = normalizePos(base.partOfSpeech);
+    return {
+        source: base.source,
+        entryIndex: base.entryIndex ?? 0,
+        senseIndex: base.senseIndex ?? 0,
+        part_of_speech: pos,
+        definition,
+        english_definition: pos ? `(${pos}) ${definition}` : definition,
+        chinese_definition: base.chinese_definition ?? null,
+        example_sentence: base.example_sentence ?? null,
+        synonyms: base.synonyms ?? null,
+        antonyms: base.antonyms ?? null,
+        quotes: base.quotes ?? null,
+        word_forms: base.word_forms ?? null,
+    };
+}
+
+/**
+ * Score a sense candidate. A candidate whose Chinese matches the
+ * curated/preferred meaning wins outright (same sense as the pack);
+ * otherwise completeness (own Chinese, own example) beats raw source
+ * order, but only just — the primary sense stays primary unless a
+ * later sense is materially more complete. fallbackChinese (whole-word
+ * translation) aligning with a candidate's own Chinese is evidence that
+ * candidate is the translation's sense, so it is preferred too.
+ */
+export function scoreSenseCandidate(c, prefs = {}) {
+    let score = 0;
+    if (c.chinese_definition) score += 40;
+    if (c.example_sentence) score += 8;
+    if (c.synonyms) score += 3;
+    if (c.quotes) score += 1;
+    if (c.source === "dictionaryapi") score += 2; // cleaner glosses, no Chinese
+    score -= Math.min(18, (c.entryIndex || 0) * 6 + (c.senseIndex || 0) * 3);
+    if (c.definition.length > 160) score -= Math.min(8, (c.definition.length - 160) / 40);
+    if (prefs.preferredChinese && c.chinese_definition
+        && chineseOverlap(c.chinese_definition, prefs.preferredChinese)) score += 100;
+    if (prefs.preferredExample && c.example_sentence
+        && c.example_sentence === prefs.preferredExample) score += 50;
+    for (const fb of prefs.fallbackChinese ?? []) {
+        if (c.chinese_definition && chineseOverlap(c.chinese_definition, fb)) { score += 25; break; }
+    }
+    return score;
+}
+
+export function chooseSenseCandidate(candidates, prefs = {}) {
+    let best = null, bestScore = -Infinity;
+    for (const c of candidates ?? []) {
+        const s = scoreSenseCandidate(c, prefs);
+        if (s > bestScore) { best = c; bestScore = s; }
+    }
+    return best;
 }
 
 const FORM_SKIP = new Set(["archaic","obsolete","colloquial","nonstandard","dialectal","rare",
@@ -248,83 +357,86 @@ function extractForms(entry, word) {
     return Object.keys(forms).length ? forms : null;
 }
 
-function fromFreeDictionary(data, word) {
+// freedictionaryapi (Wiktionary): entries[] per POS, senses[] per meaning,
+// translations/examples/synonyms attached to the sense they belong to.
+export function fromFreeDictionary(data, word) {
     const entries = data?.entries ?? [];
-    const entry = entries[0];
-    if (!entry) return null;
-    const ps = entry.pronunciations ?? [];
-    const ukIpa = ps.find((p) => p.type === "ipa" && p.tags?.includes("Received Pronunciation"))?.text ?? null;
-    const usIpa = ps.find((p) => p.type === "ipa" && p.tags?.includes("General American"))?.text ?? null;
-    const baseIpa = ps.find((p) => p.type === "ipa")?.text ?? null;
-    const defs = [];
-    for (const e of entries) {
-        let n = 0;
-        for (const s of e.senses ?? []) {
-            if (!s.definition) continue;
-            defs.push(`${e.partOfSpeech ? `(${e.partOfSpeech}) ` : ""}${s.definition}`);
-            if (++n >= 2 || defs.length >= 8) break;
-        }
-        if (defs.length >= 8) break;
-    }
-    const collect = (key, max) => {
-        const seen = new Set();
-        for (const e of entries) for (const s of e.senses ?? []) for (const v of s[key] ?? []) {
-            seen.add(v); if (seen.size >= max) return [...seen].join(", ");
-        }
-        return seen.size ? [...seen].join(", ") : null;
-    };
-    const quotes = [];
-    for (const e of entries) for (const s of e.senses ?? []) for (const q of s.quotes ?? []) {
-        if (q.text && quotes.length < 4) quotes.push(q.reference ? `${q.text} — ${q.reference}` : q.text);
-    }
-    const zh = entry.senses?.[0]?.translations?.find((t) => t.language?.code?.startsWith("zh"))?.word;
-    return {
-        usIpa: usIpa ?? baseIpa, ukIpa: ukIpa ?? baseIpa,
-        part_of_speech: entry.partOfSpeech ?? null,
-        english_definition: defs.join("\n") || null,
-        chinese_definition: cleanChinese(zh, word),
-        example_sentence: entries.flatMap((e) => e.senses ?? []).reduce((f, s) => f ?? s.examples?.[0] ?? null, null),
-        synonyms: collect("synonyms", 12), antonyms: collect("antonyms", 8),
-        quotes: quotes.join("\n") || null, word_forms: extractForms(entry, word),
-    };
+    if (!entries.length) return null;
+    const candidates = [];
+    const formsByPos = {};
+    let usIpa = null, ukIpa = null, baseIpa = null;
+    entries.forEach((entry, entryIndex) => {
+        const ps = entry.pronunciations ?? [];
+        ukIpa ??= ps.find((p) => p.type === "ipa" && p.tags?.includes("Received Pronunciation"))?.text ?? null;
+        usIpa ??= ps.find((p) => p.type === "ipa" && p.tags?.includes("General American"))?.text ?? null;
+        baseIpa ??= ps.find((p) => p.type === "ipa")?.text ?? null;
+        const pos = normalizePos(entry.partOfSpeech);
+        const forms = extractForms(entry, word);
+        if (pos && forms && !formsByPos[pos]) formsByPos[pos] = forms;
+        (entry.senses ?? []).forEach((sense, senseIndex) => {
+            const tags = [...(sense.tags ?? []), ...(sense.labels ?? []), ...(sense.qualifiers ?? [])];
+            if (isArchaicSense(sense.definition, tags)) return;
+            const quotes = [];
+            for (const q of sense.quotes ?? []) {
+                const text = cleanExample(typeof q === "string" ? q : q?.text);
+                if (text && quotes.length < 2)
+                    quotes.push(q?.reference ? `${text} — ${q.reference}` : text);
+            }
+            const c = makeCandidate({
+                source: "freedictionary", entryIndex, senseIndex,
+                partOfSpeech: entry.partOfSpeech,
+                definition: sense.definition,
+                chinese_definition: senseChinese(sense.translations, word),
+                example_sentence: firstCleanExample(sense.examples),
+                synonyms: cleanWordList(sense.synonyms, word, 12),
+                antonyms: cleanWordList(sense.antonyms, word, 8),
+                quotes: quotes.join("\n") || null,
+                word_forms: forms,
+            });
+            if (c) candidates.push(c);
+        });
+    });
+    return { candidates, formsByPos, usIpa: usIpa ?? baseIpa, ukIpa: ukIpa ?? baseIpa };
 }
 
-function fromDictionaryApi(data) {
-    const entry = Array.isArray(data) ? data[0] : null;
-    if (!entry) return null;
-    const phonetics = entry.phonetics ?? [];
-    let usAudio = null, ukAudio = null, ipa = entry.phonetic ?? null;
-    for (const p of phonetics) {
-        if (p.text && !ipa) ipa = p.text;
-        if (!p.audio) continue;
-        const url = normalizeAudioUrl(p.audio);
-        if (isBrokenAudioUrl(url)) continue;
-        if (/-uk\.mp3|_uk_|_gb_|uk\.mp3/i.test(url)) ukAudio ??= url;
-        else if (/-us\.mp3|_us_|us\.mp3/i.test(url)) usAudio ??= url;
-        // -au / unmarked: not US — leave slot empty for probe/TTS.
-    }
-    const defs = [], syn = new Set(), ant = new Set();
-    let example = null;
-    for (const m of entry.meanings ?? []) {
-        let n = 0;
-        for (const d of m.definitions ?? []) {
-            if (d.definition && defs.length < 8 && n < 2) {
-                defs.push(`(${m.partOfSpeech}) ${d.definition}`); n++;
-            }
-            if (!example && d.example) example = d.example;
-            (d.synonyms ?? []).forEach((s) => syn.add(s));
-            (d.antonyms ?? []).forEach((s) => ant.add(s));
+// dictionaryapi.dev: entries[] (homographs) → meanings[] per POS →
+// definitions[] per sense. No Chinese; example/synonyms are per-definition
+// (meaning-level synonym lists are POS-wide, so they are not used — they
+// would mix senses).
+export function fromDictionaryApi(data, word) {
+    const entries = Array.isArray(data) ? data : [];
+    if (!entries.length) return null;
+    const candidates = [];
+    let usAudio = null, ukAudio = null, ipa = null;
+    let entryIndex = 0;
+    for (const entry of entries) {
+        ipa ??= entry.phonetic ?? null;
+        for (const p of entry.phonetics ?? []) {
+            if (p.text && !ipa) ipa = p.text;
+            if (!p.audio) continue;
+            const url = normalizeAudioUrl(p.audio);
+            if (isBrokenAudioUrl(url)) continue;
+            if (/-uk\.mp3|_uk_|_gb_|uk\.mp3/i.test(url)) ukAudio ??= url;
+            else if (/-us\.mp3|_us_|us\.mp3/i.test(url)) usAudio ??= url;
+            // -au / unmarked: not US — leave slot empty for probe/TTS.
         }
-        (m.synonyms ?? []).forEach((s) => syn.add(s));
-        (m.antonyms ?? []).forEach((s) => ant.add(s));
+        for (const meaning of entry.meanings ?? []) {
+            (meaning.definitions ?? []).forEach((d, senseIndex) => {
+                if (isArchaicSense(d.definition, d.tags)) return;
+                const c = makeCandidate({
+                    source: "dictionaryapi", entryIndex, senseIndex,
+                    partOfSpeech: meaning.partOfSpeech,
+                    definition: d.definition,
+                    example_sentence: cleanExample(d.example),
+                    synonyms: cleanWordList(d.synonyms, word, 12),
+                    antonyms: cleanWordList(d.antonyms, word, 8),
+                });
+                if (c) candidates.push(c);
+            });
+            entryIndex++;
+        }
     }
-    return {
-        usIpa: ipa, ukIpa: ipa, audio_url_us: usAudio, audio_url_uk: ukAudio,
-        part_of_speech: entry.meanings?.[0]?.partOfSpeech ?? null,
-        english_definition: defs.join("\n") || null, example_sentence: example,
-        synonyms: syn.size ? [...syn].slice(0, 12).join(", ") : null,
-        antonyms: ant.size ? [...ant].slice(0, 8).join(", ") : null,
-    };
+    return { candidates, formsByPos: {}, usIpa: ipa, ukIpa: ipa, audio_url_us: usAudio, audio_url_uk: ukAudio };
 }
 
 function cacheGet(word) {
@@ -350,42 +462,99 @@ function cacheSet(word, result) {
     } catch { /* quota/private mode: memory cache still works */ }
 }
 
-const FIELDS = ["usIpa","ukIpa","part_of_speech","english_definition","chinese_definition",
-    "example_sentence","synonyms","antonyms","quotes","word_forms","audio_url_us","audio_url_uk","audio_credit_us","audio_credit_uk"];
+// Non-sense fields fill gaps first-wins; sense fields never merge here.
+const NON_SENSE_FIELDS = ["usIpa", "ukIpa", "audio_url_us", "audio_url_uk",
+    "audio_credit_us", "audio_credit_uk"];
+const SENSE_FIELDS = ["part_of_speech", "english_definition", "chinese_definition",
+    "example_sentence", "synonyms", "antonyms", "quotes", "word_forms"];
 
 function mergeInto(result, part) {
     if (!part) return false;
     let changed = false;
-    for (const f of FIELDS)
+    for (const f of NON_SENSE_FIELDS)
         if (result[f] == null && part[f] != null) { result[f] = part[f]; changed = true; }
     return changed;
 }
 
-async function raceSources(word, result, emit) {
+// Apply one candidate's sense fields as a unit. Chinese falls back to a
+// whole-word translation only when the chosen sense has no translation
+// of its own; word forms fall back to the same-POS entry's forms.
+function applySenseBundle(result, candidate, fallbackChinese = [], formsByPos = {}) {
+    if (!candidate) return false;
+    const next = {
+        part_of_speech: candidate.part_of_speech,
+        english_definition: candidate.english_definition,
+        chinese_definition: candidate.chinese_definition ?? fallbackChinese[0] ?? null,
+        example_sentence: candidate.example_sentence,
+        synonyms: candidate.synonyms,
+        antonyms: candidate.antonyms,
+        quotes: candidate.quotes,
+        word_forms: candidate.word_forms
+            ?? (candidate.part_of_speech ? formsByPos[candidate.part_of_speech] : null)
+            ?? null,
+    };
+    let changed = false;
+    for (const f of SENSE_FIELDS)
+        if (JSON.stringify(result[f] ?? null) !== JSON.stringify(next[f] ?? null)) {
+            result[f] = next[f]; changed = true;
+        }
+    result.found = true;
+    return changed;
+}
+
+// Replace sense fields from a completed sub-result (lemma/compound),
+// keeping any existing Chinese only when the sub-result has none.
+function mergeSenseFrom(result, sub) {
+    for (const f of SENSE_FIELDS) {
+        if (f === "chinese_definition" && sub[f] == null) continue;
+        result[f] = sub[f] ?? null;
+    }
+    mergeInto(result, sub);
+}
+
+async function raceSources(word, result, emit, prefs = {}) {
     const enc = encodeURIComponent(word);
+    const candidates = [];
+    const fallbackChinese = [];
+    const formsByPos = {};
+    const refresh = () => {
+        const best = chooseSenseCandidate(candidates, { ...prefs, fallbackChinese });
+        let changed = false;
+        if (best) changed = applySenseBundle(result, best, fallbackChinese, formsByPos);
+        else if (fallbackChinese.length && result.chinese_definition == null) {
+            result.chinese_definition = fallbackChinese[0]; changed = true;
+        }
+        if (changed) emit();
+    };
+    const addParsed = (part) => {
+        if (!part) return;
+        candidates.push(...part.candidates);
+        Object.assign(formsByPos, part.formsByPos);
+        const changed = mergeInto(result, part);
+        refresh();
+        if (changed) emit();
+    };
+    const addFallbackZh = (zh) => {
+        if (zh && !fallbackChinese.includes(zh)) { fallbackChinese.push(zh); refresh(); }
+    };
     const jobs = [
         fetchJson(`https://freedictionaryapi.com/api/v1/entries/en/${enc}?translations=true`, 2500)
-            .then((d) => { const part = fromFreeDictionary(d, word);
-                if (mergeInto(result, part)) { if (part?.english_definition) result.found = true; emit(); } }),
+            .then((d) => addParsed(fromFreeDictionary(d, word))),
         fetchJson(`https://api.dictionaryapi.dev/api/v2/entries/en/${enc}`, 2500)
-            .then((d) => { const part = fromDictionaryApi(d);
-                if (mergeInto(result, part)) { if (part?.english_definition) result.found = true; emit(); } }),
+            .then((d) => addParsed(fromDictionaryApi(d, word))),
         fetchJson(`https://api.mymemory.translated.net/get?q=${enc}&langpair=en|zh-CN`, 2500)
-            .then((d) => {
-                const zh = cleanChinese(d?.responseData?.translatedText, word);
-                if (zh && mergeInto(result, { chinese_definition: zh })) emit();
-            }),
+            .then((d) => addFallbackZh(cleanChinese(d?.responseData?.translatedText, word))),
         fetchJson(`https://zh.wiktionary.org/w/api.php?action=query&prop=extracts&explaintext=1&format=json&origin=*&titles=${enc}`, 2500)
             .then((d) => {
                 const pages = Object.values(d?.query?.pages ?? {});
                 const text = pages[0]?.extract ?? "";
                 const line = text.split("\n").map((l) => l.trim())
                     .find((l) => /[\u4e00-\u9fff]/.test(l) && l.length <= 40 && !l.includes("=="));
-                const zh = cleanChinese(line, word);
-                if (zh && mergeInto(result, { chinese_definition: zh })) emit();
+                addFallbackZh(cleanChinese(line, word));
             }),
     ];
     await Promise.allSettled(jobs);
+    refresh();
 }
 
 async function suggestionsFor(word, knownWords) {
@@ -426,7 +595,7 @@ async function compoundVariant(word) {
     const parts = await Promise.all(variants.map(async (v) => {
         const d = await fetchJson(`https://freedictionaryapi.com/api/v1/entries/en/${encodeURIComponent(v)}?translations=true`, 2500);
         const part = fromFreeDictionary(d, v);
-        return part?.english_definition ? { variant: v, part } : null;
+        return part?.candidates.length ? { variant: v, part } : null;
     }));
     // Prefer the most balanced split (tick-tock over tic-ktock style hits).
     return parts.filter(Boolean)
@@ -446,25 +615,41 @@ export async function lookupWord(rawWord, opts = {}) {
             ? `${result.usIpa}$${result.ukIpa}` : (result.usIpa ?? result.ukIpa);
         opts.onProgress?.({ ...result });
     };
-    const cached = cacheGet(word);
+    const prefs = {
+        preferredChinese: cleanChinese(opts.preferredChinese, word)
+            ?? sanitizeChinese(opts.preferredChinese, word),
+        preferredExample: cleanExample(opts.preferredExample),
+    };
+    // Sense choice depends on the preferred meaning, so it is part of
+    // the cache key: a noun-sense bundle cached for one pack must not
+    // serve an adjective-sense pack entry for the same word.
+    const cacheKey = prefs.preferredChinese ? `${word}\n${prefs.preferredChinese}` : word;
+    const cached = cacheGet(cacheKey);
     if (cached) {
         Object.assign(result, structuredClone(cached), { fromCache: true, ms: Math.round(performance.now() - started) });
+        result.chinese_definition = sanitizeChinese(result.chinese_definition, word);
+        result.example_sentence = cleanExample(result.example_sentence);
         emit();
         return result;
     }
     const isPhrase = /\s/.test(word);
     const wiktJob = isPhrase ? null : Promise.all([
         resolveWiktionaryAudio(word, "US"), resolveWiktionaryAudio(word, "UK")]).catch(() => [null, null]);
-    await raceSources(word, result, emit);
+    await raceSources(word, result, emit, prefs);
     if (!result.found && isPhrase) {
-        // Phrase: translation already raced; add first-word dictionary as a hint.
+        // Phrase: translation already raced; add the first word's
+        // definition as a labelled hint only. The phrase's own POS is
+        // not the first word's POS, so part_of_speech stays unset for
+        // the learner/parent to choose rather than claiming a sense
+        // the Chinese translation may not share.
         const first = word.split(/\s+/)[0];
-        const hint = { ...result };
+        const hint = { ...result, found: false, chinese_definition: null,
+            part_of_speech: null, english_definition: null, example_sentence: null };
         await raceSources(first, hint, () => {});
         if (result.chinese_definition) result.found = true;
-        if (hint.english_definition) {
-            result.english_definition = `(${first}) ${hint.english_definition.split("\n")[0]}`;
-            result.part_of_speech = hint.part_of_speech;
+        const hintDef = pickQuizDefinition(hint.english_definition, hint.part_of_speech);
+        if (hintDef) {
+            result.english_definition = `(${first}) ${hintDef}`;
             result.found = true;
             emit();
         }
@@ -472,9 +657,9 @@ export async function lookupWord(rawWord, opts = {}) {
     if (!result.found && !isPhrase) {
         for (const base of lemmaCandidates(word)) {
             const sub = { ...result, found: false };
-            await raceSources(base, sub, () => {});
+            await raceSources(base, sub, () => {}, prefs);
             if (sub.found) {
-                mergeInto(result, sub);
+                mergeSenseFrom(result, sub);
                 result.found = true;
                 result.baseForm = base;
                 emit();
@@ -486,6 +671,10 @@ export async function lookupWord(rawWord, opts = {}) {
         const hit = await compoundVariant(word);
         if (hit) {
             mergeInto(result, hit.part);
+            applySenseBundle(result,
+                chooseSenseCandidate(hit.part.candidates, prefs),
+                result.chinese_definition ? [result.chinese_definition] : [],
+                hit.part.formsByPos);
             result.found = true;
             result.baseForm = hit.variant;
             emit();
@@ -510,7 +699,7 @@ export async function lookupWord(rawWord, opts = {}) {
     if (!result.found) result.suggestions = await suggestionsFor(word, opts.knownWords ?? []);
     result.ms = Math.round(performance.now() - started);
     emit();
-    if (result.found) cacheSet(word, { ...result, suggestions: [] });
+    if (result.found) cacheSet(cacheKey, { ...result, suggestions: [] });
     return result;
 }
 

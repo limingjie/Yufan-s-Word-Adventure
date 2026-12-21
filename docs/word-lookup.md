@@ -8,22 +8,51 @@ directly from the browser (CORS, no keys, no backend).
 
 ## How it works
 
-`lookupWord(word, { onProgress, knownWords })` races four sources concurrently
-(each AbortController-limited to 2.5 s) and merges fields progressively —
-first good value wins, later sources only fill gaps. `onProgress(snapshot)`
-fires as each source lands, so the drawer fills in without waiting for the
-slowest source:
+`lookupWord(word, { onProgress, knownWords, preferredChinese,
+preferredExample })` races four sources concurrently (each
+AbortController-limited to 2.5 s). `onProgress(snapshot)` fires as each
+source lands, so the drawer fills in without waiting for the slowest
+source:
 
-1. **freedictionaryapi.com** (Wiktionary): US/UK IPA, definitions (≤2 per POS,
-   ≤8 total, `(pos)`-prefixed), example, synonyms/antonyms, quotes, word
-   forms, built-in Chinese translation.
-2. **dictionaryapi.dev**: IPA, definitions/example/synonyms/antonyms. Its
+1. **freedictionaryapi.com** (Wiktionary): US/UK IPA, per-sense
+   definitions with that sense's Chinese translation, example,
+   synonyms/antonyms and quotes, word forms per POS entry.
+2. **dictionaryapi.dev**: IPA, per-definition example/synonyms/antonyms
+   (meaning-level synonym lists are POS-wide and are not used). Its
    `phonetics` audio URLs are dropped — its media host 404s them.
-3. **MyMemory** `en|zh-CN`: Chinese translation.
+3. **MyMemory** `en|zh-CN`: whole-word Chinese translation (fallback).
 4. **zh.wiktionary.org** extract: Chinese fallback line.
 
-- **Cache:** in-memory + `localStorage` (`lookupCache:v5`, 7-day TTL, capped
-  300 entries). Repeat lookups are instant. Typing pause (500 ms) or blur
+- **Same-sense bundles (atomic):** every dictionary sense becomes one
+  candidate carrying only its own POS, definition, Chinese, example,
+  synonyms/antonyms and quotes (`fromFreeDictionary` /
+  `fromDictionaryApi` in `lookup.js`, validation in pure
+  `js/lib/sense.js`). The best candidate is applied as a unit —
+  sense fields are never merged field-by-field across sources or
+  senses, which used to produce e.g. noun POS + adjective definition +
+  verb example for polysemes like *content/credit/integrity/absorb*.
+  `english_definition` is therefore the single chosen sense,
+  `(pos)`-prefixed. Scoring (`scoreSenseCandidate`): a candidate whose
+  Chinese matches `preferredChinese` (the curated pack meaning, passed
+  by Library add) wins outright, so the English side teaches the same
+  sense as the curated Chinese/example; otherwise completeness (own
+  Chinese, own example) beats raw source order, and a whole-word
+  fallback translation aligning with a candidate's own Chinese prefers
+  that candidate. Whole-word translation (MyMemory/zh.wiktionary) only
+  fills Chinese when the chosen sense has no translation of its own.
+  Non-sense fields (IPA, audio, word forms for the chosen POS) still
+  fill gaps progressively. Lemma/compound fallbacks replace the sense
+  bundle atomically too.
+- **Sense rejection:** archaic/obsolete/dated senses (tag or
+  `(archaic)`-style label) and form-of definitions ("Plural of …",
+  "Alternative form of …") are dropped; thesaurus-list examples
+  ("Near-synonym: …", "Holonyms: …", comma term lists) never become
+  the example sentence; Chinese candidates must be clean CJK (below).
+  Synthetic coverage: `node scripts/test-sense.mjs`.
+- **Cache:** in-memory + `localStorage` (`lookupCache:v6`, 7-day TTL, capped
+  300 entries; v6 purged v5's mixed-sense bundles). The preferred
+  Chinese meaning is part of the cache key, so a noun-sense bundle
+  cached for one pack cannot serve an adjective-sense pack entry. Repeat lookups are instant. Typing pause (500 ms) or blur
   prefetches into cache without touching the form; Enter / Look Up runs it.
 - **Stale guard:** each drawer keeps a lookup serial; editing the word or
   starting a newer lookup invalidates in-flight results, which are dropped.
@@ -42,7 +71,9 @@ slowest source:
   sounds-like) merged with local edit-distance ≤2 against known words;
   tapping a chip re-looks-up that spelling.
 - **Phrases:** multiword input races translation for the whole phrase plus a
-  first-word dictionary hint.
+  first-word dictionary hint, labelled `(firstword) definition`. The
+  phrase's POS is not claimed to be the first word's POS — it stays
+  unset for the learner/parent to choose.
 - **Pronunciation:** real-voice chain **Wiktionary/Wikimedia Commons →
   Google Dictionary gstatic → `speechSynthesis` TTS**. Wiktionary audio is
   resolved via OpenDictionary (`api.opendictionary.dev` v3, CORS `*`, no
@@ -64,10 +95,19 @@ slowest source:
   over the TTS fallback, and the chip stays disabled until playback ends.
   Longman (LDOCE) is an external reference link in the drawer only;
   its audio is never embedded (no reuse license).
-- **Chinese sanity:** must contain CJK, must not equal the English word or be
-  mostly Latin; `Traditional /Simplified` keeps the simplified part; Latin
-  fragments are stripped (spelling anti-cheat). The drawer additionally
-  strips ASCII on save.
+- **Chinese sanity (`js/lib/sense.js`):** lookup/import candidates
+  (`cleanChinese`) must be CJK with Chinese punctuation only — non-CJK
+  garbage (Latin/kana/hangul, mixed-script fragments, Wiktionary meta
+  lines) is rejected whole so another source can supply a clean
+  meaning; `Traditional /Simplified` keeps the simplified part and a
+  trailing parenthesised pinyin note is stripped. At save,
+  `sanitizeChinese` enforces Chinese-only in both drawers and in
+  `db.js` `addWord`/`updateWord` (the parent drawer previously had no
+  such check), and `cleanExample` turns thesaurus-junk examples into
+  no example. Import paths (`custom-packs.js` `normalizeEntries`, hence
+  community packs too) drop garbage Chinese/example fields to empty so
+  lookup fills them, and report the drop; Library add sanitizes curated
+  values the same way and passes them as the sense preference.
 - **Offline / failure:** every source failure is non-fatal; the form stays
   manually editable, and saving a not-found word still asks for confirmation.
 - **Dirty drawer:** closing with unsaved edits asks to confirm discard;

@@ -30,6 +30,14 @@ has fill-only preset buttons — Wife daily-life 8/16/80%, Son 15/30/90%,
 Friend starter 6/12/80%. Nothing changes until the parent presses
 Save goals.
 
+A learner with **no saved `learner_settings` row** (e.g. a newly joined
+learner) shows a warning in their Daily goals form — on both the active and
+collapsed-inactive cards — that the defaults (15 new / 30 older / 85% pass)
+are in effect, with a fill-only "Use suggested 6/12/80%" preset button;
+nothing saves until Save goals. `getLearnerSettingsMap` tags each entry
+`source: 'saved' | 'default-no-row' | 'default-error'`; the warning shows
+only for `default-no-row`, never on a read error.
+
 ## Weekly retention (measure-first)
 
 Below the learner cards, the dashboard shows **🧠 Weekly retention — last
@@ -50,3 +58,18 @@ order) from the Monday starting the window.
 
 This is measurement only (deferred #5a): **collect 2–4 weeks before changing
 rewards or targets**; the view itself changes no rewards, goals, or SRS.
+
+## Example backfill (Fix missing examples)
+
+Parent Words carries a collapsible **🧹 Fix missing examples** tool
+(`js/lib/example-backfill.js`, mounted above the word list) for repairing
+`example_sentence` in bulk: scan one learner or all learners (paginated
+`fetchAllRows`, stable `created_at`+`id` order — no 1000-row truncation),
+classify each example good / missing / junk (thesaurus text, bare word
+lists, copied synonyms/definition, placeholders; anything plausibly a real
+sentence counts as good and is never touched), then fill candidates with
+the shared `lookupWord()` — deduplicated by word across learners, batched
+(default 50), concurrency- and spacing-limited, failures skipped. The
+parent previews word / old → new with per-row checkboxes; Apply writes
+only ticked rows, each update guarded by the exact old value so a row
+changed since the scan is skipped rather than overwritten.

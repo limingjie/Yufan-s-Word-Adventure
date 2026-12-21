@@ -5,11 +5,12 @@
 
 import { supabase } from "./supabase.js";
 import { getCurrentUser } from "./auth.js";
-import { nextLevel, nextReviewDate, intervalDays } from "./lib/srs.js";
+import { nextLevel, nextReviewDate, intervalDays, selectReviewQueue, sortPrioritizedWords } from "./lib/srs.js?v=p0"; // cache-bust: new exports selectReviewQueue/sortPrioritizedWords
 import { computeSunlight } from "./lib/growth.js";
 import { computeCoins, itemCost, isOneOffItem } from "./lib/coins.js";
 import { computeBonusEarning, BONUS_EFFECTIVE_DATE } from "./lib/bonus.js";
 import { firstAttemptRetention, weeklyRetention, retentionWindowStart } from "./lib/questions.js";
+import { cleanExample, sanitizeChinese } from "./lib/sense.js";
 import {
     DEFAULT_LEARNER_SETTINGS,
     normalizeLearnerSettings,
@@ -97,10 +98,18 @@ export async function getLearnerSettings(userId) {
     return normalizeLearnerSettings(data);
 }
 
-/** Fetch all requested settings in one query for the parent dashboard. */
+/**
+ * Fetch all requested settings in one query for the parent dashboard.
+ * Each value carries a `source` so the dashboard can tell a saved row from
+ * silently-applied defaults: 'saved' | 'default-no-row' | 'default-error'.
+ * Only 'default-no-row' means the parent has never saved goals for that
+ * learner; on a read error we cannot claim that, hence 'default-error'.
+ */
 export async function getLearnerSettingsMap(userIds) {
     const ids = [...new Set(userIds || [])];
-    const settingsById = new Map(ids.map((id) => [id, { ...DEFAULT_LEARNER_SETTINGS }]));
+    const settingsById = new Map(
+        ids.map((id) => [id, { ...DEFAULT_LEARNER_SETTINGS, source: "default-no-row" }]),
+    );
     if (!ids.length) return settingsById;
 
     const { data, error } = await supabase
@@ -109,9 +118,12 @@ export async function getLearnerSettingsMap(userIds) {
         .in("user_id", ids);
     if (error) {
         console.error("Could not read learner settings; using defaults:", error);
+        for (const id of ids) settingsById.set(id, { ...DEFAULT_LEARNER_SETTINGS, source: "default-error" });
         return settingsById;
     }
-    for (const row of data || []) settingsById.set(row.user_id, normalizeLearnerSettings(row));
+    for (const row of data || []) {
+        settingsById.set(row.user_id, { ...normalizeLearnerSettings(row), source: "saved" });
+    }
     return settingsById;
 }
 
@@ -185,8 +197,11 @@ export async function addWord(wordData) {
             ipa: wordData.ipa || null,
             part_of_speech: wordData.partOfSpeech || null,
             english_definition: wordData.englishDefinition || null,
-            chinese_definition: wordData.chineseDefinition || null,
-            example_sentence: wordData.exampleSentence || null,
+            // Chinese-only + real-sentence example, enforced at save for
+            // every caller (drawers, library, imports): garbage becomes
+            // null rather than a stored spelling-quiz leak / junk clue.
+            chinese_definition: sanitizeChinese(wordData.chineseDefinition, wordData.word),
+            example_sentence: cleanExample(wordData.exampleSentence),
             category: wordData.category || "general",
             audio_url_uk: wordData.audioUrlUK || null,
             audio_url_us: wordData.audioUrlUS || null,
@@ -279,7 +294,12 @@ export async function getWord(wordId) {
  * Update word
  */
 export async function updateWord(wordId, updates) {
-    const { data, error } = await supabase.from("words").update(updates).eq("id", wordId).select().single();
+    const clean = { ...updates };
+    if ("chinese_definition" in clean)
+        clean.chinese_definition = sanitizeChinese(clean.chinese_definition, clean.word);
+    if ("example_sentence" in clean)
+        clean.example_sentence = cleanExample(clean.example_sentence);
+    const { data, error } = await supabase.from("words").update(clean).eq("id", wordId).select().single();
 
     if (error) throw error;
     return data;
@@ -355,13 +375,16 @@ export async function getWordsCount() {
 // ============================================================================
 
 /**
- * Get words due for review today.
+ * Get words due for review today, ordered by review priority
+ * (overdueDays x (1 + level/5), see js/lib/srs.js) so long-overdue
+ * high-level words are not starved by a level-0 backlog.
  *
  * scope:
  *   'all'   — all due words, today's new words first, capped at 30 (default)
- *   'new'   — only words created today that are due (uncapped)
- *   'curve' — only older due words (created before today), by memory curve,
- *             capped at the learner's older-word target
+ *   'new'   — only words created today (uncapped, due date ignored so the
+ *             mission stays retryable after a wrong answer)
+ *   'curve' — only older due words (created before today), capped at the
+ *             learner's older-word target
  */
 export async function getWordsForReviewToday(scope = "all", olderTarget = DEFAULT_LEARNER_SETTINGS.dailyOlderWords) {
     const user = await getCurrentUser();
@@ -376,49 +399,23 @@ export async function getWordsForReviewToday(scope = "all", olderTarget = DEFAUL
       id,
       word_id,
       review_level,
+      next_review_date,
       words!inner(*)
     `,
         )
         .eq("user_id", user.id);
 
-    // The daily new-word mission must remain retryable after a wrong answer:
-    // completeReview moves that word to tomorrow, but today's mission still
-    // needs it available for another attempt today.
     if (scope !== "new") query = query.lte("next_review_date", today);
 
-    const { data, error } = await query.order("review_level", { ascending: true });
+    // Paginated: an unpaginated select silently truncates at PostgREST's
+    // 1000-row cap. Stable order (due date + unique word_id) so pages
+    // cannot overlap or skip; final queue order is selectReviewQueue's.
+    const data = await fetchAllRows(
+        query.order("next_review_date", { ascending: true }).order("word_id", { ascending: true }),
+    );
 
-    if (error) throw error;
-
-    let active = (data || []).filter((row) => row.words?.deleted_at == null);
-
-    const isToday = (row) => localYMD(new Date(row.words.created_at)) === today;
-
-    if (scope === "new") {
-        // Today's freshly-added words, lowest level first. No cap.
-        return active.filter(isToday).sort((a, b) => a.review_level - b.review_level);
-    }
-
-    if (scope === "curve") {
-        // Older due words only, by memory curve (level ascending), capped by the mission goal.
-        return active
-            .filter((row) => !isToday(row))
-            .sort((a, b) => a.review_level - b.review_level)
-            .slice(0, olderTarget);
-    }
-
-    // 'all' is free review, not a mission; keep its independent 30-word cap.
-    // Priority within that cap:
-    // 1. New words (added today) first
-    // 2. Higher levels ascending
-    active.sort((a, b) => {
-        const aIsNew = isToday(a);
-        const bIsNew = isToday(b);
-        if (aIsNew !== bIsNew) return aIsNew ? -1 : 1;
-        return a.review_level - b.review_level;
-    });
-
-    return active.slice(0, 30);
+    const active = (data || []).filter((row) => row.words?.deleted_at == null);
+    return selectReviewQueue(active, { scope, today, olderTarget });
 }
 
 /**
@@ -1463,9 +1460,10 @@ export async function getMissionHistory(userId, days = 14, settings = DEFAULT_LE
 }
 
 /**
- * All active words annotated with SRS review_level + next_review_date, ordered
- * for quiz decks: (1) words added today, (2) due words by level ascending,
- * (3) the rest by next_review_date ascending.
+ * All active words annotated with SRS review_level + next_review_date,
+ * ordered for quiz decks: (1) words added today, (2) older due words —
+ * both by review priority (overdueDays x (1 + level/5), js/lib/srs.js) —
+ * then (3) future words by next_review_date ascending.
  */
 export async function getPrioritizedWords() {
     const user = await getCurrentUser();
@@ -1473,6 +1471,9 @@ export async function getPrioritizedWords() {
 
     const today = localYMD(new Date());
 
+    // Both fetches paginated with stable orders (timestamp/unique-id
+    // tie-breaks) so >1000-row learners are neither truncated nor
+    // page-overlapped.
     const [wordsData, scheduleData] = await Promise.all([
         fetchAllRows(
             supabase
@@ -1480,10 +1481,15 @@ export async function getPrioritizedWords() {
                 .select("*")
                 .eq("user_id", user.id)
                 .is("deleted_at", null)
-                .order("created_at", { ascending: false }),
+                .order("created_at", { ascending: false })
+                .order("id", { ascending: true }),
         ),
         fetchAllRows(
-            supabase.from("review_schedule").select("word_id, review_level, next_review_date").eq("user_id", user.id),
+            supabase
+                .from("review_schedule")
+                .select("word_id, review_level, next_review_date")
+                .eq("user_id", user.id)
+                .order("word_id", { ascending: true }),
         ),
     ]);
 
@@ -1493,21 +1499,7 @@ export async function getPrioritizedWords() {
         return { ...w, review_level: s?.review_level ?? 0, next_review_date: s?.next_review_date ?? today };
     });
 
-    const rank = (w) => {
-        if (localYMD(new Date(w.created_at)) === today) return 0; // added today
-        if (w.next_review_date <= today) return 1; // due
-        return 2; // future
-    };
-
-    words.sort((a, b) => {
-        const ra = rank(a),
-            rb = rank(b);
-        if (ra !== rb) return ra - rb;
-        if (ra === 2) return a.next_review_date < b.next_review_date ? -1 : 1;
-        return a.review_level - b.review_level;
-    });
-
-    return words;
+    return sortPrioritizedWords(words, today);
 }
 
 /**

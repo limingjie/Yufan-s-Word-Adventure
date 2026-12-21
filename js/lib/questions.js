@@ -1,3 +1,5 @@
+import { cleanExample, isThesaurusJunk } from './sense.js';
+
 // ============================================================================
 // Effective question planning — pure logic shared by quiz / drill / bonus round
 // ============================================================================
@@ -37,7 +39,7 @@ export function parseWordList(field) {
     return String(field || '')
         .split(/[,;\n]/)
         .map(s => s.trim())
-        .filter(Boolean);
+        .filter(s => s && !isThesaurusJunk(s)); // legacy "Near-synonym: x" is not an answer
 }
 
 export function hasCloze(word) {
@@ -46,7 +48,7 @@ export function hasCloze(word) {
 
 /** Example sentence with the target word (or a simple form) blanked out. */
 export function clozeSentence(word) {
-    const sentence = String(word?.example_sentence || '').trim();
+    const sentence = cleanExample(word?.example_sentence) || ''; // thesaurus junk is not a cloze sentence
     const target = String(word?.word || '').trim();
     if (!sentence || !target) return null;
     const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

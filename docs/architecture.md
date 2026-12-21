@@ -31,7 +31,8 @@
 │       ├── garden3d.js      — Three.js full-screen 3D voxel garden scene
 │       ├── missions.js      — daily mission descriptors + render (learner home & parent dashboard)
 │       ├── parent-stats.js  — parent-side learner stats: fetch, Sunlight/words sort, streak
-│       ├── lookup.js        — parallel dictionary race + pronunciation chain (Wiktionary→Google→TTS)
+│       ├── lookup.js        — parallel dictionary race (same-sense bundles) + pronunciation chain (Wiktionary→Google→TTS)
+│       ├── sense.js         — pure same-sense validation (Chinese/example/archaic) + quiz definition pick
 │       ├── topics.js        — built-in word library packs (57 packs, Canadian stages)
 │       ├── library-ui.js    — library grid/pick-words/My Packs + Community Lists UI
 │       ├── community-packs.js — custom_word_packs DB access + silent local→DB migration

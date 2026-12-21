@@ -188,6 +188,22 @@ function learnerCardInner(l, daily, settings, notice) {
     const olderId = `daily-older-${l.id}`;
     const passId = `daily-pass-${l.id}`;
     const preview = goalPreview(settings);
+    // Only a learner with no saved learner_settings row gets this warning:
+    // the defaults are silently in effect for them. A read error
+    // (source 'default-error') must not claim goals were never saved.
+    // The suggested button reuses the fill-only .goal-preset handler —
+    // nothing is saved until the parent presses Save goals.
+    const noSavedGoalsWarning = settings.source === 'default-no-row' ? `
+            <div role="note" style="background:#fff8e1;border:1px solid #f0d48a;border-radius:8px;padding:0.65rem 0.75rem;margin-bottom:0.75rem;font-size:0.82rem;color:#6b5410">
+                ⚠️ <strong>No saved goals yet</strong> — the defaults
+                (${settings.dailyNewWords} new / ${settings.dailyOlderWords} older / ${settings.missionPassPct}% pass)
+                are in effect for ${esc(l.display_name)}.
+                Suggested starter goals: <strong>6 new / 12 older / 80% pass</strong>.
+                <div style="margin-top:0.5rem">
+                    <button type="button" class="btn btn-secondary btn-sm goal-preset" data-new="6" data-older="12" data-pass="80">🧸 Use suggested 6/12/80%</button>
+                    <span style="margin-left:0.4rem">Fills the form only — press Save goals to apply.</span>
+                </div>
+            </div>` : '';
 
     return `
         <div style="display:flex;align-items:center;gap:0.75rem;margin-bottom:1rem">
@@ -208,6 +224,7 @@ function learnerCardInner(l, daily, settings, notice) {
         ${renderMissionList(missions, { readOnly: true })}
         <form class="daily-goals-form" data-id="${l.id}" style="margin-top:1rem;padding:1rem;border:1px solid #e8e8e8;border-radius:12px">
             <h4 style="margin:0 0 0.75rem">Daily goals</h4>
+            ${noSavedGoalsWarning}
             <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:0.65rem">
                 <label for="${newId}" style="display:grid;gap:0.3rem;font-size:0.82rem;color:#555">
                     New words/day

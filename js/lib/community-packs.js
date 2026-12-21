@@ -107,10 +107,10 @@ export async function setPackShared(dbId, isShared) {
 export async function enrichCommunityPack(pack, enriched) {
     if (!pack?.dbId || !pack.mine) return;
     const byWord = new Map(enriched.map(([w, zh, ex]) => [w.toLowerCase(), [zh, ex]]));
-    const words = pack.words.map(([w, zh, ex]) => {
+    const words = normalizeEntries(pack.words.map(([w, zh, ex]) => {
         const hit = byWord.get(w.toLowerCase());
         return hit ? [w, zh || hit[0] || "", ex || hit[1] || ""] : [w, zh, ex];
-    });
+    }), MAX_DB_PACK_WORDS).words;
     const { error } = await supabase.from("custom_word_packs")
         .update({ words, updated_at: new Date().toISOString() }).eq("id", pack.dbId);
     if (error) throw error;

@@ -23,6 +23,18 @@ Wrong answer:   level = 0, next_review_date = tomorrow
 "Due today" = `next_review_date <= CURRENT_DATE`
 "Mastered" = `review_level >= 4`
 
+**Queue ordering (anti-starvation).** Due words are ordered by priority
+score `overdueDays x (1 + level/5)` (`js/lib/srs.js`
+`selectReviewQueue`/`sortPrioritizedWords`, pure + unit-tested in
+`tests/srs-queue.test.mjs`), not level-ascending — a level-5 word 16 days
+overdue (score 32) outranks a level-0 word 30 days overdue (score 30), so
+high-level words are not starved by a level-0 backlog. Tie-breaks: overdue
+days desc, level desc, due date asc, created asc, word_id asc (total order,
+deterministic). Scopes unchanged: `'new'` today-only uncapped, `'curve'`
+older due capped at the older-word target, `'all'` today-first capped at
+30. Both queue fetches paginate (`fetchAllRows`, stable order) past
+PostgREST's 1000-row cap.
+
 **What advances the ladder.** Reaching mastery takes ~4 correct reviews over
 ~25 days, so most retention work is re-practising *older* words. A flashcard
 review (`completeReview`) always advances the ladder. Meaning/spelling quizzes
@@ -76,7 +88,7 @@ Every review and quiz session shows a **live accuracy rate** in the in-session h
 ### Meaning Quiz
 - Show the word
 - 4 options: 1 correct + 3 random distractors from word list
-- Option text = **single best definition** via `pickBestDef()`: picks the longest line from `english_definition`, strips the leading "(pos) " tag — prevents the full multi-definition dump from making the answer obvious
+- Option text = **shortest clean POS-matching definition** via `pickQuizDefinition()` (`js/lib/sense.js`): among lines in `english_definition` whose "(pos)" tag matches the word's part of speech (untagged next, other POS last; archaic/obsolete and thesaurus-junk lines skipped), picks the shortest and strips the tag. Correct and distractor options use the identical pick — the old longest-line pick made the correct option systematically the longest, a length cue. Each option's Chinese hint is sanitized (`sanitizeChinese`) so legacy garbage never shows.
 - If word list < 4 words, pad with hardcoded common words
 - Each option carries the Chinese meaning of **its own** word (`buildOptions` adds `chinese` per option), shown as a hidden `.opt-chi` line under each option button.
 - **Two paid hint buttons, each costs 1 coin:**
@@ -86,7 +98,7 @@ Every review and quiz session shows a **live accuracy rate** in the in-session h
 
 ### Spelling Quiz
 
-- Prompt shows **part of speech + English definition(s) + Chinese meaning** (all three)
+- Prompt shows **part of speech + one English definition + Chinese meaning**: the same shortest clean POS-matching definition as the meaning quiz (`pickQuizDefinition`), not a multi-sense dump that can contradict the Chinese; Chinese is sanitized on display
 - Input is **one box per letter** (so the word length is visible by default). Editable boxes accept a single letter each and auto-advance; non-letter characters (spaces, hyphens, apostrophes…) render as **pre-revealed** static cells
 - **Hint (cost 1 🪙):** "💡 First & last letter" reveals and locks the first and last letter boxes
 - Compare case-insensitive, trimmed (reconstructed from the boxes)

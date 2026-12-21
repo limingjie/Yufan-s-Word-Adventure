@@ -18,6 +18,7 @@ import {
     migrateLocalPacks, dismissMigration, MAX_DB_PACK_WORDS, autoMigrateInBackground,
 } from "./community-packs.js";
 import { lookupWord, pronButtonsHtml, bindPronButtons } from "./lookup.js";
+import { cleanChinese, cleanExample } from "./sense.js";
 
 export const escHtml = (t) =>
     String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -329,17 +330,23 @@ export async function mountWordLibrary(root, { user, settings, daily }) {
                 while (cursor < entries.length) {
                     const i = cursor++;
                     const [word, zh, example] = entries[i];
-                    let fill = { chineseDefinition: zh || null, exampleSentence: example || null };
+                    // Curated Chinese/example win only when clean; garbage
+                    // drops out so lookup fills it. Clean curated values
+                    // also steer lookup to the same sense, so the English
+                    // definition/POS teach what the Chinese/example teach.
+                    const curatedZh = cleanChinese(zh, word);
+                    const curatedExample = cleanExample(example);
+                    let fill = { chineseDefinition: curatedZh, exampleSentence: curatedExample };
                     // Always look up: curated packs carry Chinese + example
                     // only, so English meaning/IPA/POS/audio come from the
-                    // lookup. Curated Chinese/example always win.
+                    // lookup. Clean curated Chinese/example win.
                     {
                         if (msg) msg.textContent = `Looking up meanings… ${i + 1}/${entries.length}`;
                         try {
-                            const hit = await lookupWord(word);
+                            const hit = await lookupWord(word, { preferredChinese: curatedZh, preferredExample: curatedExample });
                             fill = {
-                                chineseDefinition: zh || hit.chinese_definition || null,
-                                exampleSentence: example || hit.example_sentence || null,
+                                chineseDefinition: curatedZh || hit.chinese_definition || null,
+                                exampleSentence: curatedExample || hit.example_sentence || null,
                                 englishDefinition: hit.english_definition || null,
                                 partOfSpeech: hit.part_of_speech || null,
                                 ipa: hit.ipa || null,

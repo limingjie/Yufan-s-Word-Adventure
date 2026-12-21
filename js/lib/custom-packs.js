@@ -5,7 +5,12 @@
 // built-in packs in topics.js:
 // { id, icon, name, zh, group:"community", level, source, custom:true,
 //   words: [[word, chinese, example], ...] } — chinese/example may be
-// "" and are filled by lookup when the word is added.
+// "" and are filled by lookup when the word is added. Garbage Chinese
+// (no CJK / mixed script) and thesaurus-junk examples are dropped to
+// "" here so lookup fills a same-sense value instead of the pack
+// winning with junk (see sense.js).
+
+import { cleanChinese, cleanExample } from "./sense.js";
 
 export const CUSTOM_PACK_GROUP = { id: "community", name: "Community Lists", icon: "👥" };
 export const MAX_CUSTOM_PACK_WORDS = 200;
@@ -18,6 +23,7 @@ export function normalizeEntries(rawWords, maxWords = MAX_CUSTOM_PACK_WORDS) {
     const seen = new Set();
     const words = [];
     const errors = [];
+    let droppedFields = 0;
     for (const raw of rawWords || []) {
         const parts = Array.isArray(raw)
             ? raw
@@ -29,9 +35,14 @@ export function normalizeEntries(rawWords, maxWords = MAX_CUSTOM_PACK_WORDS) {
         const key = word.toLowerCase();
         if (seen.has(key)) continue;
         seen.add(key);
-        words.push([word, clean(parts[1], 120), clean(parts[2], 300)]);
+        const zh = cleanChinese(clean(parts[1], 120), word) || "";
+        const example = cleanExample(clean(parts[2], 300)) || "";
+        if ((parts[1] && !zh) || (parts[2] && !example)) droppedFields++;
+        words.push([word, zh, example]);
         if (words.length >= maxWords) break;
     }
+    if (droppedFields) errors.push(
+        `${droppedFields} Chinese/example field${droppedFields === 1 ? "" : "s"} looked like garbage and will be looked up instead.`);
     return { words, errors };
 }
 
@@ -189,10 +200,10 @@ export function enrichCustomPackEntries(userId, packId, enriched) {
     const pack = packs.find((p) => p.id === packId);
     if (!pack) return;
     const byWord = new Map(enriched.map(([w, zh, ex]) => [w.toLowerCase(), [zh, ex]]));
-    pack.words = pack.words.map(([w, zh, ex]) => {
+    pack.words = normalizeEntries(pack.words.map(([w, zh, ex]) => {
         const hit = byWord.get(w.toLowerCase());
         return hit ? [w, zh || hit[0] || "", ex || hit[1] || ""] : [w, zh, ex];
-    });
+    })).words;
     saveCustomPacks(userId, packs);
 }
 

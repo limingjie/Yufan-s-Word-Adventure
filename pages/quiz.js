@@ -11,6 +11,7 @@ import {
 import { runAfterActivity } from "../js/lib/awards.js";
 import { celebrateEvents, comboPopup } from "../js/lib/celebrate.js";
 import { playPronunciation, pronButtonsHtml, bindPronButtons } from "../js/lib/lookup.js";
+import { cleanExample, pickQuizDefinition, sanitizeChinese } from "../js/lib/sense.js";
 import { mountSayIt } from "../js/lib/sayit.js";
 import { DEFAULT_LEARNER_SETTINGS, missionThreshold } from "../js/lib/missions.js";
 import {
@@ -381,24 +382,21 @@ export async function startMeaning(container, allWords, opts = {}) {
     renderQ();
 }
 
-// Pick the single longest definition line and strip the leading (pos) tag.
-// Longer lines are more specific — harder to guess from word alone.
-function pickBestDef(text) {
-    if (!text) return null;
-    const lines = text.split("\n").filter(Boolean);
-    const longest = lines.reduce((a, b) => (b.length > a.length ? b : a), "");
-    return longest.replace(/^\([^)]+\)\s*/, "") || null;
-}
+// Option text is the shortest clean definition matching the word's own
+// part of speech (sense.js pickQuizDefinition). The old longest-line
+// pick made the correct option systematically the longest — a length
+// cue. Correct and distractor options use the identical pick, and each
+// option's Chinese is sanitized so legacy garbage never shows as a hint.
 
 function buildOptions(word, allWords) {
     // Each option carries the Chinese meaning of ITS OWN word, so the "Reveal
     // Chinese Meanings" hint can annotate every option, not just the question.
-    const correctText = pickBestDef(word.english_definition) || word.word;
-    const correct = { id: word.id, text: correctText, chinese: word.chinese_definition || null };
+    const correctText = pickQuizDefinition(word.english_definition, word.part_of_speech) || word.word;
+    const correct = { id: word.id, text: correctText, chinese: sanitizeChinese(word.chinese_definition, word.word) };
     const distractors = shuffle(
         allWords
             .filter((w) => w.id !== word.id && w.english_definition)
-            .map((w) => ({ id: w.id, text: pickBestDef(w.english_definition), chinese: w.chinese_definition || null }))
+            .map((w) => ({ id: w.id, text: pickQuizDefinition(w.english_definition, w.part_of_speech), chinese: sanitizeChinese(w.chinese_definition, w.word) }))
             .filter((w) => w.text),
     ).slice(0, 3);
 
@@ -615,17 +613,16 @@ function spellingClueHtml(word) {
     if (word.part_of_speech) {
         parts.push(`<p style="color:#888;font-style:italic;margin:0 0 0.35rem">${esc(word.part_of_speech)}</p>`);
     }
-    const engLines = (word.english_definition || "").split("\n").filter(Boolean);
-    if (engLines.length) {
-        const body =
-            engLines.length === 1
-                ? `<p style="font-size:1.05rem;font-weight:600;margin:0 0 0.35rem">${esc(engLines[0])}</p>`
-                : `<ol style="margin:0 0 0.35rem 1.25rem;padding:0;font-size:0.95rem;font-weight:500">${engLines.map((l) => `<li>${esc(l)}</li>`).join("")}</ol>`;
-        parts.push(body);
+    // One definition — the same POS-matching sense the meaning quiz
+    // uses — not a multi-sense dump that can contradict the Chinese.
+    const def = pickQuizDefinition(word.english_definition, word.part_of_speech);
+    if (def) {
+        parts.push(`<p style="font-size:1.05rem;font-weight:600;margin:0 0 0.35rem">${esc(def)}</p>`);
     }
-    if (word.chinese_definition) {
+    const zh = sanitizeChinese(word.chinese_definition, word.word);
+    if (zh) {
         parts.push(
-            `<p style="font-size:1.1rem;font-weight:600;margin:0 0 0.5rem">🇨🇳 ${esc(word.chinese_definition)}</p>`,
+            `<p style="font-size:1.1rem;font-weight:600;margin:0 0 0.5rem">🇨🇳 ${esc(zh)}</p>`,
         );
     }
     return parts.join("") || '<p style="margin-bottom:0.5rem">Spell this word</p>';
@@ -849,7 +846,7 @@ export async function startMixed(container, allWords, opts = {}) {
                         <button id="playBtn" class="btn btn-secondary" type="button">🔊 Hear it</button>
                         <button id="slowBtn" class="btn btn-secondary" type="button">🐢 Slow</button>
                     </div><div style="margin:0.35rem 0">${pronButtonsHtml(w)}</div>
-                    ${w.example_sentence ? `<p style="color:#555;font-style:italic">"${esc(w.example_sentence)}"</p>
+                    ${cleanExample(w.example_sentence) ? `<p style="color:#555;font-style:italic">"${esc(cleanExample(w.example_sentence))}"</p>
                     <div style="display:flex;gap:0.5rem;justify-content:center;margin:0.5rem 0">
                         <button id="sayTargetWord" class="btn btn-primary btn-sm" type="button">Say the word</button>
                         <button id="sayTargetSentence" class="btn btn-secondary btn-sm" type="button">Say the sentence</button>
@@ -868,7 +865,7 @@ export async function startMixed(container, allWords, opts = {}) {
         mountSayIt(document.getElementById("sayItTrial"), () => sayTarget);
         const tw = document.getElementById("sayTargetWord"), ts = document.getElementById("sayTargetSentence");
         tw?.addEventListener("click", () => { sayTarget = w.word; tw.className = "btn btn-primary btn-sm"; ts.className = "btn btn-secondary btn-sm"; });
-        ts?.addEventListener("click", () => { sayTarget = w.example_sentence; ts.className = "btn btn-primary btn-sm"; tw.className = "btn btn-secondary btn-sm"; tts(w.example_sentence, 0.8); });
+        ts?.addEventListener("click", () => { sayTarget = cleanExample(w.example_sentence); ts.className = "btn btn-primary btn-sm"; tw.className = "btn btn-secondary btn-sm"; tts(sayTarget, 0.8); });
         let answered = false;
         const rate = ok => {
             if (answered) return;
@@ -901,7 +898,7 @@ export async function startMixed(container, allWords, opts = {}) {
                 typeQuestion(item, `
                     <p style="color:#666;text-align:center">Fill in the missing word:</p>
                     <p style="font-size:1.15rem;text-align:center;margin:0.75rem 0">"${esc(sentence)}"</p>
-                    ${w.chinese_definition ? `<p style="text-align:center;color:#888">🇨🇳 ${esc(w.chinese_definition)}</p>` : ""}`);
+                    ${sanitizeChinese(w.chinese_definition, w.word) ? `<p style="text-align:center;color:#888">🇨🇳 ${esc(sanitizeChinese(w.chinese_definition, w.word))}</p>` : ""}`);
                 break;
             }
             case "synonym": {
