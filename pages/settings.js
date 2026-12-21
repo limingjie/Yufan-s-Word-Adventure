@@ -1,6 +1,9 @@
 import { supabase } from '../js/supabase.js';
 import { getCurrentUser, getCurrentProfile, setPassword } from '../js/auth.js';
 
+const EYE_SVG = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>`;
+const EYE_OFF_SVG = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4l16 16"/><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c6 0 9.5 6 9.5 6a17.6 17.6 0 0 1-2.7 3.1M6.6 8A16.9 16.9 0 0 0 2.5 12S6 18 12 18c1.2 0 2.3-.3 3.3-.7"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>`;
+
 export async function render(container) {
     container.innerHTML = `<div class="empty-state"><div class="empty-icon">⏳</div><p>Loading…</p></div>`;
 
@@ -53,7 +56,7 @@ export async function render(container) {
                             <input type="password" id="newPassword" autocomplete="new-password"
                                    minlength="8" required placeholder="At least 8 characters">
                             <button type="button" class="password-toggle" data-toggle="newPassword"
-                                    aria-label="Show new password" aria-pressed="false">👁️</button>
+                                    aria-label="Show password" aria-pressed="false">${EYE_SVG}</button>
                         </div>
                     </div>
                     <div class="form-group">
@@ -62,7 +65,7 @@ export async function render(container) {
                             <input type="password" id="confirmPassword" autocomplete="new-password"
                                    minlength="8" required placeholder="Type it again">
                             <button type="button" class="password-toggle" data-toggle="confirmPassword"
-                                    aria-label="Show confirm password" aria-pressed="false">👁️</button>
+                                    aria-label="Show password" aria-pressed="false">${EYE_SVG}</button>
                         </div>
                     </div>
                     <button id="savePasswordBtn" type="submit" class="btn btn-primary">Set Password</button>
@@ -120,7 +123,7 @@ export async function render(container) {
             const input = document.getElementById(btn.dataset.toggle);
             const show = input.type === 'password';
             input.type = show ? 'text' : 'password';
-            btn.textContent = show ? '🙈' : '👁️';
+            btn.innerHTML = show ? EYE_OFF_SVG : EYE_SVG;
             btn.setAttribute('aria-pressed', String(show));
             btn.setAttribute('aria-label', `${show ? 'Hide' : 'Show'} password`);
             input.focus();
