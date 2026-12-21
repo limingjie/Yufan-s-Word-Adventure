@@ -907,20 +907,22 @@ export async function removeGardenItem(id) {
 let gardenPurchaseQueue = Promise.resolve();
 
 /** Buy a shop item. Re-checks balance before inserting. Returns new balance. */
-export async function buyGardenItem(itemCode) {
-    const purchase = gardenPurchaseQueue.catch(() => {}).then(() => buyGardenItemsNow(itemCode, 1));
+export async function buyGardenItem(itemCode, metadata = {}) {
+    const purchase = gardenPurchaseQueue.catch(() => {}).then(() => buyGardenItemsNow(itemCode, 1, metadata));
     gardenPurchaseQueue = purchase.catch(() => {});
     return purchase;
 }
 
-/** Buy several instances in one validated purchase. Returns all inserted ids. */
-export async function buyGardenItems(itemCode, quantity) {
-    const purchase = gardenPurchaseQueue.catch(() => {}).then(() => buyGardenItemsNow(itemCode, quantity));
+/** Buy several instances in one validated purchase. Returns all inserted ids.
+ *  metadata.paint (optional) is stored on each row — the glitter bun keeps
+ *  its chosen colour/style there; no schema change. */
+export async function buyGardenItems(itemCode, quantity, metadata = {}) {
+    const purchase = gardenPurchaseQueue.catch(() => {}).then(() => buyGardenItemsNow(itemCode, quantity, metadata));
     gardenPurchaseQueue = purchase.catch(() => {});
     return purchase;
 }
 
-async function buyGardenItemsNow(itemCode, quantity) {
+async function buyGardenItemsNow(itemCode, quantity, metadata = {}) {
     const user = await getCurrentUser();
     if (!user) throw new Error("Not authenticated");
 
@@ -945,9 +947,14 @@ async function buyGardenItemsNow(itemCode, quantity) {
         if ((existing || []).length) throw new Error("Already owned");
     }
 
+    const paint = typeof metadata?.paint === "string" && metadata.paint ? metadata.paint.slice(0, 64) : null;
     const { data, error } = await supabase
         .from("garden_items")
-        .insert(Array.from({ length: count }, () => ({ user_id: user.id, item_code: itemCode })))
+        .insert(Array.from({ length: count }, () => ({
+            user_id: user.id,
+            item_code: itemCode,
+            ...(paint ? { paint } : {}),
+        })))
         .select("id");
     if (error) throw error;
 

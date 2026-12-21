@@ -79,7 +79,7 @@ parallel to the road.
 
 ## Placeable playset — Arrange mode
 
-The **Road / Trail / Sidewalk / Highway / Rail / Monorail Track / Monorail Bridge / Level-Crossing / 4-Way Roundabout / Fence / Runway Block / Ocean Block / Beach Block / Parking Lot / Road Bridge / Rail Bridge / Crosswalk Overlay / Transit Station / Monorail Station / Control Tower / Airport Terminal / Gas Station / Restaurant / Supermarket / School with Playground / Ferry Terminal / Basketball Court / City Hall / Church / Museum / Store / Library / Parkade / Street Label / Castle / Apartment Building / Mountain / Slide / Swing Set / Seesaw / Sandbox / Climbing Frame / Merry-Go-Round / Pendulum Ride / Roller Coaster / Car / Bike / Bus / Double-Decker Bus / Train / Monorail Train / Train Car / Private Jet / Boat / Ferry / Pedestrian** shop items are dragged
+The **Road / Trail / Sidewalk / Highway / Rail / Monorail Track / Monorail Bridge / Level-Crossing / 4-Way Roundabout / Fence / Runway Block / Ocean Block / Beach Block / Parking Lot / Road Bridge / Rail Bridge / Crosswalk Overlay / Transit Station / Monorail Station / Control Tower / Airport Terminal / Gas Station / Restaurant / Supermarket / School with Playground / Ferry Terminal / Basketball Court / City Hall / Church / Museum / Store / Library / Parkade / Street Label / Castle / Apartment Building / Mountain / Slide / Swing Set / Seesaw / Sandbox / Climbing Frame / Merry-Go-Round / Pendulum Ride / Roller Coaster / Car / Bike / Bus / Double-Decker Bus / Ice Cream Truck / Train / Monorail Train / Train Car / Private Jet / Boat / Ferry / Pedestrian** shop items are dragged
 onto chosen blocks:
 - Playground pieces occupy one grass block and use bright, soft rounded pastel models (slide, A-frame swings with swinging seats, rocking seesaw, sandbox, climbing dome, carousel with chubby horses, pendulum gondola, pink oval roller coaster). The pendulum ride is a compact background landmark. The **roller coaster is a big 4×3 ride** (3×4 rotated, 180 coins): station platform with striped canopy, chain lift hill, steep drop, vertical loop and banked turn on instanced ties/supports, with a 3-car train (riders, hands up) running continuously — slow on the lift, fast through the valley/loop, easing into the station — plus night chase lights. New placement/move/rotation needs the whole footprint clear; a coaster placed before the footprint existed is grandfathered (renders and runs even if its new cells hold plants/items, nothing is evicted).
 - **🛒 Shop → buy** a placeable → it lands in the **tray** (now a **top sheet**,
@@ -120,11 +120,14 @@ onto chosen blocks:
   freely. Pedestrians can be placed on grass, Sidewalks, or Trails. Walker speeds vary by
   species, with faster paces for pedestrians and nimble animals and slower paces for heavier
   animals.
-- **Vehicles are soft rounded pastel 3D models** (`buildCar`/`buildBike`/`buildBus`/`buildTrain`/`buildMonorailTrain`/`buildBoat`/`buildFerry`/`buildTrainCar`/`buildPrivateJet` — chunky rounded bodies, big wheels, cute faces with eyes/cheeks, shared geometries only, `castShadow` on main volumes only —
+- **Vehicles are soft rounded pastel 3D models** (`buildCar`/`buildBike`/`buildBus`/`buildIceCreamTruck`/`buildTrain`/`buildMonorailTrain`/`buildBoat`/`buildFerry`/`buildTrainCar`/`buildPrivateJet` — chunky rounded bodies, big wheels, cute faces with eyes/cheeks, shared geometries only, `castShadow` on main volumes only —
   no external assets) that **drive the connected network**: cars and the blue bus follow
   **road+crossing** cells, trains/train cars **rail+crossing** cells, monorail trains **monorail+monorail-bridge** cells (`carries()` predicate;
-  `trackNeighbours` = graph edges). The double-decker bus follows the same road
-  network and station rules as a standard bus. The private jet chooses a valid departure
+  `trackNeighbours` = graph edges). The double-decker bus and the **ice cream truck** (70 coins, Attractions — pink/cream
+  serving truck with striped awning, menu board, driver and a giant cone with cherry
+  on the roof, night-glowing sign/window) follow the same road network, keep-right,
+  queue, signal/crossing and station-dwell rules as a standard bus. Its shop
+  thumbnail renders the real model via `buildVehicleModel`. The private jet chooses a valid departure
   runway and an arrival runway/direction, rolls down the runway, climbs into a
   smooth cubic flight path, then aligns to final approach and rolls out on landing;
   short/broken runways leave it parked. Ground vehicles **turn to face travel** and **arc through
@@ -232,10 +235,19 @@ onto chosen blocks:
   their natural sound on a per-critter cooldown (bees buzz, birds tweet,
   butterflies silent).
 - **Squishies** (`js/lib/squishies.js` models, `cat: "squishies"` in the shop):
-  twelve soft rounded placeables — Strawberry/Peach (1×1, 15🪙),
+  thirteen soft rounded placeables — Strawberry/Peach (1×1, 15🪙),
   Frog/Bunny/Donut (1×1, 20🪙), Cat Paw with bow (1×1, 25🪙), Boba Tea and
   Cake Slice (2×2, 60/70🪙), Toast Loaf (4×2, 120🪙), Butter Bar with a bite
-  on a dish (5×1, 150🪙), Giant Panda and Giant Cat (3×3, 200🪙). Bought into
+  on a dish (5×1, 150🪙), Giant Panda and Giant Cat (3×3, 200🪙), and the
+  **Glitter Bun** (1×1, 35🪙): a pleated glitter bao in a woven bamboo
+  steamer. Its shop card has a colour/style picker — 8 colours (iridescent,
+  gold, clear glitter, pink, red, blue, purple, dark blue) × lid style
+  (ajar / beside / on top) × face (happy / wink / sleepy); the thumbnail
+  follows the pick. Each bought bun stores its own variant in the existing
+  `garden_items.paint` column as `bun:<color>:<lid>:<face>` (no schema
+  change), tray chips group by variant, and a placed bun can be restyled
+  per-item from the Arrange panel. Glitter specks twinkle and the lid bobs
+  with the breathing. Bought into
   the tray like structures, multiples allowed; the whole footprint is
   reserved/selectable/in field bounds and must sit on clear grass (not
   water/road/rail/runway/crossing, no stacking; a roaming animal whose home

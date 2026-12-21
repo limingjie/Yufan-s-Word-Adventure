@@ -39,7 +39,7 @@ import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/+esm";
 import { masteryEmoji } from "./srs.js";
 import { SHOP } from "./coins.js";
 import { creatureSound, vehicleSound, squishySound } from "./audio.js";
-import { buildGrassCushion, buildGrassDecoration, buildSquishy } from "./squishies.js";
+import { buildGrassCushion, buildGrassDecoration, buildSquishy, formatBunVariant, parseBunVariant } from "./squishies.js?v=bun1";
 
 const PHRASES = ["Great!", "Yay!", "Nice!", "Wow!", "Bloom! 🌸", "Keep going!", "Lovely!", "Hello! 👋", "So pretty!"];
 const STRUCTURE_CODES = ["pond", "fountain", "cottage"];
@@ -863,6 +863,50 @@ export function createGarden(canvas, opts = {}) {
         for (const sx of [0.3, -0.3]) for (const sz of [0.25, -0.25]) vwheel(g, 0.115, 0.09, sx, 0.11, sz);
         return g;
     }
+    function buildIceCreamTruck() {
+        const g = new THREE.Group();
+        // Boxy serving body (rear) + rounded cab (front, +x).
+        rbox(g, 0.62, 0.52, 0.5, -0.16, 0.42, 0, PAL.cream, 0.09);
+        rbox(g, 0.64, 0.12, 0.52, -0.16, 0.2, 0, PAL.ferryTrim, 0.05); // pink skirt
+        rbox(g, 0.34, 0.36, 0.48, 0.31, 0.34, 0, PAL.ferryTrim, 0.11); // cab
+        bbox(g, 0.02, 0.16, 0.36, 0.49, 0.42, 0, PAL.glass, true); // windshield
+        bbox(g, 0.2, 0.14, 0.02, 0.31, 0.43, 0.25, PAL.glass, true); // cab windows
+        bbox(g, 0.2, 0.14, 0.02, 0.31, 0.43, -0.25, PAL.glass, true);
+        // Driver visible in the cab.
+        bball(g, 0.075, 0.08, 0.075, 0.3, 0.46, 0.1, PAL.gFace);
+        bball(g, 0.08, 0.04, 0.08, 0.29, 0.53, 0.1, PAL.cream); // cap
+        bbox(g, 0.05, 0.02, 0.1, 0.36, 0.52, 0.1, PAL.ferryTrim); // cap brim
+        // Serving window (+z side): dark opening, counter, menu board, awning.
+        bbox(g, 0.42, 0.24, 0.02, -0.18, 0.5, 0.26, PAL.dark, true);
+        bbox(g, 0.48, 0.04, 0.1, -0.18, 0.36, 0.29, PAL.playWood); // counter shelf
+        for (let i = 0; i < 3; i++) // tiny cones on the counter
+            bball(g, 0.035, 0.04, 0.035, -0.32 + i * 0.14, 0.43, 0.3, [PAL.bloom, PAL.bloomY, PAL.bloomP][i]);
+        bbox(g, 0.16, 0.26, 0.02, 0.08, 0.48, 0.26, PAL.cream); // menu board
+        for (let i = 0; i < 3; i++)
+            bbox(g, 0.11, 0.025, 0.012, 0.08, 0.55 - i * 0.07, 0.275, [PAL.bloom, PAL.bloomY, PAL.monoTrim][i]);
+        for (let i = 0; i < 5; i++) { // striped awning slats, tilted out
+            const slat = bbox(g, 0.1, 0.02, 0.2, -0.38 + i * 0.1, 0.67, 0.32, i % 2 ? PAL.cream : PAL.ferryTrim);
+            slat.rotation.x = 0.5;
+        }
+        // Plain window band on the far side + rear doors.
+        bbox(g, 0.44, 0.16, 0.02, -0.18, 0.52, -0.26, PAL.glass, true);
+        bbox(g, 0.02, 0.36, 0.36, -0.48, 0.44, 0, PAL.ferryTrim);
+        // Giant cone on the roof: waffle cone point-down, scoop, cherry.
+        const cone = bcone(g, 0.17, 0.34, -0.16, 0.86, 0, PAL.playWood);
+        cone.rotation.x = Math.PI;
+        bball(g, 0.19, 0.17, 0.19, -0.16, 1.1, 0, PAL.bloom);
+        bball(g, 0.13, 0.11, 0.13, -0.16, 1.24, 0, PAL.bloomW);
+        bball(g, 0.05, 0.05, 0.05, -0.16, 1.37, 0, PAL.berry, true); // cherry glows
+        tube(g, -0.16, 1.4, 0, -0.1, 1.48, 0, 0.012, PAL.leafDk); // stem
+        // Roof sign strip (glows at night) + face + lights + wheels.
+        bbox(g, 0.5, 0.07, 0.02, -0.16, 0.72, 0.26, PAL.winGlow, true);
+        cuteFace(g, 0.5, 0.3, 0.12, 1.05);
+        for (const sz of [0.16, -0.16]) bball(g, 0.035, 0.04, 0.04, 0.49, 0.2, sz, PAL.headlight, true);
+        for (const sz of [0.15, -0.15]) bball(g, 0.03, 0.035, 0.035, -0.49, 0.24, sz, PAL.taillight);
+        for (const sx of [0.3, -0.32]) for (const sz of [0.26, -0.26]) vwheel(g, 0.12, 0.09, sx, 0.12, sz);
+        return g;
+    }
+
     function buildTrain() {
         const g = new THREE.Group();
         bcyl(g, 0.21, 0.66, 0.08, 0.34, 0, PAL.trainBody, "x", false, true); // boiler
@@ -3777,7 +3821,7 @@ export function createGarden(canvas, opts = {}) {
     const vehicleState = new Map(); // id → { c, r, ein, eout, p, sound, hx, hz, dwell, stopAt }
     const VSPEED = 1.25; // cells per second
     const LANE = 0.16; // keep-right lateral offset (cars only)
-    const stopLineP = (code) => (code === "bus" || code === "doubledeckerbus" ? 0.52 : 0.6); // keep vehicle noses behind junctions
+    const stopLineP = (code) => (code === "bus" || code === "doubledeckerbus" || code === "icecreamtruck" ? 0.52 : 0.6); // keep vehicle noses behind junctions
     // Canada-style signal cycle per axis: green → yellow → all-red, then the other.
     const SIG_G = 6,
         SIG_Y = 2,
@@ -4539,6 +4583,7 @@ export function createGarden(canvas, opts = {}) {
         if (it.code === "traincar") return buildTrainCar();
         if (it.code === "bus") return buildBus();
         if (it.code === "doubledeckerbus") return buildBus(true);
+        if (it.code === "icecreamtruck") return buildIceCreamTruck();
         if (it.code === "privatejet") return buildPrivateJet(it.airline, it.coating);
         if (it.code === "ferry") return buildFerry();
         if (it.code === "boat") return buildBoat();
@@ -5093,7 +5138,7 @@ export function createGarden(canvas, opts = {}) {
             z = worldZ(it.row);
         const rot = Number(it.rotation || 0) * (Math.PI / 2);
         if (isSquishy(it.code)) {
-            const inner = buildSquishy(THREE, it.code);
+            const inner = buildSquishy(THREE, it.code, it.paint || null);
             if (!inner) return null;
             if (it.code === "squish_toast") inner.rotation.y = 0.5;
             if (it.code === "squish_cake") inner.rotation.y = -0.35;
@@ -5111,7 +5156,7 @@ export function createGarden(canvas, opts = {}) {
             const fp = SHOP[it.code].footprint || [1, 1];
             const parts = {};
             inner.traverse((o) => {
-                if (["earL", "earR", "eyes", "mouth", "tail", "bamboo"].includes(o.name)) parts[o.name] = o;
+                if (["earL", "earR", "eyes", "mouth", "tail", "bamboo", "glitter", "bunLid"].includes(o.name)) parts[o.name] = o;
             });
             if (parts.eyes) parts.eyesBaseY = parts.eyes.scale.y;
             if (parts.mouth) parts.mouthBaseY = parts.mouth.scale.y;
@@ -6163,6 +6208,21 @@ export function createGarden(canvas, opts = {}) {
                     spawnParticles(pos.x - 0.5, TOP + 1.9, pos.z + 0.4, ["💤"], 1, 0.15, 0.42);
                 }
             }
+            if (entry.code === "squish_bun") {
+                // Glitter twinkles (slow sparkle shimmer) and the steamer lid
+                // bobs gently with the breathing / squash.
+                if (entry.parts.glitter) {
+                    const tw = 1 + Math.sin(t * 3.1 + st.phase * 2) * 0.06;
+                    entry.parts.glitter.scale.set(tw, 1, tw);
+                    entry.parts.glitter.rotation.y = Math.sin(t * 0.7 + st.phase) * 0.05;
+                }
+                if (entry.parts.bunLid) {
+                    entry.parts.bunLid.position.y =
+                        (entry.parts.bunLid.userData.baseY || 0) + Math.max(0, -a) * 0.06 + Math.sin(t * 2.4 + st.phase) * 0.008;
+                    entry.parts.bunLid.rotation.x =
+                        (entry.parts.bunLid.userData.baseRotX || 0) + Math.sin(t * 1.8 + st.phase) * 0.03;
+                }
+            }
             if (entry.code === "squish_panda" && entry.parts.bamboo) {
                 // Occasional bamboo nibble: quick bobbing bursts.
                 let bob = Math.sin(t * 1.1 + st.phase) * 0.02;
@@ -6363,9 +6423,9 @@ export function createGarden(canvas, opts = {}) {
         }
         let changed = null;
         if (d.mode === "new") {
-            changed = { id: d.id, code: d.code, col: d.cell.col, row: d.cell.row, rotation: rotation || 0 };
+            changed = { id: d.id, code: d.code, col: d.cell.col, row: d.cell.row, rotation: rotation || 0, paint: d.paint || null };
             placedItems.push(changed);
-            cb.itemMoved(d.id, d.cell.col, d.cell.row, rotation || 0);
+            cb.itemMoved(d.id, d.cell.col, d.cell.row, rotation || 0, { paint: d.paint || null });
         } else {
             changed = placedItems.find((p) => p.id === d.id);
             if (changed) {
@@ -6373,7 +6433,12 @@ export function createGarden(canvas, opts = {}) {
                 changed.row = d.cell.row;
                 changed.rotation = rotation || 0;
                 vehicleState.delete(changed.id); // restart driving from the new spot
-                cb.itemMoved(changed.id, changed.col, changed.row, changed.rotation || 0);
+                cb.itemMoved(changed.id, changed.col, changed.row, changed.rotation || 0, {
+                    paint: changed.paint || null,
+                    airline: changed.airline || null,
+                    coating: changed.coating || null,
+                    custom_label: changed.custom_label || null,
+                });
             }
         }
         rehomeBlockedAnimals();
@@ -6382,9 +6447,9 @@ export function createGarden(canvas, opts = {}) {
 
     // Tray → place a freshly-bought (or any unplaced) item. Page calls this on
     // pointerdown of a tray chip; we follow the pointer via window listeners.
-    function beginPlaceFromTray(code, id, ev) {
+    function beginPlaceFromTray(code, id, ev, paint = null) {
         if (!arrange) return;
-        startDrag({ mode: "new", code, kind: kindOf(code), id, cell: null, moved: true }, SHOP[code]?.icon || "❓");
+        startDrag({ mode: "new", code, kind: kindOf(code), id, cell: null, moved: true, paint }, SHOP[code]?.icon || "❓");
         const move = (e) => dragTo(e.clientX, e.clientY);
         const up = (e) => {
             window.removeEventListener("pointermove", move);
@@ -6445,6 +6510,14 @@ export function createGarden(canvas, opts = {}) {
         it.paint = paint;
         cb.itemMoved(it.id, it.col, it.row, it.rotation || 0, { paint });
         refreshAfterEdit(it);
+    }
+    function setBunVariant(id, paint) {
+        const it = placedItems.find((p) => p.id === id);
+        if (!it || it.code !== "squish_bun") return false;
+        it.paint = formatBunVariant(parseBunVariant(paint));
+        cb.itemMoved(it.id, it.col, it.row, it.rotation || 0, { paint: it.paint });
+        refreshAfterEdit(it);
+        return true;
     }
     function setPlaneStyle(id, airline, coating) {
         const it = placedItems.find((p) => p.id === id);
@@ -7551,7 +7624,7 @@ export function createGarden(canvas, opts = {}) {
                     if (st.stopAt && st.stopAt !== nk) st.stopAt = null; // left the stop sign behind
                     if (v.code === "train" && stationRailCells.has(nk)) st.dwell = 2.5; // pull into the station
                     if (v.code === "monorailtrain" && stationMonorailCells.has(nk)) st.dwell = 2.5;
-                    if ((v.code === "bus" || v.code === "doubledeckerbus") && stationRoadCells.has(nk)) st.dwell = 2.0; // pull into the station
+                    if ((v.code === "bus" || v.code === "doubledeckerbus" || v.code === "icecreamtruck") && stationRoadCells.has(nk)) st.dwell = 2.0; // pull into the station
                 }
             }
 
@@ -7664,11 +7737,12 @@ export function createGarden(canvas, opts = {}) {
     // the data URL per code, restore viewport/shadow state afterwards.
     // Tiles/themes/hints have no standalone model -> null (emoji card).
     const thumbCache = new Map();
-    function shopThumbnail(code) {
-        if (thumbCache.has(code)) return thumbCache.get(code);
+    function shopThumbnail(code, variantPaint = null) {
+        const cacheKey = variantPaint ? `${code}|${variantPaint}` : code;
+        if (thumbCache.has(cacheKey)) return thumbCache.get(cacheKey);
         let model = null;
         try {
-            if (isSquishy(code)) model = buildSquishy(THREE, code);
+            if (isSquishy(code)) model = buildSquishy(THREE, code, variantPaint);
             else if (isDecor(code)) model = buildDecor(code);
             else if (isBuilding(code)) model = buildBuilding(code, code === "streetlabel" ? "YOUR STREET" : "", []);
             else if (isAttraction(code)) model = buildAttraction(code);
@@ -7682,7 +7756,7 @@ export function createGarden(canvas, opts = {}) {
             else if (["butterflies", "bees", "bird"].includes(code))
                 model = buildCritter(code === "butterflies" ? "butterfly" : code === "bees" ? "bee" : "bird");
         } catch { model = null; }
-        if (!model) { thumbCache.set(code, null); return null; }
+        if (!model) { thumbCache.set(cacheKey, null); return null; }
         const sceneT = new THREE.Scene();
         sceneT.background = new THREE.Color(0xfdf3e3);
         sceneT.add(new THREE.HemisphereLight(0xffffff, 0x9db98a, 1.15));
@@ -7721,7 +7795,7 @@ export function createGarden(canvas, opts = {}) {
         renderer.shadowMap.needsUpdate = true;
         disposeOne(model);
         groundDisc.geometry.dispose(); groundDisc.material.dispose();
-        thumbCache.set(code, url);
+        thumbCache.set(cacheKey, url);
         return url;
     }
 
@@ -7768,6 +7842,7 @@ export function createGarden(canvas, opts = {}) {
         addStructure,
         addAnimal,
         setCarColor,
+        setBunVariant,
         setPlaneStyle,
         setStreetLabel,
         zoomView,

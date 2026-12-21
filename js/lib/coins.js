@@ -680,6 +680,17 @@ export const SHOP = {
         vehicle: "road",
         desc: "Two-level bus — drives roads and stops at stations",
     },
+    icecreamtruck: {
+        name: "Ice Cream Truck",
+        icon: "🍦",
+        cost: 70,
+        layer: "ground",
+        type: "decoration",
+        cat: "attractions",
+        placeable: true,
+        vehicle: "road",
+        desc: "Pink truck with a giant cone — drives roads and stops at stations",
+    },
     train: {
         name: "Train",
         icon: "🚂",
@@ -793,6 +804,7 @@ export const SHOP = {
     squish_butter: { name: "Butter Bar Squishy", icon: "🧈", cost: 150, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [5, 1], desc: "5×1 with a bite taken out · tap to squish · rotate in Arrange" },
     squish_panda: { name: "Giant Panda Squishy", icon: "🐼", cost: 200, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [3, 3], desc: "3×3 · tap to squish" },
     squish_cat: { name: "Giant Cat Squishy", icon: "🐱", cost: 200, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [3, 3], desc: "3×3 · tap to meow, hold to purr" },
+    squish_bun: { name: "Glitter Bun Squishy", icon: "🥟", cost: 35, layer: "ground", type: "decoration", cat: "squishies", placeable: true, squishy: true, footprint: [1, 1], desc: "1×1 steamer bun · pick a colour & style · tap to squish" },
 
     // --- Themes and boosters (cosmetic only — deliberately do NOT touch SRS/mastery) ---
     sunnyday: {

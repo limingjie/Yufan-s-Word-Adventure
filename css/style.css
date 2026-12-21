@@ -4058,3 +4058,17 @@ body.tiny-lander-page .main-content {
  .gt-coin{padding:0.2rem 0.45rem;font-size:0.8rem}
  .gt-top{gap:0.25rem}
 }
+
+/* Glitter bun colour/style picker (shop card + Arrange panel) */
+.shop-item-bun{aspect-ratio:auto}
+.bun-picker{display:flex;flex-direction:column;gap:0.3rem;width:100%}
+.bun-row{display:flex;flex-wrap:wrap;gap:0.3rem;align-items:center;justify-content:center}
+.bun-swatch{width:34px;height:34px;min-width:34px;border-radius:50%;border:2px solid rgba(120,90,60,.25);cursor:pointer;padding:0;box-shadow:inset 0 -3px 6px rgba(0,0,0,.12)}
+.bun-swatch.active{border-color:#0e7c86;box-shadow:0 0 0 2px #fff,0 0 0 4px #0e7c86}
+.bun-mini{min-height:34px;padding:0.2rem 0.55rem;border-radius:999px;border:1.5px solid #ead9c2;background:#fff;font:inherit;font-size:0.75rem;font-weight:600;cursor:pointer}
+.bun-mini.active{background:#0e7c86;border-color:#0e7c86;color:#fff}
+.bun-pick-label{font-size:0.72rem;color:#8a6a3e;text-align:center;font-weight:600}
+.bun-panel{display:flex;flex-direction:column;gap:0.35rem}
+.bun-panel .bun-row{justify-content:flex-start}
+.bun-opt.active{background:#0e7c86;border-color:#0e7c86;color:#fff}
+.garden-itempanel{flex-wrap:wrap;max-width:min(94vw,560px);align-items:center;justify-content:center}

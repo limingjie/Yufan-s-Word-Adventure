@@ -1,5 +1,5 @@
 // ============================================================================
-// squishies.js — Squishy series models + grass-tile upgrade
+// squishies.js — Squishy series models + grass-tile upgrade (bun1: glitter bun variants)
 // ============================================================================
 // Code-built Three.js models matching the approved concept image: soft rounded
 // shapes, pastel matte colours, cute faces as small geometry. No external
@@ -26,7 +26,55 @@ export const SQUISHIES = {
     squish_butter: { name: "Butter Bar", icon: "🧈", footprint: [5, 1], cost: 150 },
     squish_panda: { name: "Giant Panda", icon: "🐼", footprint: [3, 3], cost: 200 },
     squish_cat: { name: "Giant Cat", icon: "🐱", footprint: [3, 3], cost: 200 },
+    squish_bun: { name: "Glitter Bun", icon: "🥟", footprint: [1, 1], cost: 35 },
 };
+
+// ── Glitter bun variants ─────────────────────────────────────────────────────
+// One shop item; each owned bun carries its own colour + style in the
+// existing garden_items.paint text column (no schema change), encoded as
+// "bun:<color>:<lid>:<face>", e.g. "bun:pink:ajar:wink". Colours mirror the
+// reference photo: gold, clear glitter, iridescent, red, blue, purple, pink,
+// dark blue. Lid styles: ajar (leaning open), side (resting beside the
+// basket), closed (tilted on top, face still peeking out).
+export const BUN_COLORS = [
+    { id: "iridescent", label: "Iridescent", css: "linear-gradient(135deg,#fdf6ff,#c9f2ff 35%,#ffd9ec 65%,#fff3c4)", body: 0xf3ecff, deep: 0xcdbcf2, sparkle: [0xffc2e0, 0xa8e6ff, 0xfff0a8, 0xc8ffd8], opacity: 0.88 },
+    { id: "gold", label: "Gold", css: "#f2c94c", body: 0xf6cf5e, deep: 0xd9a52e, sparkle: [0xfff3b0, 0xffdf6b, 0xffffff], opacity: 1 },
+    { id: "clear", label: "Clear Glitter", css: "#f4ead8", body: 0xf7efdd, deep: 0xdcc9a8, sparkle: [0xffffff, 0xffe9b8, 0xffd1e8], opacity: 0.9 },
+    { id: "pink", label: "Pink", css: "#f78fb8", body: 0xf9a8c6, deep: 0xef7fa8, sparkle: [0xffffff, 0xffd9ec, 0xfff0a8], opacity: 1 },
+    { id: "red", label: "Red", css: "#e84a4a", body: 0xef5a52, deep: 0xc93a36, sparkle: [0xffd1a8, 0xffffff, 0xffb3b3], opacity: 1 },
+    { id: "blue", label: "Blue", css: "#4db8e8", body: 0x63c3ec, deep: 0x3598c9, sparkle: [0xffffff, 0xc9f2ff, 0xfff0a8], opacity: 1 },
+    { id: "purple", label: "Purple", css: "#9b5de5", body: 0xa86fe0, deep: 0x7f45c4, sparkle: [0xffd1f2, 0xffffff, 0xc9b8ff], opacity: 1 },
+    { id: "darkblue", label: "Dark Blue", css: "#2b50c8", body: 0x3a63d8, deep: 0x27439c, sparkle: [0xa8e6ff, 0xffffff, 0xffd1f2], opacity: 1 },
+];
+export const BUN_LIDS = [
+    { id: "ajar", label: "Lid Ajar" },
+    { id: "side", label: "Lid Beside" },
+    { id: "closed", label: "Lid On Top" },
+];
+export const BUN_FACES = [
+    { id: "happy", label: "Happy" },
+    { id: "wink", label: "Wink" },
+    { id: "sleepy", label: "Sleepy" },
+];
+export const BUN_DEFAULT = { color: "iridescent", lid: "ajar", face: "happy" };
+export function parseBunVariant(paint) {
+    const parts = String(paint || "").split(":");
+    const v = { ...BUN_DEFAULT };
+    if (parts[0] === "bun") {
+        if (BUN_COLORS.some((c) => c.id === parts[1])) v.color = parts[1];
+        if (BUN_LIDS.some((l) => l.id === parts[2])) v.lid = parts[2];
+        if (BUN_FACES.some((f) => f.id === parts[3])) v.face = parts[3];
+    }
+    return v;
+}
+export function formatBunVariant(v) {
+    const p = parseBunVariant(`bun:${v?.color}:${v?.lid}:${v?.face}`);
+    return `bun:${p.color}:${p.lid}:${p.face}`;
+}
+export function bunVariantLabel(paint) {
+    const v = parseBunVariant(paint);
+    return `${BUN_COLORS.find((c) => c.id === v.color).label} · ${BUN_LIDS.find((l) => l.id === v.lid).label} · ${BUN_FACES.find((f) => f.id === v.face).label}`;
+}
 
 // ── Shared materials (matte pastel, flat colours like the rest of the garden) ─
 const matCache = new Map();
@@ -536,6 +584,131 @@ function buildCat(THREE) {
     return g;
 }
 
+// Glitter bao bun in a bamboo steamer, after the reference photo: pleated
+// glitter dome with a kawaii face, woven basket, woven lid ajar / beside /
+// on top. Glitter specks sit on the dome surface in a named "glitter" group
+// so garden3d can twinkle them; the lid is named "bunLid" for a gentle bob.
+function buildGlitterBun(THREE, paint) {
+    const v = parseBunVariant(paint);
+    const col = BUN_COLORS.find((c) => c.id === v.color);
+    const g = new THREE.Group();
+    const bamboo = 0xd9b078, bambooDark = 0xbf9455, bambooLight = 0xe8c891;
+
+    // ── Steamer basket: wall, woven verticals + rings, rim, dark interior ──
+    cyl(THREE, g, 0.46, 0.42, 0.24, 0, 0.12, 0, bamboo, 28);
+    for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const strip = box(THREE, g, 0.055, 0.2, 0.02, Math.cos(a) * 0.455, 0.12, Math.sin(a) * 0.455, i % 2 ? bambooLight : bambooDark);
+        strip.rotation.y = -a + Math.PI / 2;
+    }
+    for (const [ry, rr] of [[0.05, 0.45], [0.19, 0.465]]) {
+        const ring = torus(THREE, g, rr, 0.022, Math.PI * 2, 0, ry, 0, bambooDark);
+        ring.rotation.x = Math.PI / 2;
+    }
+    const rim = torus(THREE, g, 0.46, 0.035, Math.PI * 2, 0, 0.25, 0, bambooLight);
+    rim.rotation.x = Math.PI / 2;
+    cyl(THREE, g, 0.43, 0.43, 0.03, 0, 0.235, 0, 0x8a6a3e, 28); // shadowed interior
+
+    // ── Bun dome: glossy glitter body, pleats radiating to a top knot ──
+    const bodyExtra = {
+        roughness: 0.32, metalness: 0.12,
+        emissive: col.deep, emissiveIntensity: 0.14,
+        ...(col.opacity < 1 ? { transparent: true, opacity: col.opacity } : {}),
+    };
+    const dome = ell(THREE, g, 0.39, 0.31, 0.37, 0, 0.42, 0, col.body, bodyExtra);
+    dome.name = "bunDome";
+    // Pleat ridges: thin curved ribs from the knot down the dome.
+    for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * Math.PI * 2 + 0.18;
+        for (let s = 0; s < 3; s++) {
+            const t = 0.25 + s * 0.3; // 0 at knot → 1 at rim
+            const px = Math.cos(a) * 0.37 * t, pz = Math.sin(a) * 0.35 * t;
+            const py = 0.42 + 0.31 * Math.sqrt(Math.max(0, 1 - t * t)) - 0.015;
+            const rib = ell(THREE, g, 0.028, 0.02, 0.085, px, py, pz, col.deep, { roughness: 0.4, metalness: 0.1 });
+            rib.rotation.y = -a + Math.PI / 2;
+            rib.rotation.x = Math.sin(a) * t * 0.7;
+            rib.rotation.z = -Math.cos(a) * t * 0.7;
+        }
+    }
+    const knot = ell(THREE, g, 0.085, 0.065, 0.085, 0, 0.72, 0, col.body, bodyExtra);
+    knot.rotation.y = 0.5;
+    ell(THREE, g, 0.045, 0.04, 0.045, 0.02, 0.77, 0.01, col.deep, { roughness: 0.4 });
+
+    // Glitter specks on the dome (deterministic golden-angle spread).
+    const glitter = new THREE.Group();
+    glitter.name = "glitter";
+    for (let i = 0; i < 56; i++) {
+        const a = i * 2.39996;
+        const t = 0.15 + ((i * 37) % 80) / 100; // radial fraction
+        const px = Math.cos(a) * 0.39 * t, pz = Math.sin(a) * 0.37 * t;
+        const py = 0.42 + 0.31 * Math.sqrt(Math.max(0.02, 1 - t * t)) + 0.006;
+        const s = 0.012 + ((i * 13) % 10) * 0.0016;
+        ell(THREE, glitter, s, s * 0.55, s, px, py, pz, col.sparkle[i % col.sparkle.length],
+            { roughness: 0.2, metalness: 0.35, emissive: col.sparkle[i % col.sparkle.length], emissiveIntensity: 0.55 });
+    }
+    g.add(glitter);
+
+    // ── Face variants on the dome front ──
+    const f = new THREE.Group();
+    f.name = "face";
+    const fy = 0.44, fz = 0.355;
+    for (const side of [-1, 1]) {
+        const winkEye = v.face === "wink" && side === 1;
+        if (v.face === "sleepy" || winkEye) {
+            const eye = torus(THREE, f, 0.042, 0.011, Math.PI, side * 0.13, fy, fz, C.dark);
+            eye.rotation.z = Math.PI; // ∪ closed content eye
+        } else {
+            ell(THREE, f, 0.04, 0.052, 0.02, side * 0.13, fy, fz, C.dark);
+            ell(THREE, f, 0.014, 0.016, 0.008, side * 0.13 + 0.014, fy + 0.018, fz + 0.016, 0xffffff);
+            ell(THREE, f, 0.008, 0.008, 0.006, side * 0.13 - 0.012, fy - 0.02, fz + 0.016, 0xffffff);
+        }
+        // dotted blush like the photo
+        for (let d = 0; d < 3; d++)
+            ell(THREE, f, 0.011, 0.011, 0.008, side * (0.2 + d * 0.032), fy - 0.085, fz - 0.045 - d * 0.012, 0xef7fa8);
+    }
+    if (v.face === "sleepy") {
+        ell(THREE, f, 0.028, 0.034, 0.016, 0, fy - 0.085, fz + 0.005, 0x8a3b46); // tiny yawn
+    } else {
+        const m = torus(THREE, f, 0.038, 0.011, Math.PI, 0, fy - 0.06, fz + 0.005, C.dark);
+        m.rotation.z = Math.PI;
+        if (v.face === "wink") ell(THREE, f, 0.03, 0.02, 0.012, 0.035, fy - 0.095, fz + 0.008, 0xff8fa3); // tongue tip
+    }
+    g.add(f);
+
+    // ── Woven lid: disc + concentric weave rings + radial strips + handle ──
+    const lid = new THREE.Group();
+    lid.name = "bunLid";
+    cyl(THREE, lid, 0.47, 0.47, 0.055, 0, 0, 0, bambooLight, 28);
+    for (const rr of [0.14, 0.26, 0.38]) {
+        const ring = torus(THREE, lid, rr, 0.016, Math.PI * 2, 0, 0.032, 0, bambooDark);
+        ring.rotation.x = Math.PI / 2;
+    }
+    for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const strip = box(THREE, lid, 0.42, 0.018, 0.045, Math.cos(a) * 0.22, 0.03, Math.sin(a) * 0.22, i % 2 ? bamboo : bambooLight);
+        strip.rotation.y = -a;
+    }
+    const lidRim = torus(THREE, lid, 0.47, 0.032, Math.PI * 2, 0, -0.01, 0, bamboo);
+    lidRim.rotation.x = Math.PI / 2;
+    roundedBox(THREE, lid, 0.2, 0.05, 0.09, 0.02, 0, 0.065, 0, bambooDark); // handle
+    if (v.lid === "ajar") {
+        // Leaning open against the back-right rim, like the photo.
+        lid.position.set(0.34, 0.52, -0.3);
+        lid.rotation.set(-0.95, 0.25, 0.55);
+    } else if (v.lid === "side") {
+        lid.position.set(0.52, 0.045, 0.34);
+        lid.rotation.set(0.06, 0.4, -0.04);
+    } else {
+        // On top, tilted so the face peeks out underneath.
+        lid.position.set(0.05, 0.68, -0.1);
+        lid.rotation.set(-0.32, 0.15, 0.14);
+    }
+    lid.userData.baseY = lid.position.y;
+    lid.userData.baseRotX = lid.rotation.x;
+    g.add(lid);
+    return g;
+}
+
 const BUILDERS = {
     squish_strawberry: buildStrawberry,
     squish_peach: buildPeach,
@@ -549,12 +722,14 @@ const BUILDERS = {
     squish_butter: buildButter,
     squish_panda: buildPanda,
     squish_cat: buildCat,
+    squish_bun: buildGlitterBun,
 };
 
-export function buildSquishy(THREE, code) {
+// variantPaint: only the glitter bun uses it (see parseBunVariant).
+export function buildSquishy(THREE, code, variantPaint = null) {
     const builder = BUILDERS[code];
     if (!builder) return null;
-    const g = builder(THREE);
+    const g = builder(THREE, variantPaint);
     g.name = code;
     g.userData.squishy = code;
     g.traverse((o) => {

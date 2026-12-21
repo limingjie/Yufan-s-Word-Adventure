@@ -77,7 +77,7 @@ own and parent views are exact.
 `type: 'decoration'` (a 3D prop) or `'booster'` (**cosmetic-only — never touches
 SRS/mastery**). Spent in the Garden Shop (see [garden.md](garden.md)).
 
-`placeable: true` items (road/rail/crossing/fence/runway/station/controltower/car/bus/train/traincar/privatejet, buildings, the twelve `squishy: true` squishies in shop category `squishies` — 15–200🪙, footprints 1×1 to 5×1/3×3, and the ten `decor: true` decor extras in category `decor` — 20–80🪙) are dragged
+`placeable: true` items (road/rail/crossing/fence/runway/station/controltower/car/bus/icecreamtruck/train/traincar/privatejet, buildings, the thirteen `squishy: true` squishies (incl. the 35🪙 Glitter Bun, whose per-item colour/style variant rides in `garden_items.paint`) in shop category `squishies` — 15–200🪙, footprints 1×1 to 5×1/3×3, and the ten `decor: true` decor extras in category `decor` — 20–80🪙) are dragged
 onto chosen blocks and remember their position (`col/grid_row/rotation` on
 `garden_items`). Ground animals also keep a persisted home cell there so fences
 can constrain their roaming — see [garden.md](garden.md). Removing a placed item

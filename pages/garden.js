@@ -22,6 +22,7 @@ import { runAfterActivity } from "../js/lib/awards.js";
 import { toast, celebrateEvents } from "../js/lib/celebrate.js";
 import { showEarnHelp, coinIcon } from "../js/lib/help.js";
 import { ensureStarted, stopMusic, audioIcon, mountAudioControls, setAudioTheme } from "../js/lib/audio.js";
+import { BUN_COLORS, BUN_LIDS, BUN_FACES, parseBunVariant, formatBunVariant, bunVariantLabel } from "../js/lib/squishies.js?v=bun1";
 import { loadClimate, saveClimate, resolveSky, localHour, resolveHoliday, HOLIDAY_INFO, holidayTier } from "../js/lib/sky.js";
 
 export async function render(container) {
@@ -88,7 +89,7 @@ export async function render(container) {
         }));
     let unplaced = items
         .filter((i) => isPlaceable(i.item_code) && i.col == null)
-        .map((i) => ({ id: i.id, code: i.item_code }));
+        .map((i) => ({ id: i.id, code: i.item_code, paint: i.paint || null }));
     // Free-roaming decorations only (sky critters / gnome) still passed by code.
     const decorCodes = items.filter((i) => !isGround(i.item_code)).map((i) => i.item_code);
 
@@ -959,13 +960,18 @@ export async function render(container) {
     function renderTray() {
         // group unplaced placeable items by code, show one draggable chip each
         const byCode = new Map();
-        unplaced.forEach((u) => byCode.set(u.code, (byCode.get(u.code) || 0) + 1));
-        const chips = [...byCode.entries()]
+        unplaced.forEach((u) => {
+            const key = `${u.code}|${u.paint || ""}`;
+            const entry = byCode.get(key) || { code: u.code, paint: u.paint || null, n: 0 };
+            entry.n += 1;
+            byCode.set(key, entry);
+        });
+        const chips = [...byCode.values()]
             .map(
-                ([code, n]) =>
-                    `<button class="tray-chip" data-code="${code}">
+                ({ code, paint, n }) =>
+                    `<button class="tray-chip" data-code="${code}" data-paint="${esc(paint || "")}">
                 <span class="tray-ic">${SHOP[code].icon}</span>
-                <span class="tray-name">${esc(SHOP[code].name)}</span>
+                <span class="tray-name">${esc(SHOP[code].name)}${code === "squish_bun" ? ` · ${esc(bunVariantLabel(paint))}` : ""}</span>
                 <span class="tray-n">×${n}</span>
              </button>`,
             )
@@ -981,8 +987,9 @@ export async function render(container) {
             chip.addEventListener("pointerdown", (e) => {
                 e.preventDefault();
                 const code = chip.dataset.code;
-                const next = unplaced.find((u) => u.code === code);
-                if (next) controller?.beginPlaceFromTray(code, next.id, e);
+                const paint = chip.dataset.paint || null;
+                const next = unplaced.find((u) => u.code === code && (u.paint || null) === paint);
+                if (next) controller?.beginPlaceFromTray(code, next.id, e, next.paint || null);
             }),
         );
     }
@@ -1009,11 +1016,27 @@ export async function render(container) {
                 ? `<label>Airline <select id="planeAirline"><option>Air Canada</option><option>Westjet</option><option>Flair</option><option>China Eastern</option><option>Air China</option></select></label>
                    <label>Coating <select id="planeCoating"><option>Gloss</option><option>Matte</option><option>Metallic</option></select></label>`
                 : "";
+        const bun =
+            item?.item_code === "squish_bun"
+                ? (() => {
+                      const v = parseBunVariant(item.paint);
+                      const swatches = BUN_COLORS.map(
+                          (c) => `<button class="bun-swatch${v.color === c.id ? " active" : ""}" data-bun-color="${c.id}" title="${c.label}" aria-label="${c.label}" style="background:${c.css}"></button>`,
+                      ).join("");
+                      const lids = BUN_LIDS.map(
+                          (l) => `<button class="btn btn-secondary btn-sm bun-opt${v.lid === l.id ? " active" : ""}" data-bun-lid="${l.id}">${l.label.replace("Lid ", "")}</button>`,
+                      ).join("");
+                      const faces = BUN_FACES.map(
+                          (fc) => `<button class="btn btn-secondary btn-sm bun-opt${v.face === fc.id ? " active" : ""}" data-bun-face="${fc.id}">${fc.label}</button>`,
+                      ).join("");
+                      return `<span class="bun-panel"><span class="bun-row"><span class="car-paint-label">🥟 Colour</span>${swatches}</span><span class="bun-row"><span class="car-paint-label">Lid</span>${lids}</span><span class="bun-row"><span class="car-paint-label">Face</span>${faces}</span></span>`;
+                  })()
+                : "";
         const streetLabel =
             item?.item_code === "streetlabel"
                 ? `<label>Street name <input id="streetLabel" type="text" maxlength="24" value="${esc(item.custom_label || "YOUR STREET")}"></label>`
                 : "";
-        panel.innerHTML = `${paint}${airplane}${streetLabel}${canRotate ? '<button id="rotateItem" class="btn btn-secondary btn-sm" title="Rotate 90° (R)">↻ Rotate</button>' : ""}<button id="delItem" class="btn btn-danger btn-sm">🗑 Remove</button>`;
+        panel.innerHTML = `${paint}${bun}${airplane}${streetLabel}${canRotate ? '<button id="rotateItem" class="btn btn-secondary btn-sm" title="Rotate 90° (R)">↻ Rotate</button>' : ""}<button id="delItem" class="btn btn-danger btn-sm">🗑 Remove</button>`;
         panel.style.display = "flex";
         const airlineSelect = panel.querySelector("#planeAirline");
         const coatingSelect = panel.querySelector("#planeCoating");
@@ -1031,6 +1054,19 @@ export async function render(container) {
         panel.querySelector("#streetLabel")?.addEventListener("change", (event) => {
             controller?.setStreetLabel(id, event.currentTarget.value);
         });
+        panel.querySelectorAll("[data-bun-color], [data-bun-lid], [data-bun-face]").forEach((button) =>
+            button.addEventListener("click", () => {
+                const stored = items.find((i) => i.id === id);
+                if (!stored) return;
+                const v = parseBunVariant(stored.paint);
+                if (button.dataset.bunColor) v.color = button.dataset.bunColor;
+                if (button.dataset.bunLid) v.lid = button.dataset.bunLid;
+                if (button.dataset.bunFace) v.face = button.dataset.bunFace;
+                stored.paint = formatBunVariant(v);
+                controller?.setBunVariant(id, stored.paint);
+                showItemPanel(id); // refresh active states
+            }),
+        );
         panel.querySelectorAll(".car-paint").forEach((button) =>
             button.addEventListener("click", () => {
                 controller?.setCarColor(id, button.dataset.paint);
@@ -1085,6 +1121,10 @@ export async function render(container) {
         ["themes", "🌗 Themes & Boosters"],
     ];
     let shopCat = "all";
+    // Glitter bun picker: colour + lid + face chosen before buying; each
+    // bought bun keeps its own variant (paint column) and can be restyled
+    // later in Arrange.
+    let bunPick = { color: "iridescent", lid: "ajar", face: "happy" };
     let shopQuery = "";
     const shopQty = new Map(); // code -> stepper quantity (cheap repeatables)
     let shopThumbObserver = null;
@@ -1124,15 +1164,25 @@ export async function render(container) {
                 : it.type === "booster"
                   ? ' <span class="shop-tag">booster</span>'
                   : "";
+        const bunPicker =
+            it.code === "squish_bun"
+                ? `<div class="bun-picker">
+                    <div class="bun-row">${BUN_COLORS.map((c) => `<button class="bun-swatch${bunPick.color === c.id ? " active" : ""}" data-bun-pick-color="${c.id}" title="${c.label}" aria-label="${c.label}" style="background:${c.css}"></button>`).join("")}</div>
+                    <div class="bun-row">${BUN_LIDS.map((l) => `<button class="bun-mini${bunPick.lid === l.id ? " active" : ""}" data-bun-pick-lid="${l.id}">${l.label.replace("Lid ", "")}</button>`).join("")}</div>
+                    <div class="bun-row">${BUN_FACES.map((fc) => `<button class="bun-mini${bunPick.face === fc.id ? " active" : ""}" data-bun-pick-face="${fc.id}">${fc.label}</button>`).join("")}</div>
+                    <div class="bun-pick-label">${esc(bunVariantLabel(formatBunVariant(bunPick)))}</div>
+                  </div>`
+                : "";
         return `
-            <div class="shop-item ${qty > 0 ? "owned" : ""}">
-                <div class="shop-thumb shop-ic-${it.type === "theme" ? "theme" : it.type === "booster" ? "booster" : it.cat || "decor"}" data-code="${it.code}">
+            <div class="shop-item ${qty > 0 ? "owned" : ""}${it.code === "squish_bun" ? " shop-item-bun" : ""}">
+                <div class="shop-thumb shop-ic-${it.type === "theme" ? "theme" : it.type === "booster" ? "booster" : it.cat || "decor"}" data-code="${it.code}"${it.code === "squish_bun" ? ` data-variant="${formatBunVariant(bunPick)}"` : ""}>
                     <span class="shop-thumb-emoji">${it.icon}</span>
                     <span class="shop-badges">${fp}${ownedBadge}</span>
                 </div>
                 <div class="shop-name">${esc(it.name)}${tag}</div>
                 ${it.desc ? `<div class="shop-desc">${esc(it.desc)}</div>` : ""}
                 <div class="shop-price">${coinIcon()} ${it.cost}</div>
+                ${bunPicker}
                 ${btn}
             </div>`;
     }
@@ -1185,6 +1235,13 @@ export async function render(container) {
                 shopQty.set(code, Math.max(1, Math.min(max, (shopQty.get(code) || 1) + Number(b.dataset.d))));
                 renderShop();
             }));
+        drawer.querySelectorAll("[data-bun-pick-color], [data-bun-pick-lid], [data-bun-pick-face]").forEach((b) =>
+            b.addEventListener("click", () => {
+                if (b.dataset.bunPickColor) bunPick.color = b.dataset.bunPickColor;
+                if (b.dataset.bunPickLid) bunPick.lid = b.dataset.bunPickLid;
+                if (b.dataset.bunPickFace) bunPick.face = b.dataset.bunPickFace;
+                renderShop(); // thumbnail + label follow the pick
+            }));
         drawer.querySelectorAll(".shop-buy").forEach((b) =>
             b.addEventListener("click", () => buy(b.dataset.code, shopQty.get(b.dataset.code) || 1)));
         drawer.querySelectorAll(".shop-theme").forEach((b) =>
@@ -1201,7 +1258,7 @@ export async function render(container) {
                 if (!e.isIntersecting) continue;
                 shopThumbObserver.unobserve(e.target);
                 const code = e.target.dataset.code;
-                const url = controller?.shopThumbnail?.(code);
+                const url = controller?.shopThumbnail?.(code, e.target.dataset.variant || null);
                 if (url) e.target.innerHTML =
                     `<img class="shop-thumb-img" src="${url}" alt="">` +
                     e.target.querySelector(".shop-badges").outerHTML;
@@ -1215,11 +1272,12 @@ export async function render(container) {
             const info = SHOP[code];
             const oneOff = !!info.oneOff || info.type === "theme" || info.type === "booster";
             const quantity = oneOff ? 1 : Math.max(1, Math.min(999, Number.parseInt(requestedQuantity, 10) || 1));
-            const res = await buyGardenItems(code, quantity);
+            const paint = code === "squish_bun" ? formatBunVariant(bunPick) : null;
+            const res = await buyGardenItems(code, quantity, paint ? { paint } : {});
             balance = res.balance;
             owned.add(code);
             itemCounts.set(code, (itemCounts.get(code) || 0) + res.ids.length);
-            res.ids.forEach((id) => items.push({ id, item_code: code, col: null, grid_row: null, rotation: 0 }));
+            res.ids.forEach((id) => items.push({ id, item_code: code, col: null, grid_row: null, rotation: 0, paint }));
             document.getElementById("coinWallet").textContent = balance;
             if (SHOP[code]?.type === "theme") {
                 setClimate({ sky: code === "night" ? "night" : "auto" });
@@ -1232,10 +1290,10 @@ export async function render(container) {
             if (isPlaceable(code)) {
                 // Goes to the tray; the shop STAYS OPEN so the learner can stock
                 // up on roads/rails, then hit ✋ Arrange and drag them on.
-                res.ids.forEach((id) => unplaced.push({ id, code }));
+                res.ids.forEach((id) => unplaced.push({ id, code, paint }));
                 if (arrangeOn) renderTray();
                 toast(
-                    `${SHOP[code].icon} ${SHOP[code].name} ×${quantity} added to your tray — open ✋ Arrange to place them.`,
+                    `${SHOP[code].icon} ${SHOP[code].name}${code === "squish_bun" ? ` (${bunVariantLabel(paint)})` : ""} ×${quantity} added to your tray — open ✋ Arrange to place them.`,
                 );
                 renderShop();
                 return;
