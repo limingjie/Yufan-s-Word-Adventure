@@ -534,7 +534,7 @@ export const SHOP = {
         cat: "transit",
         placeable: true,
         monorailStation: true,
-        desc: "Place beside monorail track — trains stop here",
+        desc: "Elevated platform with escalator beside monorail track — trains stop here",
     },
     controltower: {
         name: "Control Tower",
@@ -638,13 +638,14 @@ export const SHOP = {
     rollercoaster: {
         name: "Roller Coaster",
         icon: "🎢",
-        cost: 120,
+        cost: 180,
+        footprint: [4, 3],
         layer: "ground",
         type: "decoration",
         cat: "attractions",
         placeable: true,
         attraction: true,
-        desc: "A compact colorful coaster landmark",
+        desc: "4×3 lift hill, drop and loop — train runs all day",
     },
     car: {
         name: "Car",

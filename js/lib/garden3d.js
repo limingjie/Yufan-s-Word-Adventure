@@ -406,6 +406,9 @@ export function createGarden(canvas, opts = {}) {
         playSand: flat(0xf5d27b),
         playWood: flat(0xc88745),
         coasterRail: flat(0xf7f7f2),
+        coasterLightA: flat(0xff5a5a, { emissive: 0xd42018, emissiveIntensity: 0.4 }),
+        coasterLightB: flat(0xffd94a, { emissive: 0xffb300, emissiveIntensity: 0.4 }),
+        coasterLightC: flat(0x6fc3ff, { emissive: 0x2f8fe8, emissiveIntensity: 0.4 }),
         court: flat(0x287d63),
         courtLine: flat(0xf5f0dc),
         castleStone: flat(0xb6b4a8),
@@ -1431,6 +1434,151 @@ export function createGarden(canvas, opts = {}) {
         }
         return g;
     }
+    // Big roller coaster, 4x3 footprint (x -2..2, z -1.5..1.5 local).
+    // Closed CatmullRom circuit: station straight (front, +z) → chain lift
+    // hill (east) → crest → steep drop → valley → vertical loop (back) →
+    // banked turn (west) → station. Rails are two offset TubeGeometries +
+    // spine; ties/supports/lights are InstancedMeshes, so the whole ride is
+    // ~55 draw calls. Train speed is energy-based in tick(): slow on the
+    // lift, fast in the valley/loop, easing into the station.
+    function buildRollerCoaster() {
+        const g = new THREE.Group();
+        const pts = [
+            [-1.55, 0.38, 1.02], [-0.7, 0.38, 1.02], [0.25, 0.42, 1.0], // station + lift foot
+            [0.95, 1.05, 0.82], [1.5, 1.78, 0.5], [1.72, 1.92, -0.05], // lift hill + crest
+            [1.45, 1.35, -0.62], [0.95, 0.5, -0.95], [0.35, 0.36, -1.02], // drop + valley
+            [-0.18, 0.42, -1.0], // loop entry (bottom)
+            [-0.52, 0.62, -1.0], [-0.78, 1.02, -1.0], [-0.72, 1.42, -1.0], // loop up/west/top
+            [-0.38, 1.58, -1.0], [-0.08, 1.28, -1.0], [-0.14, 0.82, -1.0], // loop over/down
+            [-0.42, 0.44, -0.98], // loop exit (bottom, heading west)
+            [-1.05, 0.42, -0.88], [-1.62, 0.58, -0.42], [-1.78, 0.5, 0.25], // banked west turn
+            [-1.72, 0.4, 0.78],
+        ].map((p) => new THREE.Vector3(...p));
+        const curve = new THREE.CatmullRomCurve3(pts, true, "catmullrom", 0.08);
+        const length = curve.getLength();
+        // Parallel-transport frames so the train rolls correctly in the loop.
+        const N = 260, frames = [];
+        let normal = new THREE.Vector3(0, 1, 0);
+        for (let i = 0; i < N; i++) {
+            const u = i / N;
+            const pos = curve.getPointAt(u);
+            const tan = curve.getTangentAt(u).normalize();
+            normal = normal.clone().sub(tan.clone().multiplyScalar(normal.dot(tan)));
+            if (normal.lengthSq() < 1e-6) normal = new THREE.Vector3(0, 0, 1).cross(tan);
+            normal.normalize();
+            // Bank into horizontal turns (not in the loop, where normal is up-ish).
+            const ahead = curve.getTangentAt((u + 0.012) % 1);
+            const turn = tan.x * ahead.z - tan.z * ahead.x;
+            const bank = THREE.MathUtils.clamp(-turn * 2.2, -0.45, 0.45) * Math.max(0, normal.y);
+            const side = new THREE.Vector3().crossVectors(tan, normal).normalize();
+            const up = normal.clone().multiplyScalar(Math.cos(bank)).add(side.clone().multiplyScalar(Math.sin(bank))).normalize();
+            const sideB = new THREE.Vector3().crossVectors(tan, up).normalize();
+            frames.push({ pos, tan, up, side: sideB });
+            normal = up.clone();
+        }
+        const frameAt = (u) => frames[((Math.floor(u * N) % N) + N) % N];
+        // Rails: two tubes offset by the frame side vector; spine below centre.
+        const railCurve = (off, down) => new THREE.CatmullRomCurve3(
+            frames.filter((_, i) => i % 4 === 0).map((f) =>
+                f.pos.clone().add(f.side.clone().multiplyScalar(off)).add(f.up.clone().multiplyScalar(-down))),
+            true, "catmullrom", 0.08);
+        for (const off of [-0.11, 0.11]) {
+            const rail = new THREE.Mesh(new THREE.TubeGeometry(railCurve(off, 0), 220, 0.028, 6, true), PAL.coasterRail);
+            rail.castShadow = true;
+            g.add(rail);
+        }
+        const spine = new THREE.Mesh(new THREE.TubeGeometry(railCurve(0, 0.09), 220, 0.045, 6, true), PAL.playRed);
+        g.add(spine);
+        // Ties + supports + chase lights, instanced.
+        const dummy = new THREE.Object3D();
+        const tieCount = 110;
+        const ties = new THREE.InstancedMesh(unitBoxGeo, PAL.benchIron, tieCount);
+        for (let i = 0; i < tieCount; i++) {
+            const f = frameAt(i / tieCount);
+            dummy.position.copy(f.pos).add(f.up.clone().multiplyScalar(-0.045));
+            dummy.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(f.tan, f.up, f.side));
+            dummy.scale.set(0.07, 0.035, 0.34);
+            dummy.updateMatrix();
+            ties.setMatrixAt(i, dummy.matrix);
+        }
+        ties.instanceMatrix.needsUpdate = true;
+        ties.userData.sharedGeometry = true;
+        g.add(ties);
+        const supPts = frames.filter((f, i) => i % 9 === 0 && f.pos.y > 0.55 && f.up.y > 0.35);
+        const supports = new THREE.InstancedMesh(unitCylGeo, PAL.playBlue, Math.max(1, supPts.length * 2));
+        let si = 0;
+        for (const f of supPts) {
+            for (const s of [-0.16, 0.16]) {
+                const top = f.pos.clone().add(f.side.clone().multiplyScalar(s)).add(new THREE.Vector3(0, -0.08, 0));
+                dummy.position.set(top.x + s * 0.35, top.y / 2, top.z);
+                dummy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0),
+                    top.clone().sub(dummy.position).normalize());
+                dummy.scale.set(0.045, dummy.position.distanceTo(top), 0.045);
+                dummy.updateMatrix();
+                supports.setMatrixAt(si++, dummy.matrix);
+            }
+        }
+        supports.count = si;
+        supports.instanceMatrix.needsUpdate = true;
+        supports.userData.sharedGeometry = true;
+        supports.castShadow = true;
+        g.add(supports);
+        // Night chase lights along the track: 3 phase groups, shared mats.
+        const lightMats = [PAL.coasterLightA, PAL.coasterLightB, PAL.coasterLightC];
+        for (let phase = 0; phase < 3; phase++) {
+            const bulbs = frames.filter((_, i) => i % 6 === phase * 2);
+            const inst = new THREE.InstancedMesh(unitBallGeo, lightMats[phase], bulbs.length);
+            bulbs.forEach((f, i) => {
+                dummy.position.copy(f.pos).add(f.up.clone().multiplyScalar(0.07));
+                dummy.quaternion.identity();
+                dummy.scale.setScalar(0.045);
+                dummy.updateMatrix();
+                inst.setMatrixAt(i, dummy.matrix);
+            });
+            inst.instanceMatrix.needsUpdate = true;
+            inst.userData.sharedGeometry = true;
+            g.add(inst);
+        }
+        // Lift chain: dark strip up the hill + motor house at the foot.
+        tube(g, 0.3, 0.36, 1.0, 1.52, 1.72, 0.52, 0.035, PAL.dark);
+        rbox(g, 0.42, 0.34, 0.42, 0.42, 0.17, 1.28, PAL.bldTeal, 0.06);
+        bcone(g, 0.34, 0.22, 0.42, 0.45, 1.28, PAL.bldPink, false, true);
+        // Station platform, canopy, queue rails, sign.
+        rbox(g, 2.3, 0.16, 0.62, -0.85, 0.16, 1.32, PAL.stnPlat, 0.05);
+        bbox(g, 2.3, 0.03, 0.08, -0.85, 0.26, 1.08, PAL.playYellow);
+        for (const x of [-1.85, -0.85, 0.15]) bcyl(g, 0.04, 0.85, x, 0.66, 1.52, PAL.sockWhite, "y", false, true);
+        const canopy = rbox(g, 2.5, 0.09, 0.85, -0.85, 1.14, 1.3, PAL.playRed, 0.05);
+        canopy.rotation.x = 0.1;
+        for (let i = 0; i < 5; i++) bbox(g, 0.42, 0.04, 0.8, -1.85 + i * 0.5, 1.19, 1.3, i % 2 ? PAL.sockWhite : PAL.playYellow).rotation.x = 0.1;
+        rbox(g, 0.9, 0.26, 0.06, -0.85, 1.42, 1.42, PAL.playPurple, 0.08, false); // sign board
+        for (let i = 0; i < 5; i++)
+            bball(g, 0.045, 0.045, 0.045, -1.18 + i * 0.17, 1.42, 1.47, lightMats[i % 3]);
+        for (const z of [1.58]) tube(g, -1.95, 0.55, z, 0.25, 0.55, z, 0.02, PAL.benchIron);
+        // Entrance arch + height sign at the west end.
+        for (const z of [0.72, 1.32]) bcyl(g, 0.05, 1.05, -1.92, 0.52, z, PAL.playPurple, "y", false, true);
+        rbox(g, 0.1, 0.18, 0.85, -1.92, 1.08, 1.02, PAL.playYellow, 0.05);
+        // Train: 3 cars with riders, positioned by tick() along the frames.
+        const carMats = [PAL.playRed, PAL.playYellow, PAL.playBlue];
+        const riderMats = [PAL.playGreen, PAL.playOrange, PAL.playPurple, PAL.bldPink];
+        const cars = carMats.map((mat, ci) => {
+            const car = new THREE.Group();
+            rbox(car, 0.52, 0.16, 0.34, 0, 0.1, 0, mat, 0.06);
+            rbox(car, 0.46, 0.14, 0.3, -0.02, 0.22, 0, PAL.cream, 0.05, false);
+            bbox(car, 0.1, 0.12, 0.3, 0.24, 0.2, 0, mat); // nose
+            for (const [rx, rz] of [[0.1, -0.08], [0.1, 0.08], [-0.14, -0.08], [-0.14, 0.08]]) {
+                bball(car, 0.055, 0.06, 0.055, rx, 0.36, rz, PAL.gFace);
+                bball(car, 0.06, 0.035, 0.06, rx, 0.42, rz, riderMats[(ci + (rz > 0 ? 1 : 0)) % 4]);
+                tube(car, rx, 0.3, rz, rx + 0.12, 0.46, rz * 1.6, 0.016, PAL.gFace); // hands up!
+            }
+            for (const wx of [-0.18, 0.18]) for (const wz of [-0.11, 0.11])
+                bcyl(car, 0.045, 0.04, wx, -0.01, wz, PAL.dark, "z");
+            g.add(car);
+            return car;
+        });
+        g.userData.coaster = { frames, length, cars, s: 0.02, speed: 0.6 };
+        return g;
+    }
+
     function buildAttraction(code) {
         const g = new THREE.Group();
         const post = (x, z, h = 0.58, mat = PAL.playBlue) => bcyl(g, 0.04, h, x, h / 2, z, mat, "y", false, true);
@@ -1505,16 +1653,8 @@ export function createGarden(canvas, opts = {}) {
             rbox(arm, 0.44, 0.16, 0.3, 0, -0.78, 0, PAL.playGreen, 0.06); // gondola
             bball(arm, 0.09, 0.09, 0.09, 0, 0.08, 0, PAL.playPurple); // counterweight
             g.add(arm);
-        } else {
-            g.scale.setScalar(0.78);
-            for (const [x, z] of [[-0.42, -0.35], [0.42, -0.35], [-0.42, 0.35], [0.42, 0.35]])
-                post(x, z, 0.42, PAL.playYellow);
-            const track = btorus(g, 0.44, 0.07, 0, 0.48, 0, PAL.ferryTrim); // pink oval track
-            track.scale.set(1.05, 0.82, 0.9);
-            // Cars stay direct children: tick() finds the playRed car and slides it.
-            rbox(g, 0.26, 0.13, 0.2, -0.18, 0.58, -0.35, PAL.playRed, 0.05);
-            rbox(g, 0.26, 0.13, 0.2, 0.12, 0.58, -0.35, PAL.playYellow, 0.05);
-            g.userData.coaster = true;
+        } else if (code === "rollercoaster") {
+            return buildRollerCoaster(); // 4x3, animated in tick()
         }
         return g;
     }
@@ -2841,7 +2981,104 @@ export function createGarden(canvas, opts = {}) {
         holidayName = name || null;
         buildHoliday();
     }
+    // Elevated monorail station (1x1 placement kept for compatibility).
+    // Local +z faces the adjacent track (stationFacing). Beam centre is at
+    // local y=0.72, train floor ~0.45, so the platform top sits at y=0.50 —
+    // level with the train doors. Platform/escalator overhang the tile
+    // slightly (front edge z=0.62 toward the train, escalator foot x=-0.82);
+    // reserved cells stay 1x1, documented in docs/garden.md.
+    function buildMonorailStation() {
+        const g = new THREE.Group();
+        const PLAT = 0.5; // platform top, aligned with monorail train floor
+        // Ground plaza + pillars.
+        rbox(g, 1.06, 0.08, 1.06, 0, 0.04, 0.02, PAL.stoneWarm, 0.04);
+        for (const [x, z] of [[-0.42, 0.42], [0.42, 0.42], [-0.42, -0.34], [0.42, -0.34]]) {
+            bcyl(g, 0.07, PLAT, x, PLAT / 2, z, PAL.sockWhite, "y", false, true);
+            bcyl(g, 0.11, 0.07, x, 0.1, z, PAL.bldTeal);
+            bcyl(g, 0.1, 0.06, x, PLAT - 0.04, z, PAL.bldTeal);
+        }
+        // Elevated platform slab, front edge reaching toward the train.
+        rbox(g, 1.18, 0.09, 1.08, 0, PLAT - 0.045, 0.08, PAL.stnPlat, 0.04);
+        bbox(g, 1.18, 0.025, 0.09, 0, PLAT + 0.012, 0.55, PAL.playYellow); // tactile warning strip
+        bbox(g, 1.18, 0.02, 0.04, 0, PLAT + 0.01, 0.44, PAL.sockWhite);
+        // Platform screen gates: glass panels with door gaps at x=±0.28.
+        for (const [x, w] of [[-0.5, 0.18], [0, 0.34], [0.5, 0.18]]) {
+            const glass = bbox(g, w, 0.3, 0.03, x, PLAT + 0.17, 0.58, PAL.glass, true);
+            glass.userData.glowDay = PAL.glass;
+            bbox(g, w, 0.045, 0.05, x, PLAT + 0.34, 0.58, PAL.bldTeal);
+        }
+        for (const x of [-0.59, -0.41, -0.17, 0.17, 0.41, 0.59])
+            bcyl(g, 0.022, 0.36, x, PLAT + 0.18, 0.58, PAL.benchIron);
+        // Back railing.
+        tube(g, -0.56, PLAT + 0.34, -0.44, 0.56, PLAT + 0.34, -0.44, 0.022, PAL.benchIron);
+        for (const x of [-0.56, -0.28, 0, 0.28, 0.56])
+            bcyl(g, 0.018, 0.34, x, PLAT + 0.17, -0.44, PAL.benchIron);
+        // Canopy roof on back columns, curved-look double slab + ridge.
+        for (const x of [-0.5, 0.5]) bcyl(g, 0.04, 0.78, x, PLAT + 0.39, -0.38, PAL.sockWhite, "y", false, true);
+        const roof = rbox(g, 1.3, 0.09, 1.14, 0, PLAT + 0.82, 0.04, PAL.bldTeal, 0.05);
+        roof.rotation.x = 0.07;
+        bcyl(g, 0.055, 1.3, 0, PLAT + 0.9, -0.3, PAL.bldTeal, "x");
+        bbox(g, 1.3, 0.05, 0.05, 0, PLAT + 0.76, 0.6, PAL.monoTrim); // pink fascia
+        // Hanging sign + clock, facing the train/platform.
+        rbox(g, 0.62, 0.2, 0.05, 0, PLAT + 0.58, 0.34, PAL.bldTeal, 0.06, false);
+        bbox(g, 0.2, 0.07, 0.03, -0.16, PLAT + 0.58, 0.38, PAL.sockWhite);
+        bbox(g, 0.2, 0.07, 0.03, 0.16, PLAT + 0.58, 0.38, PAL.sockWhite);
+        bbox(g, 0.14, 0.13, 0.04, 0, PLAT + 0.58, 0.38, PAL.monoTrim);
+        for (const x of [-0.24, 0.24]) tube(g, x, PLAT + 0.68, 0.34, x, PLAT + 0.8, 0.34, 0.014, PAL.benchIron);
+        const clock = bcyl(g, 0.09, 0.04, 0.48, PLAT + 0.58, 0.34, PAL.sockWhite, "z");
+        clock.userData.glow = true; clock.userData.glowDay = PAL.sockWhite;
+        tube(g, 0.48, PLAT + 0.58, 0.37, 0.48, PLAT + 0.64, 0.37, 0.01, PAL.dark);
+        tube(g, 0.48, PLAT + 0.58, 0.37, 0.53, PLAT + 0.58, 0.37, 0.01, PAL.dark);
+        // Bench, lamp (night glow), planter on the platform.
+        bbox(g, 0.52, 0.06, 0.16, 0.18, PLAT + 0.16, -0.24, PAL.benchWood);
+        bbox(g, 0.52, 0.14, 0.04, 0.18, PLAT + 0.3, -0.33, PAL.benchWood);
+        for (const x of [-0.02, 0.38]) bbox(g, 0.06, 0.16, 0.14, x, PLAT + 0.08, -0.24, PAL.benchIron);
+        bcyl(g, 0.025, 0.52, -0.52, PLAT + 0.26, 0.3, PAL.lampPost);
+        const globe = bball(g, 0.07, 0.08, 0.07, -0.52, PLAT + 0.58, 0.3, PAL.sockWhite, true);
+        globe.userData.glowDay = PAL.sockWhite;
+        bbox(g, 0.3, 0.13, 0.15, 0.42, PLAT + 0.07, -0.36, PAL.leaf);
+        bball(g, 0.045, 0.045, 0.045, 0.34, PLAT + 0.16, -0.36, PAL.bloom);
+        bball(g, 0.045, 0.045, 0.045, 0.5, PLAT + 0.16, -0.36, PAL.bloomY);
+        // Escalator: back lane, rising west→east from ground to platform.
+        // Animated steps are ticked via userData.escalator (attractionModels).
+        const esc = { x0: -0.82, y0: 0.07, x1: -0.08, y1: PLAT + 0.02, z: -0.26, steps: [] };
+        const slope = Math.atan2(esc.y1 - esc.y0, esc.x1 - esc.x0);
+        const escLen = Math.hypot(esc.x1 - esc.x0, esc.y1 - esc.y0);
+        const truss = rbox(g, escLen, 0.1, 0.34, (esc.x0 + esc.x1) / 2, (esc.y0 + esc.y1) / 2 - 0.09, esc.z, PAL.benchIron, 0.04);
+        truss.rotation.z = slope;
+        for (const dz of [-0.19, 0.19]) {
+            const bal = rbox(g, escLen, 0.16, 0.035, (esc.x0 + esc.x1) / 2, (esc.y0 + esc.y1) / 2 + 0.12, esc.z + dz, PAL.glass, 0.03, false);
+            bal.rotation.z = slope;
+            bal.userData.glow = true; bal.userData.glowDay = PAL.glass;
+            tube(g, esc.x0 - 0.04, esc.y0 + 0.24, esc.z + dz, esc.x1 + 0.04, esc.y1 + 0.24, esc.z + dz, 0.025, PAL.dark); // handrail
+        }
+        for (let i = 0; i < 9; i++) {
+            const step = new THREE.Group();
+            step.position.z = esc.z;
+            bbox(step, 0.11, 0.035, 0.3, 0, 0, 0, i % 2 ? PAL.stnPlat : PAL.sockWhite);
+            bbox(step, 0.11, 0.012, 0.3, 0, 0.024, 0, PAL.playYellow); // step nosing
+            g.add(step);
+            esc.steps.push(step);
+        }
+        rbox(g, 0.24, 0.06, 0.4, esc.x0 - 0.08, 0.05, esc.z, PAL.stnPlat, 0.03); // entry plate
+        bball(g, 0.05, 0.05, 0.05, esc.x0 - 0.08, 0.16, esc.z + 0.24, PAL.playGreen, true).userData.glowDay = PAL.playGreen;
+        g.userData.escalator = esc;
+        // Stairs beside the escalator (front lane, same rise).
+        for (let i = 0; i < 5; i++)
+            bbox(g, 0.16, 0.05, 0.3, -0.72 + i * 0.15, 0.08 + i * 0.1, 0.18, PAL.stoneWarm);
+        tube(g, -0.8, 0.32, 0.36, -0.02, 0.82, 0.36, 0.02, PAL.benchIron);
+        // Glass elevator shaft at the east end, ground → platform.
+        const shaft = rbox(g, 0.3, PLAT + 0.42, 0.3, 0.44, (PLAT + 0.42) / 2, 0.18, PAL.glass, 0.04, false);
+        shaft.userData.glow = true; shaft.userData.glowDay = PAL.glass;
+        rbox(g, 0.36, 0.07, 0.36, 0.44, PLAT + 0.46, 0.18, PAL.bldTeal, 0.04);
+        bbox(g, 0.16, 0.34, 0.03, 0.44, 0.2, 0.34, PAL.benchIron); // lift door
+        bbox(g, 0.16, 0.3, 0.03, 0.44, PLAT + 0.18, 0.34, PAL.monoTrim);
+        bball(g, 0.04, 0.04, 0.04, 0.44, PLAT + 0.55, 0.18, PAL.playYellow, true).userData.glowDay = PAL.playYellow;
+        return g;
+    }
+
     function buildStation(monorail = false) {
+        if (monorail) return buildMonorailStation();
         const g = new THREE.Group();
         const roofMat = monorail ? PAL.bldTeal : PAL.bldPink;
         rbox(g, 0.94, 0.1, 0.52, 0, 0.05, 0, PAL.stoneWarm, 0.04); // platform
@@ -3168,13 +3405,24 @@ export function createGarden(canvas, opts = {}) {
                     code: it.code,
                     ...(monorailSurface ? { monorailSurface } : {}),
                 });
-            } else if (isBuilding(it.code) || isSquishy(it.code) || isDecor(it.code)) {
+            } else if (isBuilding(it.code) || isSquishy(it.code) || isDecor(it.code) || it.code === "rollercoaster") {
                 for (const spot of footprintCells(it.code, it.col, it.row, it.rotation || 0))
                     set(spot.col, spot.row, {
                         occupant: isSquishy(it.code) ? "squishy" : "structure",
                         code: it.code,
                         ref: it.id,
                     });
+            } else if (it.code === "rollercoaster") {
+                // 4x3 footprint reserves its cells, but a coaster placed before
+                // the footprint existed is grandfathered: cells already holding
+                // a plant/item/surface keep their occupant (no eviction), the
+                // ride still renders and runs over them.
+                for (const spot of footprintCells(it.code, it.col, it.row, it.rotation || 0)) {
+                    const existing = cells.get(cellKey(spot.col, spot.row));
+                    if (!existing?.occupant && !HARD.includes(existing?.surface))
+                        set(spot.col, spot.row, { occupant: "structure", code: it.code, ref: it.id });
+                }
+                set(it.col, it.row, { occupant: "structure", code: it.code, ref: it.id });
             } else if (isStructure(it.code) || isAttraction(it.code))
                 set(it.col, it.row, { surface: structureSurface(it.code), occupant: "structure", code: it.code });
             else if (isStation(it.code) || isTower(it.code) || isTerminal(it.code))
@@ -4924,7 +5172,7 @@ export function createGarden(canvas, opts = {}) {
         if (isTerminal(it.code))
             g.rotation.y = rot + (runway ? Math.atan2(-(runway.c - it.col), -(runway.r - it.row)) : 0);
         addItemGroup(it, g);
-        if (isAttraction(it.code) || it.code === "windsock" || it.code === "seagull")
+        if (isAttraction(it.code) || it.code === "windsock" || it.code === "seagull" || isMonorailStation(it.code))
             attractionModels.push({ group: g, code: it.code, phase: it.col * 0.7 + it.row * 0.4 });
         if (it.code === "cottage") cottageSpot = new THREE.Vector3(x, TOP + 0.6, z);
         return g;
@@ -5293,8 +5541,16 @@ export function createGarden(canvas, opts = {}) {
             return { ok: true };
         }
         if (kind === "attraction") {
-            if (cell && (occupantBlocks(cell, kind) || isHardSurface(cell.surface)))
-                return { ok: false, reason: "That playground block is taken." };
+            // Footprint attractions (roller coaster 4x3) need every cell clear;
+            // 1x1 attractions keep the single-cell check. Moving/rotating an
+            // existing coaster validates the new footprint the same way.
+            for (const spot of footprintCells(code, c, r, rotation)) {
+                const target = cells.get(cellKey(spot.col, spot.row));
+                if (target && ((target.occupant && target.occupant !== "animal") || isHardSurface(target.surface) || target.monorailSurface))
+                    return { ok: false, reason: code === "rollercoaster"
+                        ? "The roller coaster needs a clear 4×3 area (3×4 rotated)."
+                        : "That playground block is taken." };
+            }
             return { ok: true };
         }
         if (kind === "car") {
@@ -5975,7 +6231,7 @@ export function createGarden(canvas, opts = {}) {
         if (cellHere?.occupant === "plant") return { kind: "plant", wordId: cellHere.ref };
         for (const it of placedItems) {
             const isInsideBuilding =
-                (isBuilding(it.code) || isSquishy(it.code) || isDecor(it.code)) &&
+                (isBuilding(it.code) || isSquishy(it.code) || isDecor(it.code) || it.code === "rollercoaster") &&
                 it.col != null &&
                 footprintCells(it.code, it.col, it.row, it.rotation || 0).some(
                     (spot) => spot.col === col && spot.row === row,
@@ -6873,9 +7129,44 @@ export function createGarden(canvas, opts = {}) {
                     head.rotation.y = Math.sin(t * 0.6 + phase) * 0.5;
                     head.rotation.x = Math.max(0, Math.sin(t * 2.2 + phase)) * 0.12; // occasional bob
                 }
+            } else if (code === "monorailstation") {
+                const esc = group.userData.escalator;
+                if (esc && !reducedMotion) {
+                    esc.steps.forEach((step, i) => {
+                        const u = (i / esc.steps.length + t * 0.14 + phase * 0.01) % 1;
+                        step.position.x = esc.x0 + (esc.x1 - esc.x0) * u;
+                        step.position.y = esc.y0 + (esc.y1 - esc.y0) * u;
+                    });
+                }
             } else if (code === "rollercoaster") {
-                const car = group.children.find((o) => o.material === PAL.playRed || o.material === PAL.playYellow);
-                if (car) car.position.x = -0.18 + ((t * 0.12 + phase) % 0.54);
+                const co = group.userData.coaster;
+                if (co) {
+                    const N = co.frames.length;
+                    const frameAt = (u) => co.frames[((Math.floor(u * N) % N) + N) % N];
+                    if (!reducedMotion) {
+                        const f = frameAt(co.s);
+                        // Energy speed: slow chain lift, fast valley/loop,
+                        // gentle through the station straight.
+                        const onLift = f.pos.x > 0.25 && f.pos.z > 0.3 && f.tan.y > 0.25;
+                        const inStation = f.pos.z > 0.9 && f.pos.y < 0.5;
+                        const target = onLift ? 0.55 : inStation ? 0.85
+                            : Math.min(3.4, 0.9 + Math.sqrt(Math.max(0, 1.95 - f.pos.y)) * 1.9);
+                        co.speed += (target - co.speed) * Math.min(1, dt * (onLift || inStation ? 1.6 : 3.2));
+                        co.s = (co.s + (co.speed * dt) / co.length) % 1;
+                    }
+                    co.cars.forEach((car, ci) => {
+                        const f = frameAt(co.s - (ci * 0.62) / co.length);
+                        car.position.copy(f.pos).add(f.up.clone().multiplyScalar(0.05));
+                        car.quaternion.setFromRotationMatrix(
+                            new THREE.Matrix4().makeBasis(f.tan, f.up, f.side));
+                    });
+                    // Night chase lights (shared phase materials).
+                    [PAL.coasterLightA, PAL.coasterLightB, PAL.coasterLightC].forEach((mat, i) => {
+                        mat.emissiveIntensity = isNight
+                            ? 0.5 + Math.pow(Math.max(0, Math.sin(t * 5 - i * 2.1)), 2) * 1.6
+                            : 0.25;
+                    });
+                }
             }
         }
 
