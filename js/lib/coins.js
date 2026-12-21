@@ -34,7 +34,8 @@ export function computeCoins({
 // squishy: true → a soft animated placeable (js/lib/squishies.js models);
 //   breathes idly and squash-bounces when tapped in the garden.
 // walk:  true → a ground animal walker (voxel model, stacks).
-// animal:true → a ground animal with a persisted home cell; fences constrain roam.
+// animal:true → a ground animal/pedestrian with a learner-placed home cell
+//   (placeable tray item like everything else); fences constrain roam.
 // placeable: true → the learner drags it from the tray onto a specific block and
 //   it remembers its position (col/grid_row/rotation in garden_items). Surface
 //   tiles (road/trail/sidewalk/rail/crossing/fence/runway) sit on a grass block; vehicles (car/bus/train/traincar/privatejet) ride a track/runway.
@@ -65,7 +66,7 @@ export const SHOP = {
     lifering: { name: "Life Ring Post", icon: "🛟", cost: 20, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], decorSurfaces: ["beach", "sidewalk"], desc: "Safety first by the water" },
     seagull: { name: "Seagull", icon: "🕊️", cost: 20, layer: "ground", type: "decoration", cat: "decor", placeable: true, decor: true, footprint: [1, 1], decorSurfaces: ["beach", "sidewalk"], desc: "Perches and watches the water" },
 
-    // --- Ground animals (voxel models that walk freely on the land; stack) ---
+    // --- Ground animals (place the home cell from the tray; then they wander) ---
     cat: {
         name: "Cat",
         icon: "🐱",
@@ -75,6 +76,8 @@ export const SHOP = {
         cat: "animals",
         walk: true,
         animal: true,
+        placeable: true,
+        footprint: [1, 1],
         desc: "Wanders the grass",
     },
     dog: {
@@ -86,6 +89,8 @@ export const SHOP = {
         cat: "animals",
         walk: true,
         animal: true,
+        placeable: true,
+        footprint: [1, 1],
         desc: "Roams and barks now and then",
     },
     rabbit: {
@@ -97,6 +102,8 @@ export const SHOP = {
         cat: "animals",
         walk: true,
         animal: true,
+        placeable: true,
+        footprint: [1, 1],
         desc: "Hops around the field",
     },
     chicken: {
@@ -108,6 +115,8 @@ export const SHOP = {
         cat: "animals",
         walk: true,
         animal: true,
+        placeable: true,
+        footprint: [1, 1],
         desc: "Pecks around the grass",
     },
     pig: {
@@ -119,6 +128,8 @@ export const SHOP = {
         cat: "animals",
         walk: true,
         animal: true,
+        placeable: true,
+        footprint: [1, 1],
         desc: "Snuffles across the land",
     },
     cow: {
@@ -130,6 +141,8 @@ export const SHOP = {
         cat: "animals",
         walk: true,
         animal: true,
+        placeable: true,
+        footprint: [1, 1],
         desc: "Grazes slowly on the grass",
     },
     deer: {
@@ -141,6 +154,8 @@ export const SHOP = {
         cat: "animals",
         walk: true,
         animal: true,
+        placeable: true,
+        footprint: [1, 1],
         desc: "Steps lightly in fenced meadows",
     },
     bear: {
@@ -152,13 +167,15 @@ export const SHOP = {
         cat: "animals",
         walk: true,
         animal: true,
+        placeable: true,
+        footprint: [1, 1],
         desc: "Lumbers through its enclosure",
     },
 
-    // --- Structures (voxel models with persisted positions; buy as many as you like) ---
-    pond: { name: "Pond", icon: "🟦", cost: 50, layer: "ground", type: "decoration", cat: "structures" },
-    fountain: { name: "Fountain", icon: "⛲", cost: 80, layer: "ground", type: "decoration", cat: "structures" },
-    cottage: { name: "Cottage", icon: "🏡", cost: 150, layer: "ground", type: "decoration", cat: "structures" },
+    // --- Structures (placeable tray items; buy as many as you like) ---
+    pond: { name: "Pond", icon: "🟦", cost: 50, layer: "ground", type: "decoration", cat: "structures", placeable: true, footprint: [1, 1], desc: "Place it on a clear grass block" },
+    fountain: { name: "Fountain", icon: "⛲", cost: 80, layer: "ground", type: "decoration", cat: "structures", placeable: true, footprint: [1, 1], desc: "Place it on a clear grass block" },
+    cottage: { name: "Cottage", icon: "🏡", cost: 150, layer: "ground", type: "decoration", cat: "structures", placeable: true, footprint: [1, 1], desc: "Place it on a clear grass block · rotate in Arrange" },
     basketballcourt: {
         name: "Basketball Court",
         icon: "🏀",
@@ -788,7 +805,9 @@ export const SHOP = {
         cat: "animals",
         walk: true,
         animal: true,
-        desc: "Mostly follows Sidewalks and Trails; some roam freely",
+        placeable: true,
+        footprint: [1, 1],
+        desc: "Place its home on grass, a Trail or a Sidewalk; it starts there",
     },
 
     // --- Squishies (soft animated placeables; tap to squish) ---

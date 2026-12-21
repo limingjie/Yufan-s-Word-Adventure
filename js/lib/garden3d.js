@@ -278,7 +278,6 @@ export function createGarden(canvas, opts = {}) {
     const words = opts.words || [];
     const dueIds = opts.dueIds || new Set();
     const pedestrianOutfits = new Map();
-    const pedestrianSpawnCells = new Map();
     const onClick = opts.onPlantClick || (() => {});
     const cb = {
         assignHomes: opts.onAssignHomes || (() => {}),
@@ -3820,42 +3819,6 @@ export function createGarden(canvas, opts = {}) {
         return { col: prefC, row: prefR };
     }
 
-    // Give every structure (pond/fountain/cottage) a fixed home, persisting any
-    // that lack one. Runs before plant homes so structures sit centrally.
-    function assignStructureHomes() {
-        const need = placedItems.filter((it) => isStructure(it.code) && it.col == null);
-        if (!need.length) return;
-        const cells = computeCells();
-        for (const it of need) {
-            const spot = nearestFreeCell(0, 0, cells);
-            it.col = spot.col;
-            it.row = spot.row;
-            it.rotation = it.rotation || 0;
-            cells.set(cellKey(spot.col, spot.row), {
-                surface: structureSurface(it.code),
-                occupant: "structure",
-                code: it.code,
-            });
-            cb.itemMoved(it.id, it.col, it.row, 0);
-        }
-    }
-
-    // Give bought ground animals a fixed home cell. Their live walking position
-    // is runtime-only; the home cell controls their fenced roaming region.
-    function assignAnimalHomes() {
-        const need = placedItems.filter((it) => isAnimal(it.code) && it.col == null);
-        if (!need.length) return;
-        const cells = computeCells();
-        for (const it of need) {
-            const spot = nearestFreeCell(0, 0, cells);
-            it.col = spot.col;
-            it.row = spot.row;
-            it.rotation = it.rotation || 0;
-            cells.set(cellKey(spot.col, spot.row), { occupant: "animal", code: it.code, ref: it.id });
-            cb.itemMoved(it.id, it.col, it.row, 0);
-        }
-    }
-
     // Blocked check against a shared map: the animal's own occupant entry
     // (ref === its id) does not block itself; anything else on the home
     // cell, or a hard surface under it, does.
@@ -3864,7 +3827,11 @@ export function createGarden(canvas, opts = {}) {
         const cell = cells.get(cellKey(it.col, it.row));
         if (!cell) return false;
         const occupant = cell.occupant && !(cell.occupant === "animal" && cell.ref === it.id);
-        return !!(occupant || HARD.includes(cell.surface));
+        // A pedestrian home the learner placed on a Trail/Sidewalk is
+        // valid (validPlacement allows it) — never re-home it off.
+        const hard = HARD.includes(cell.surface) &&
+            !(it.code === "pedestrian" && WALKWAY_SURFACES.has(cell.surface));
+        return !!(occupant || hard);
     }
 
     // One shared cells map for every animal (was computeCells() per animal,
@@ -3909,8 +3876,9 @@ export function createGarden(canvas, opts = {}) {
         cb.assignHomes(newHomes);
     }
 
-    assignStructureHomes();
-    assignAnimalHomes();
+    // Pond/fountain/cottage, animals and pedestrians are learner-placed
+    // tray items: unplaced rows never reach the scene (page keeps them in
+    // the tray), placed rows keep their saved home. No auto-assignment.
     assignPlantHomes();
     rehomeBlockedAnimals();
 
@@ -6179,7 +6147,7 @@ export function createGarden(canvas, opts = {}) {
     function addDecoration(code) {
         const info = SHOP[code];
         if (!info || info.layer === "theme" || info.type === "hint") return;
-        if (info.placeable || STRUCTURE_CODES.includes(code) || info.station || info.animal) return; // placed/structure/animals handled in layout
+        if (info.placeable || info.station) return; // tray-placed items handled in layout
         if (code === "gnome" || info.walk) return addWalker(code);
         if (info.layer === "sky") {
             const kind = code === "bees" ? "bee" : code === "bird" ? "bird" : "butterfly";
@@ -6259,42 +6227,6 @@ export function createGarden(canvas, opts = {}) {
         const keys = [...w.region];
         if (!keys.length) return randomPointInCell(w.home.c, w.home.r);
         const [c, r] = keys[Math.floor(Math.random() * keys.length)].split(":").map(Number);
-        return randomPointInCell(c, r);
-    }
-
-    function randomPedestrianStart(home, id) {
-        const region = reachableAnimalCells(home);
-        const isFreeStart = (key) => {
-            if (!region.has(key)) return false;
-            const cell = currentCells.get(key);
-            return (
-                !cell?.occupant ||
-                (cell.occupant === "animal" && cell.code === "pedestrian" && cell.ref === id)
-            );
-        };
-        const pathStarts = [...region].filter(
-            (key) => isFreeStart(key) && WALKWAY_SURFACES.has(currentCells.get(key)?.surface),
-        );
-        const eligible = pathStarts.length ? pathStarts : [...region].filter(isFreeStart);
-        const eligibleSet = new Set(eligible);
-        const saved = pedestrianSpawnCells.get(id);
-        if (saved && eligibleSet.has(saved)) {
-            const [c, r] = saved.split(":").map(Number);
-            return randomPointInCell(c, r);
-        }
-
-        const reserved = new Set(
-            [...pedestrianSpawnCells.entries()]
-                .filter(([otherId, key]) => otherId !== id && eligibleSet.has(key))
-                .map(([, key]) => key),
-        );
-        const candidates = eligible.filter((key) => !reserved.has(key));
-        if (!candidates.length && !eligible.length) return randomPointInCell(home.c, home.r);
-
-        const choices = candidates.length ? candidates : eligible;
-        const key = choices[Math.floor(Math.random() * choices.length)];
-        pedestrianSpawnCells.set(id, key);
-        const [c, r] = key.split(":").map(Number);
         return randomPointInCell(c, r);
     }
 
@@ -6411,8 +6343,9 @@ export function createGarden(canvas, opts = {}) {
         if (item) obj.userData = { ...obj.userData, itemId: item.id };
         let pos;
         if (!home) pos = randomFieldPoint();
+        // Animals and pedestrians spawn at the home cell the learner
+        // placed (exact centre in Arrange so it is easy to grab).
         else if (arrange) pos = new THREE.Vector3(worldX(home.c), TOP, worldZ(home.r));
-        else if (code === "pedestrian") pos = randomPedestrianStart(home, item.id);
         else pos = randomPointInCell(home.c, home.r);
         const [minSpeed, maxSpeed] = WALKER_SPEED_RANGES[code] || [0.55, 0.8];
         const w = {
@@ -7169,22 +7102,6 @@ export function createGarden(canvas, opts = {}) {
         cb.selectItem(null);
         cb.itemRemoved(id);
         refreshAfterEdit(removed || null);
-    }
-    // A freshly-bought structure (pond/fountain/cottage) gets an auto-assigned,
-    // persisted home and appears live — no full page reload, so the shop stays open.
-    function addStructure(id, code) {
-        const it = { id, code, col: null, row: null, rotation: 0 };
-        placedItems.push(it);
-        assignStructureHomes();
-        refreshAfterEdit(it);
-        arrivalDelight(it);
-    }
-    function addAnimal(id, code) {
-        const it = { id, code, col: null, row: null, rotation: 0 };
-        placedItems.push(it);
-        assignAnimalHomes();
-        refreshAfterEdit(it);
-        arrivalDelight(it); // sparkle + pop at its new home (no group squash)
     }
     function setCarColor(id, paint) {
         const it = placedItems.find((p) => p.id === id);
@@ -8646,8 +8563,6 @@ export function createGarden(canvas, opts = {}) {
         removeSelected,
         rotateItem,
         setItemRotation,
-        addStructure,
-        addAnimal,
         setCarColor,
         setBunVariant,
         setPlaneStyle,

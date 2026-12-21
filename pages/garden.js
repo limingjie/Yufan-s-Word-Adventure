@@ -110,20 +110,14 @@ export async function render(container, visitId = null) {
     let skyAnim = 0;
     let precipWeather = null;
 
-    // Stored layout: plant positions + positioned ground items. Structures and
-    // animals are passed even when col is null so the garden auto-assigns +
-    // persists homes for them.
-    const STRUCTURES = ["pond", "fountain", "cottage"];
-    const isAnimal = (code) => !!SHOP[code]?.animal;
-    const isGround = (code) => isPlaceable(code) || STRUCTURES.includes(code) || isAnimal(code);
+    // Stored layout: plant positions + positioned ground items. Pond/
+    // fountain/cottage, animals and pedestrians are ordinary placeables:
+    // col == null waits in the tray for the learner to place (legacy
+    // unplaced rows included); placed rows keep their saved spot.
+    const isGround = (code) => isPlaceable(code);
     const plantPos = new Map(plantRows.map((p) => [p.word_id, { col: p.col, row: p.grid_row }]));
     const placed = items
-        .filter(
-            (i) =>
-                STRUCTURES.includes(i.item_code) ||
-                isAnimal(i.item_code) ||
-                (isPlaceable(i.item_code) && i.col != null),
-        )
+        .filter((i) => isPlaceable(i.item_code) && i.col != null)
         .map((i) => ({
             id: i.id,
             code: i.item_code,
@@ -1321,7 +1315,7 @@ export async function render(container, visitId = null) {
                     ? `<span class="tray-hint-place">👆 Tap a square to place ${SHOP[pendingPlace.code].icon} ${esc(SHOP[pendingPlace.code].name)}</span>${armedCount > 1 ? ` · ×${armedCount} in tray` : ""}<button type="button" class="tray-cancel" id="trayCancelPlace">✕ Cancel</button>`
                     : unplaced.length
                       ? "Drag onto a block. Tap a building to rotate (↻ or R) or remove it."
-                      : "Buy roads, rails, fences, runways, vehicles, towers or squishies in the 🛒 Shop, then drag them here."
+                      : "Buy roads, animals, a pond, vehicles or squishies in the 🛒 Shop, then drag them here."
             }</div>
             <div class="tray-row">${chips}</div>`;
         tray.querySelector("#trayCancelPlace")?.addEventListener("click", () => {
@@ -1681,18 +1675,6 @@ export async function render(container, visitId = null) {
                         { label: "Keep shopping" },
                     ],
                 });
-                return;
-            }
-            if (STRUCTURES.includes(code)) {
-                res.ids.forEach((id) => controller?.addStructure(id, code)); // auto-placed + persisted live
-                toast(`${SHOP[code].icon} ${SHOP[code].name} ×${quantity} added to your garden!`);
-                renderShop();
-                return;
-            }
-            if (isAnimal(code)) {
-                res.ids.forEach((id) => controller?.addAnimal(id, code)); // auto-placed + persisted live
-                toast(`${SHOP[code].icon} ${SHOP[code].name} ×${quantity} added to your garden!`);
-                renderShop();
                 return;
             }
             res.ids.forEach(() => controller?.addDecoration(code));

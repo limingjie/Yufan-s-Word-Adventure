@@ -121,7 +121,7 @@ id         uuid PRIMARY KEY DEFAULT gen_random_uuid()
 user_id    uuid REFERENCES profiles(id) ON DELETE CASCADE
 item_code  text NOT NULL            -- maps to coins.js SHOP
 col        int                      -- chosen block for placeables/structures/animals…
-grid_row   int                      -- …NULL = tray/unplaced, or needs auto-home
+grid_row   int                      -- …NULL = tray/unplaced (learner places it)
 rotation   int  DEFAULT 0           -- retained for compatibility; UI auto-faces most items
 paint      text                      -- car paint or airplane coating metadata
 airline    text                      -- airplane airline/livery selection
@@ -132,7 +132,8 @@ created_at timestamptz DEFAULT now()
 Items **stack** (one row per purchase). Coin balance is derived as
 `earned − Σ(item costs)` (`getUserCoins`), so deleting a row refunds it; never add
 a stored balance. Placeable playset items (road/highway/rail/crossing/fence/runway/station/controltower/car/bus/train/traincar/privatejet/buildings),
-structures and ground-animal homes carry their position here.
+pond/fountain/cottage and ground-animal/pedestrian homes carry their
+learner-placed position here; `col IS NULL` waits in the Arrange tray.
 
 ### `garden_plants` (stored plant positions)
 ```sql

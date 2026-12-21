@@ -111,7 +111,7 @@ onto chosen blocks:
   through the purchase, remaining count shown in the tray. Placing a squishy
   prompts afterwards: the Glitter Bun opens its colour/lid/face panel with a
   customise toast, other squishies offer “✓ Done — tap to squish”. Every newly
-  placed item (tap, drag drop, or auto-placed structure/animal) lands with an
+  placed item (tap or drag drop) lands with an
   **arrival bounce + sparkle + soft pop** (`arrivalDelight` in garden3d.js,
   `placementSound` in audio.js): squishies reuse their tap spring,
   buildings/vehicles/decor get a small generic squash, surface tiles sparkle
@@ -158,9 +158,10 @@ onto chosen blocks:
 - **Ocean playset:** Ocean Blocks form the boat network, Beach Blocks mark the shoreline, and Boats
   and Ferries sail across connected ocean cells. Road Bridges and Rail Bridges are placed on ocean blocks and join only their matching network across both banks (cars/trains cross the deck); the Stone Footbridge spans ocean/trail/sidewalk/beach and pedestrians cross it between trail/sidewalk banks. All bridge decks are raised on corner piers, so boats and ferries sail underneath road, rail, footbridge and monorail bridges alike; bank roads/rails/trails ramp up to deck height. Cars may be placed on Parking Lots; each occupied parking space adds
   one derived coin to the wallet. Car paint is stable per purchased car (red, blue, or green).
-- **Pedestrians and crosswalks:** Pedestrians keep persisted home cells for Arrange mode and
-  their fence-connected roaming area, but start on a random free Sidewalk or Trail cell each
-  garden load. If neither exists, they start on a random free cell in that region. Their
+- **Pedestrians and crosswalks:** Pedestrians are bought into the tray like
+  everything else; the learner places the home cell (grass, Sidewalk or Trail)
+  with Place now or a tray drag, and the pedestrian **spawns at that home**
+  each garden load. The home also sets the fence-connected roaming area. Their
   outfits vary and remain stable during that garden session. About 85% follow connected
   Sidewalk / Trail routes, using Crosswalk overlays to cross roads; the remaining 15% roam
   freely. Pedestrians can be placed on grass, Sidewalks, or Trails. Walker speeds vary by
@@ -208,9 +209,10 @@ onto chosen blocks:
   buses; trains dwell ~2.5 s and buses ~2.0 s (`st.dwell`) then continue.
 - **Monorail stations** are elevated: platform top level with the train floor/doors beside the beam, platform screen gates with door gaps, canopy, hanging sign and clock, benches and night-glowing lamp, an animated escalator (moving steps) plus stairs and a glass elevator shaft down to the ground plaza. Placement stays 1×1 beside the track for compatibility; the platform front and escalator foot overhang the tile slightly. Stations face adjacent monorail track and mark its cells for a ~2.5 s train dwell. Monorail track is elevated and auto-connects; monorail bridges share the route network over ocean blocks.
 - **Structures (pond/fountain/cottage)** are **unlimited** (buy as many as you like;
-  they stack) with **persisted positions**: each remembers `col/grid_row`,
-  auto-assigned (`assignStructureHomes`) and persisted on build. Buying one places
-  it live (`controller.addStructure`) without reloading, and it's draggable. All are
+  they stack) **placeable tray items**: buying one offers Place now / Keep
+  shopping like any placeable, the learner taps or drags it onto a clear grass
+  block, and it remembers `col/grid_row`. Unplaced rows (including legacy
+  ones) wait in the tray; already-placed ones keep their saved spot. All are
   soft rounded pastel models (`buildHouse`/`buildFountain`/`buildPond` — pond =
   water tile + lily pads/lotus/reeds); building/station windows **glow at
   night** (`updateNightGlow` swaps `userData.glow` meshes). The gnome and **roaming animals** walk freely, ignoring
@@ -268,12 +270,12 @@ onto chosen blocks:
   squishies, decor landmarks/critters, themes, hints) buys exactly one per
   Buy tap, quantity forced to 1 in `buy()` (see `isBulkBuy` in coins.js). Items **stack** (decorations show ×count;
   themes/boosters/gnome are one-off). Each purchase adds one instance live and
-  persists (`getGardenItems`): structures via `addStructure`, placeables to the
-  tray, animals/critters/gnome via `addDecoration`. Boosters are cosmetic only.
+  persists (`getGardenItems`): placeables (including pond/fountain/cottage,
+  animals and pedestrians) to the tray, critters/gnome via `addDecoration`. Boosters are cosmetic only.
 - **Ground animals** (cat/dog/rabbit/chicken/pig/cow/deer/bear — `buildAnimal`) are
-  soft rounded models (big heads, cheeks, chunky legs; walk-leg/arm animation hooks unchanged) with **persisted home cells** in `garden_items`. Existing animal
-  purchases with no position are auto-assigned a free grass home and saved; new
-  animals are auto-placed live when bought. In Arrange mode, animals can be
+  soft rounded models (big heads, cheeks, chunky legs; walk-leg/arm animation hooks unchanged) with **learner-placed home cells** in `garden_items`: buying
+  one goes to the tray (Place now / drag onto clear grass), and unplaced
+  legacy rows wait in the tray too. In Arrange mode, animals can be
   selected/moved/removed like other positioned items. Animal homes are **soft**:
   if a plant/surface/item takes an animal's saved home block, the animal is
   automatically re-homed to the nearest free grass block and persisted. Their live
