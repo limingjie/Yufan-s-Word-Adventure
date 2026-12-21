@@ -4122,13 +4122,22 @@ body.tiny-lander-page .main-content {
 .pack-browser-close{min-width:44px;min-height:44px}
 .pack-browser-tools{display:flex;gap:.5rem;flex-wrap:wrap;margin:.7rem 0}
 .pack-browser-tools .btn{min-height:40px}
-.pack-word-list{overflow-y:auto;display:flex;flex-direction:column;gap:.4rem;padding-right:.2rem}
-.pack-word{display:flex;gap:.7rem;align-items:flex-start;background:#fff;border:1.5px solid #f3e5cf;border-radius:12px;padding:.6rem .75rem;cursor:pointer;min-height:44px}
+.pack-browser-head,.pack-browser-tools,.pack-browser-add{flex:none}
+.pack-word-list{overflow-y:auto;display:flex;flex-direction:column;gap:.4rem;padding-right:.2rem;min-height:0;flex:1}
+/* flex:none — rows must never shrink below their content in the
+   scrolling column, or the example sentence spills past the border */
+.pack-word{display:flex;gap:.7rem;align-items:flex-start;background:#fff;border:1.5px solid #f3e5cf;border-radius:12px;padding:.65rem .75rem;cursor:pointer;min-height:44px;flex:none;margin-bottom:0;box-sizing:border-box}
 .pack-word.owned{opacity:.55;cursor:default}
-.pack-word input{width:22px;height:22px;margin-top:.15rem;flex:none}
-.pack-word-main{flex:1;line-height:1.35}
+.pack-word input{width:22px;height:22px;margin:.15rem 0 0;flex:none}
+.pack-word-main{flex:1;min-width:0;line-height:1.4;overflow-wrap:anywhere}
 .pack-word-zh{color:#8a6a3e}
-.pack-word-ex{display:block;color:#64748b;font-size:.85rem}
+.pack-word-ex{display:block;color:#64748b;font-size:.85rem;line-height:1.45;margin-top:.15rem;overflow-wrap:anywhere}
+.pack-word .topic-badge{flex:none;margin-top:.1rem}
+@media(max-width:480px){
+  .pack-browser{padding:.85rem}
+  .pack-word{gap:.55rem;padding:.6rem .65rem}
+  .pack-word-ex{font-size:.82rem}
+}
 .pack-browser-add{width:100%;min-height:50px;margin-top:.8rem;font-size:1rem}
 
 /* Word Library tab + prompts (2026-12-20): full grid on its own tab,
