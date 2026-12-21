@@ -4,8 +4,8 @@
 // The sky follows the learner's LOCAL time by default (Auto): colours and
 // 3D lighting interpolate continuously between hourly keyframes (dawn →
 // morning → midday → afternoon → dusk → night). Rank no longer tints the
-// sky. Manual Day/Night overrides and weather (clear/cloudy/rain/snow/candy) are
-// chosen in the climate popover and persisted per browser. No external
+// sky. Manual Day/Night overrides and weather (clear/cloudy/rain/snow) plus an independent candy-rain
+// layer (free, coexists with any weather) are chosen in the climate popover and persisted per browser. No external
 // weather API, no location permission.
 
 const LS_KEY = "gardenClimate";
@@ -65,7 +65,8 @@ export function skyAtHour(hour) {
 
 /**
  * Resolve climate settings to a sky state.
- * settings: { sky: "auto"|"day"|"night", weather: "clear"|"cloudy"|"rain"|"snow"|"candy" }
+ * settings: { sky: "auto"|"day"|"night", weather: "clear"|"cloudy"|"rain"|"snow",
+ *             candy: boolean, catsdogs: boolean } // fun layers over any weather
  * opts: { hour (local, fractional), warm (Sunny Day owned boost) }
  */
 export function resolveSky(settings, { hour = localHour(), warm = false } = {}) {
@@ -74,6 +75,8 @@ export function resolveSky(settings, { hour = localHour(), warm = false } = {}) 
     const s = skyAtHour(effectiveHour);
     s.effectiveHour = effectiveHour;
     s.weather = settings.weather;
+    s.candy = !!settings.candy;
+    s.catsdogs = !!settings.catsdogs;
     s.mode = settings.sky;
 
     if (warm && s.nightFactor < 0.5 && settings.weather === "clear") {
@@ -98,13 +101,33 @@ export function resolveSky(settings, { hour = localHour(), warm = false } = {}) 
         s.horizon = mixHex(rgbToHex(s.horizon), "#eef4fa", 0.65);
         s.sun *= 0.6;
         s.ambient = Math.min(0.95, s.ambient + 0.05);
-    } else if (settings.weather === "candy") {
-        // Candy rain (free for everyone): pink-warm sky, soft bright light.
-        s.top = mixHex(rgbToHex(s.top), s.nightFactor > 0.55 ? "#7a6aa8" : "#a8d8f0", 0.4);
-        s.horizon = mixHex(rgbToHex(s.horizon), "#ffe3ee", 0.6);
-        s.sun *= 0.85;
-        s.ambient = Math.min(0.95, s.ambient + 0.04);
-        s.sunColour = mixHex(rgbToHex(s.sunColour), "#ffd9e8", 0.45);
+    }
+    if (settings.candy) {
+        // Candy layer (free for everyone) over any weather: pink-warm tint
+        // blends in, but rain/snow/cloud grey still reads underneath, so
+        // the blend is weaker when weather is already tinting the sky.
+        const w = settings.weather;
+        const horizonMix = w === "clear" ? 0.6 : w === "snow" ? 0.32 : 0.26;
+        const topMix = w === "clear" ? 0.4 : 0.16;
+        s.top = mixHex(rgbToHex(s.top), s.nightFactor > 0.55 ? "#7a6aa8" : "#a8d8f0", topMix);
+        s.horizon = mixHex(rgbToHex(s.horizon), "#ffe3ee", horizonMix);
+        if (w === "clear") s.sun *= 0.85;
+        s.ambient = Math.min(0.95, s.ambient + (w === "clear" ? 0.04 : 0.02));
+        s.sunColour = mixHex(rgbToHex(s.sunColour), "#ffd9e8", w === "clear" ? 0.45 : 0.25);
+    }
+    if (settings.catsdogs) {
+        // Raining cats & dogs (free layer, stacks with candy too): a soft
+        // playful cream-peach horizon. Weaker over rain/snow/cloud and when
+        // candy is already tinting, so every layer still reads.
+        const w = settings.weather;
+        const horizonMix = (w === "clear" ? 0.45 : w === "snow" ? 0.22 : 0.18)
+            * (settings.candy ? 0.55 : 1);
+        const topMix = (w === "clear" ? 0.22 : 0.1) * (settings.candy ? 0.6 : 1);
+        s.top = mixHex(rgbToHex(s.top), s.nightFactor > 0.55 ? "#5a6aa8" : "#9fd4f2", topMix);
+        s.horizon = mixHex(rgbToHex(s.horizon), "#ffe8c8", horizonMix);
+        if (w === "clear" && !settings.candy) s.sun *= 0.92;
+        s.ambient = Math.min(0.95, s.ambient + 0.02);
+        s.sunColour = mixHex(rgbToHex(s.sunColour), "#ffe2b8", 0.3);
     }
     s.isNight = s.nightFactor > 0.55;
     // Sun/moon arc: sun crosses 6h→19h, moon 19h→6h (positions 0–1 across).
@@ -116,11 +139,16 @@ export function resolveSky(settings, { hour = localHour(), warm = false } = {}) 
         s.bodyX = ((effectiveHour + 24 - 19.5) % 24) / 10;
     }
     s.bodyY = Math.sin(Math.min(1, Math.max(0, s.bodyX)) * Math.PI); // arc height 0–1
-    if (settings.weather === "candy") s.icon = "🍬";
-    else if (settings.weather === "rain") s.icon = "🌧️";
+    if (settings.weather === "rain") s.icon = "🌧️";
     else if (settings.weather === "snow") s.icon = "🌨️";
     else if (settings.weather === "cloudy") s.icon = s.isNight ? "☁️" : "🌥️";
     else s.icon = s.isNight ? "🌙" : s.label === "Dawn" || s.label === "Dusk" ? "🌅" : "🌤️";
+    if (settings.candy && settings.catsdogs)
+        s.icon = settings.weather === "clear" ? "🍬🐾" : s.icon + "🍬🐾";
+    else if (settings.candy)
+        s.icon = settings.weather === "clear" ? "🍬" : s.icon + "🍬";
+    else if (settings.catsdogs)
+        s.icon = settings.weather === "clear" ? "🐱🐶" : s.icon + "🐾";
     return s;
 }
 
@@ -141,9 +169,15 @@ export function loadClimate(owned = new Set()) {
             const c = JSON.parse(raw);
             return {
                 sky: ["auto", "day", "night"].includes(c.sky) ? c.sky : "auto",
-                weather: ["clear", "cloudy", "rain", "snow", "candy"].includes(c.weather)
+                // Migration: candy used to be a weather choice; it is now
+                // an independent layer, so weather:"candy" becomes
+                // clear weather + candy layer on.
+                weather: ["clear", "cloudy", "rain", "snow"].includes(c.weather)
                     ? c.weather
                     : "clear",
+                candy: c.candy === true || c.weather === "candy",
+                // Older saved settings have no catsdogs field → off.
+                catsdogs: c.catsdogs === true,
                 holiday:
                     c.holiday === "off" || HOLIDAY_INFO[c.holiday] ? c.holiday : "auto",
             };
@@ -151,12 +185,12 @@ export function loadClimate(owned = new Set()) {
         // Migration: a manually-chosen Night (owned) stays manual Night;
         // the old forced Sunny Day default becomes Auto (real local time).
         if (localStorage.getItem(LEGACY_THEME_KEY) === "night" && owned.has("night")) {
-            return { sky: "night", weather: "clear", holiday: "auto" };
+            return { sky: "night", weather: "clear", candy: false, catsdogs: false, holiday: "auto" };
         }
     } catch {
         /* localStorage unavailable */
     }
-    return { sky: "auto", weather: "clear", holiday: "auto" };
+    return { sky: "auto", weather: "clear", candy: false, catsdogs: false, holiday: "auto" };
 }
 
 export function saveClimate(climate) {
@@ -218,4 +252,23 @@ export function resolveHoliday(setting, date = new Date()) {
     if (setting === "off") return null;
     if (setting && setting !== "auto" && HOLIDAY_INFO[setting]) return setting;
     return holidayForDate(date);
+}
+
+// Holiday decor is an award that grows with the garden: tier from plant
+// count or lifetime Sunlight, whichever is higher. Lv1 base set; higher
+// tiers spread more clusters across the field + bigger heroes (garden3d
+// caps total holiday meshes < ~300 even at Lv5).
+export const HOLIDAY_TIERS = [
+    { level: 1, plants: 0, sun: 0 },
+    { level: 2, plants: 200, sun: 1000 },
+    { level: 3, plants: 700, sun: 5000 },
+    { level: 4, plants: 1500, sun: 20000 },
+    { level: 5, plants: 2500, sun: 50000 },
+];
+export function holidayTier(plants = 0, sun = 0) {
+    let tier = HOLIDAY_TIERS[0];
+    for (const t of HOLIDAY_TIERS)
+        if (plants >= t.plants || sun >= t.sun) tier = t;
+    const next = HOLIDAY_TIERS[tier.level] || null; // level is 1-based index+1
+    return { ...tier, next };
 }

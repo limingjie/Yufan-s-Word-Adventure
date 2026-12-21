@@ -78,7 +78,8 @@ Hash-based. `app.js` listens to `hashchange` and `DOMContentLoaded`.
 | `#/learner/achievements` | Medals & Badges | Learner — **no nav tab** (reached from the Home header medal chip) |
 | `#/learner/leaderboard` | Leaderboard (Sunlight / Mastered / Streaks / Words) | Learner |
 | `#/learner/compare/:id` | Head-to-Head Comparison | Learner + Parent |
-| `#/learner/settings` | Privacy Settings | Learner |
+| `#/learner/settings` | Settings (profile, password, privacy) | Learner |
+| `#/parent/settings` | Settings (profile, password, privacy) | Parent |
 | `#/parent/dashboard` | Stats, Missions & Charts | Parent |
 | `#/parent/words` | Learner Word List (add/edit) | Parent |
 | `#/parent/activity` | Learner Activity Log + Calendar | Parent |
@@ -90,6 +91,17 @@ Hash-based. `app.js` listens to `hashchange` and `DOMContentLoaded`.
 **Calendar is embedded in `#/learner/home`** — no separate route. Clicking a day with activity sets `sessionStorage.wordDateFilter` and navigates to `#/learner/words`, which reads and applies the filter on load.
 
 Auth guard: after login, check `profiles.role`. Redirect learner to `#/learner/home`, parent to `#/parent/dashboard`. Block cross-role access.
+
+**Set/change password** (`pages/settings.js` + `auth.setPassword`): any logged-in
+session (password, magic-link, recovery or invite) can set a password in
+Settings — new + confirm, show/hide, UI minimum 8 characters (Supabase default
+is 6), `supabase.auth.updateUser({ password })`, plain-language errors.
+Recovery/invite links land tokens in the hash fragment, which is also the
+router: `js/supabase.js` captures `type=recovery|invite` before
+`createClient` clears the hash, `app.js` ignores auth fragments as routes and
+lands on the role's Settings page (also on the `PASSWORD_RECOVERY` auth
+event), where a welcome banner focuses the password section. Magic-link
+sign-in keeps the normal default-route flow.
 
 **Learner nav tabs** (`app.js renderNavbar`): Home · My Words · Garden · Leaderboard. **Review and Awards deliberately have no tab** — reviews are launched from the Home missions and the Garden's "💧 … Review all →" CTA (plus the Garden's inline quick-review); Awards (`#/learner/achievements`) is opened from the **medal chip** in the Home header (`🏅 N`, linking to the Awards page, count from `getBadgeCount()`). Both routes remain in `LEARNER_ROUTES`/`ROUTES` so they stay directly reachable.
 

@@ -353,17 +353,30 @@ function buildCake(THREE) {
     shape.lineTo(0.75, -0.62);
     shape.lineTo(0, 0.78);
     shape.closePath();
+    // Layers are inset/outset alternately (sponge tucked in, cream and
+    // frosting proud) and each extrusion's depth accounts for its bevel,
+    // so no two side walls are coplanar and bevels don't interpenetrate —
+    // identical stacked outlines z-fought into horizontal banding stripes.
     const layers = [
-        [0.3, 0xf7d774], [0.14, 0xfff6ea], [0.12, 0xf28ba8], [0.3, 0xf7d774], [0.16, 0xffffff],
+        // [height, colour, footprint scale]
+        [0.3, 0xf7d774, 0.965], [0.14, 0xfff6ea, 1.0], [0.12, 0xf28ba8, 1.015],
+        [0.3, 0xf7d774, 0.965], [0.16, 0xffffff, 1.03],
     ];
     let y = 0;
-    for (const [h, col] of layers) {
+    for (const [h, col, inset] of layers) {
+        const bevel = 0.008;
         const geo = sharedGeo(`cake:${h}`, () =>
-            new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: true, bevelThickness: 0.015, bevelSize: 0.015, bevelSegments: 1 }));
+            new THREE.ExtrudeGeometry(shape, {
+                depth: h - bevel * 2, bevelEnabled: true,
+                bevelThickness: bevel, bevelSize: bevel, bevelSegments: 1,
+            }));
         const m = new THREE.Mesh(geo, mat(THREE, col));
         m.userData.sharedGeometry = true;
         m.rotation.x = -Math.PI / 2;
-        m.position.y = y + h;
+        // Local x/y are the footprint axes (local z becomes world height):
+        // scale only the footprint so layer heights stay exact.
+        m.scale.set(inset, inset, 1);
+        m.position.y = y + bevel; // extrusion z=-bevel..h-bevel maps to world y..y+h
         g.add(m);
         y += h;
     }

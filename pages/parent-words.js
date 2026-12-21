@@ -1,6 +1,7 @@
 import { supabase } from '../js/supabase.js';
 import { srsLabel, srsBadgeClass } from '../js/lib/srs.js';
 import { loadLearnersSorted } from '../js/lib/parent-stats.js';
+import { lookupWord, prefetchLookup, speakWord } from '../js/lib/lookup.js';
 
 const PARTS_OF_SPEECH = ['noun','verb','adjective','adverb','pronoun','preposition','conjunction','interjection'];
 
@@ -21,6 +22,10 @@ export async function render(container) {
     let currentSort      = 'date';
     let editingWordId    = null;
     let lookupResult     = null;
+    let lookupSerial     = 0;
+    let lastLookupWord   = null; // word the current drawer fields belong to
+    let drawerDirty      = false;
+    const editedFields   = new Set();
     let audioUrlUK       = null;
     let audioUrlUS       = null;
     let currentWordForms = null;
@@ -80,6 +85,7 @@ export async function render(container) {
                 <button id="drawerLookupBtn" class="btn btn-secondary" style="white-space:nowrap">Look Up</button>
             </div>
             <div id="drawerStatus" style="display:none;font-size:0.82rem;color:#666;margin-bottom:0.75rem"></div>
+            <div id="drawerSuggestions" style="display:none;flex-wrap:wrap;gap:6px;margin-bottom:0.75rem"></div>
             <div id="drawerDetails" style="display:none">
                 <div id="drawerPronPanel" style="display:none;margin-bottom:0.75rem">
                     <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
@@ -160,10 +166,12 @@ export async function render(container) {
     // ── List rendering ─────────────────────────────────────────────────────────
 
     function filteredWords() {
-        const q = document.getElementById('searchInput').value.toLowerCase();
+        const q = document.getElementById('searchInput').value.trim().toLowerCase();
         return allWords.filter(w =>
+            !q ||
             w.word.toLowerCase().includes(q) ||
             (w.english_definition || '').toLowerCase().includes(q) ||
+            (w.chinese_definition || '').includes(q) ||
             (w.synonyms || '').toLowerCase().includes(q)
         );
     }
@@ -191,7 +199,7 @@ export async function render(container) {
             }
             const sortedDates = [...dateGroups.keys()].sort((a, b) => b.localeCompare(a));
             list.innerHTML = sortedDates.map(date => {
-                const isExpanded = expandedDates.has(date);
+                const isExpanded = !!document.getElementById('searchInput').value.trim() || expandedDates.has(date);
                 const count      = dateGroups.get(date).length;
                 return `
                     <div class="date-group-header" data-date="${date}"
@@ -391,6 +399,7 @@ export async function render(container) {
         document.getElementById('drawerSaveBtn').textContent = 'Update';
         document.getElementById('drawerWordInput').value     = word.word;
         currentWordForms = word.word_forms ?? null;
+        lastLookupWord = word.word;
         drawerFill({
             ipa: word.ipa, part_of_speech: word.part_of_speech,
             english_definition: word.english_definition, chinese_definition: word.chinese_definition,
@@ -412,9 +421,12 @@ export async function render(container) {
         openDrawer();
     }
 
+    
     function closeDrawer() {
-        document.getElementById('addDrawer').style.display     = 'none';
-        document.getElementById('drawerOverlay').style.display = 'none';
+        if (drawerDirty && !globalThis.confirm("Discard unsaved changes?")) return;
+        drawerDirty = false;
+        document.getElementById("addDrawer").style.display = "none";
+        document.getElementById("drawerOverlay").style.display = "none";
         editingWordId = null;
     }
 
@@ -432,108 +444,132 @@ export async function render(container) {
         document.getElementById('drawerFormsChips').innerHTML = '';
         document.getElementById('drawerMoreBtn').textContent  = 'More details ▾';
         lookupResult = null; audioUrlUK = null; audioUrlUS = null; currentWordForms = null;
+        drawerDirty = false; editedFields.clear();
+        document.getElementById('drawerSuggestions').style.display = 'none';
+        lastLookupWord = null;
+        ['drawerPronUS','drawerPronUK'].forEach((id) => { const b=document.getElementById(id); b.dataset.src=''; b.dataset.word=''; });
+    }
+
+    // Clear every lookup-derived field before a new lookup so nothing from
+    // the previous word survives (e.g. coma's "pl.: comas" under ticktock).
+    // Hand-edited fields survive a re-lookup of the SAME word; a different
+    // word starts completely fresh, editedFields included.
+    function clearLookupFields(word) {
+        if (word !== lastLookupWord) editedFields.clear();
+        ['drawerIpa','drawerPos','drawerEngDef','drawerChiDef','drawerExample','drawerSynonyms','drawerAntonyms','drawerQuotes']
+            .forEach((id) => { if (!editedFields.has(id)) document.getElementById(id).value = ''; });
+        audioUrlUS = null; audioUrlUK = null; currentWordForms = null;
+        renderFormsChips(null);
+        document.getElementById('drawerPronPanel').style.display = 'none';
+        ['drawerPronUS','drawerPronUK'].forEach((id) => { const b=document.getElementById(id); b.dataset.src=''; b.dataset.word=word; });
+        document.getElementById('drawerSuggestions').style.display = 'none';
+        lookupResult = null;
+        lastLookupWord = word;
     }
 
     function renderFormsChips(forms) {
         const row   = document.getElementById('drawerFormsRow');
         const chips = document.getElementById('drawerFormsChips');
-        if (!forms || !Object.keys(forms).length) { row.style.display = 'none'; return; }
+        if (!forms || !Object.keys(forms).length) { chips.innerHTML = ''; row.style.display = 'none'; return; }
         chips.innerHTML = FORMS_ORDER.filter(k => forms[k])
             .map(k => `<span style="background:#f0f4ff;border-radius:3px;padding:2px 6px;font-size:0.78rem;color:#444">${FORMS_LABELS[k]}: <strong>${esc(forms[k])}</strong></span>`)
             .join('');
         row.style.display = 'block';
     }
 
+    
     async function drawerLookup() {
-        const word = document.getElementById('drawerWordInput').value.trim().toLowerCase();
+        const word = document.getElementById("drawerWordInput").value.trim().toLowerCase();
         if (!word) return;
-
-        const dup = editingWordId === null ? allWords.find(w => w.word === word) : null;
+        clearLookupFields(word);
+        const dup = editingWordId === null ? allWords.find((w) => w.word === word) : null;
+        const status = document.getElementById("drawerStatus");
         if (dup) {
-            const status = document.getElementById('drawerStatus');
-            status.style.display = 'block'; status.style.color = '#e67e22';
-            const on = dup.created_at ? formatDate(localYMD(new Date(dup.created_at))) : null;
-            status.textContent = on
-                ? `"${word}" is already in ${activeLearner.display_name}'s list — learned ${on}.`
-                : `"${word}" is already in ${activeLearner.display_name}'s list.`;
+            status.style.display = "block"; status.style.color = "#e67e22";
+            status.textContent = `"${word}" is already in the word list.`;
             return;
         }
-
-        const status = document.getElementById('drawerStatus');
-        const btn    = document.getElementById('drawerLookupBtn');
-
-        ['drawerIpa','drawerPos','drawerEngDef','drawerChiDef','drawerExample','drawerSynonyms','drawerAntonyms','drawerQuotes'].forEach(id =>
-            (document.getElementById(id).value = ''));
-        document.getElementById('drawerFormsRow').style.display  = 'none';
-        document.getElementById('drawerFormsChips').innerHTML    = '';
-        document.getElementById('drawerPronPanel').style.display = 'none';
-        document.getElementById('drawerPronUS').style.display    = 'none';
-        document.getElementById('drawerPronUK').style.display    = 'none';
-        currentWordForms = null;
-
-        status.style.display = 'block'; status.style.color = '#666';
-        status.textContent   = 'Looking up…';
+        const btn = document.getElementById("drawerLookupBtn");
+        const serial = ++lookupSerial;
+        status.style.display = "block"; status.style.color = "#666";
+        status.textContent = "Looking up…";
+        document.getElementById("drawerSuggestions").style.display = "none";
+        document.getElementById("drawerDetails").style.display = "block";
         btn.disabled = true;
-
-        try {
-            const res = await fetch(`https://freedictionaryapi.com/api/v1/entries/en/${encodeURIComponent(word)}?translations=true`);
-            if (res.ok) {
-                const data   = await res.json();
-                const entry  = data.entries?.[0];
-                const ps     = entry?.pronunciations ?? [];
-                const senses = entry?.senses ?? [];
-                const ukIpa  = ps.find(p => p.type === 'ipa' && p.tags?.includes('Received Pronunciation'))?.text ?? null;
-                const usIpa  = ps.find(p => p.type === 'ipa' && p.tags?.includes('General American'))?.text ?? null;
-                const baseIpa = ukIpa ?? usIpa ?? ps.find(p => p.type === 'ipa')?.text ?? null;
-                const ipa = (usIpa && ukIpa) ? `${usIpa}$${ukIpa}` : (usIpa ?? ukIpa ?? baseIpa);
-                const example    = senses.reduce((f, s) => f ?? s.examples?.[0] ?? null, null);
-                const chineseDef = await fetchChineseDefinition(word, senses[0]);
-                currentWordForms = extractForms(entry, word);
-                drawerFill({
-                    ipa, part_of_speech: entry?.partOfSpeech ?? null,
-                    english_definition: extractDefinitions(data.entries), chinese_definition: chineseDef,
-                    example_sentence: example, synonyms: extractSynonyms(entry),
-                    antonyms: extractAntonyms(entry), quotes: extractQuotes(entry), word_forms: currentWordForms,
-                });
-                await drawerShowPron(word, usIpa, ukIpa);
-                status.textContent = 'Review and edit before saving.';
-                lookupResult = 'found';
-            } else {
-                status.textContent = 'Not found — check spelling or fill in manually.';
-                lookupResult = 'not_found';
-            }
-        } catch {
-            status.textContent = 'Could not reach dictionary — fill in manually.';
-            lookupResult = 'not_found';
-        }
-
-        document.getElementById('drawerDetails').style.display = 'block';
+        // Parallel race with progressive fill; stale results (word edited or a
+        // newer lookup started) are dropped by the serial guard. Fields the
+        // user edited by hand are never overwritten (drawerFill checks).
+        const result = await lookupWord(word, {
+            knownWords: allWords.map((w) => w.word),
+            onProgress: (r) => { if (serial === lookupSerial && r.word === word) applyLookup(r); },
+        });
         btn.disabled = false;
+        if (serial !== lookupSerial) return;
+        applyLookup(result);
+        lookupResult = result.found ? "found" : "not_found";
+        if (result.found) {
+            status.textContent = result.baseForm
+                ? `Found base form "${result.baseForm}" — review and edit before saving.`
+                : "Review and edit before saving.";
+        } else if (result.suggestions.length) {
+            status.style.color = "#b45309"; status.textContent = `"${word}" not found — did you mean? Tap a suggestion, or fill in manually below.`;
+            renderSuggestions(result.suggestions);
+        } else {
+            status.style.color = "#b45309"; status.textContent = `"${word}" not found — check spelling or fill in manually below.`;
+        }
     }
 
-    async function drawerShowPron(word, usIpa, ukIpa) {
-        const panel = document.getElementById('drawerPronPanel');
-        const usBtn = document.getElementById('drawerPronUS');
-        const ukBtn = document.getElementById('drawerPronUK');
-        audioUrlUS = null; audioUrlUK = null;
-        const usUrl = `https://api.dictionaryapi.dev/media/pronunciations/en/${word}-us.mp3`;
-        const ukUrl = `https://api.dictionaryapi.dev/media/pronunciations/en/${word}-uk.mp3`;
-        const [usOk, ukOk] = await Promise.all([probeAudio(usUrl), probeAudio(ukUrl)]);
-        if (usOk) { audioUrlUS = usUrl; usBtn.textContent = usIpa ? `🔊 US ${usIpa}` : '🔊 US'; usBtn.dataset.src = usUrl; usBtn.style.display = 'inline-flex'; }
-        if (ukOk) { audioUrlUK = ukUrl; ukBtn.textContent = ukIpa ? `🔊 UK ${ukIpa}` : '🔊 UK'; ukBtn.dataset.src = ukUrl; ukBtn.style.display = 'inline-flex'; }
-        panel.style.display = usOk || ukOk ? 'block' : 'none';
+    function renderSuggestions(list) {
+        const wrap = document.getElementById("drawerSuggestions");
+        wrap.innerHTML = "";
+        for (const s of list) {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.textContent = s;
+            chip.style.cssText = "background:#f0f4ff;border:1px solid #c7d7fe;border-radius:999px;padding:6px 12px;font-size:0.85rem;cursor:pointer;min-height:44px;padding:8px 14px";
+            chip.addEventListener("click", () => {
+                document.getElementById("drawerWordInput").value = s;
+                wrap.style.display = "none";
+                drawerLookup();
+            });
+            wrap.appendChild(chip);
+        }
+        wrap.style.display = list.length ? "flex" : "none";
     }
 
+    function applyLookup(r) {
+        drawerFill(r);
+        if (r.audio_url_us) audioUrlUS = r.audio_url_us;
+        if (r.audio_url_uk) audioUrlUK = r.audio_url_uk;
+        if (r.word_forms) currentWordForms = r.word_forms;
+        // Pronunciation buttons always show after a lookup: real audio when
+        // found, speech-synthesis TTS fallback otherwise.
+        const panel = document.getElementById("drawerPronPanel");
+        const usBtn = document.getElementById("drawerPronUS");
+        const ukBtn = document.getElementById("drawerPronUK");
+        usBtn.textContent = r.usIpa ? `🔊 US ${r.usIpa}` : "🔊 US";
+        ukBtn.textContent = r.ukIpa ? `🔊 UK ${r.ukIpa}` : "🔊 UK";
+        usBtn.dataset.src = audioUrlUS || ""; ukBtn.dataset.src = audioUrlUK || "";
+        usBtn.dataset.word = r.word; ukBtn.dataset.word = r.word;
+        usBtn.style.display = "inline-flex"; ukBtn.style.display = "inline-flex";
+        panel.style.display = "block";
+    }
+
+
+    
+
+    
     function drawerFill(data) {
-        if (data.ipa != null)                document.getElementById('drawerIpa').value      = data.ipa;
-        if (data.part_of_speech != null)     document.getElementById('drawerPos').value       = data.part_of_speech;
-        if (data.english_definition != null) document.getElementById('drawerEngDef').value    = data.english_definition;
-        if (data.chinese_definition != null) document.getElementById('drawerChiDef').value    = data.chinese_definition;
-        if (data.example_sentence != null)   document.getElementById('drawerExample').value   = data.example_sentence;
-        if (data.synonyms != null)           document.getElementById('drawerSynonyms').value  = data.synonyms;
-        if (data.antonyms != null)           document.getElementById('drawerAntonyms').value  = data.antonyms;
-        if (data.quotes != null)             document.getElementById('drawerQuotes').value    = data.quotes;
-        if (data.word_forms != null)         renderFormsChips(data.word_forms);
+        const set = (id, v) => { if (v != null && !editedFields.has(id)) document.getElementById(id).value = v; };
+        set("drawerIpa", data.ipa);
+        set("drawerPos", data.part_of_speech);
+        set("drawerEngDef", data.english_definition);
+        set("drawerChiDef", data.chinese_definition != null ? data.chinese_definition : null);
+        set("drawerExample", data.example_sentence);
+        set("drawerSynonyms", data.synonyms);
+        set("drawerAntonyms", data.antonyms);
+        set("drawerQuotes", data.quotes);
+        renderFormsChips(data.word_forms ?? null);
     }
 
     function readPayload(word) {
@@ -560,7 +596,8 @@ export async function render(container) {
         if (error) throw error;
         allWords = allWords.map(w => w.id === editingWordId ? { ...w, ...saved } : w);
         redraw();
-        okEl.textContent = 'Updated.'; okEl.style.display = 'block';
+        drawerDirty = false;
+        okEl.textContent = '✓ Updated.'; okEl.style.display = 'block';
         setTimeout(() => closeDrawer(), 1000);
     }
 
@@ -577,13 +614,13 @@ export async function render(container) {
         if (err2) throw err2;
         allWords = [{ ...newWord, review_level: 0 }, ...allWords];
         redraw();
-        okEl.textContent = `"${payload.word}" added to ${activeLearner.display_name}'s list!`;
-        okEl.style.display = 'block';
         resetDrawer();
         document.getElementById('drawerTitle').textContent   = `Add Word for ${activeLearner.display_name}`;
         document.getElementById('drawerSaveBtn').textContent = 'Save';
+        const st = document.getElementById('drawerStatus');
+        st.style.display = 'block'; st.style.color = '#1e7e34';
+        st.textContent = `✓ "${payload.word}" added to ${activeLearner.display_name}'s list!`;
         document.getElementById('drawerWordInput').focus();
-        setTimeout(() => { okEl.style.display = 'none'; }, 3000);
     }
 
     async function drawerSave() {
@@ -630,16 +667,25 @@ export async function render(container) {
     document.getElementById('drawerOverlay').addEventListener('click', closeDrawer);
     document.getElementById('drawerLookupBtn').addEventListener('click', drawerLookup);
     document.getElementById('drawerWordInput').addEventListener('keydown', e => { if (e.key === 'Enter') drawerLookup(); });
-    document.getElementById('drawerWordInput').addEventListener('input', () => {
+    document.getElementById("drawerWordInput").addEventListener("input", (e) => {
+        lookupSerial++;
+        drawerDirty = true;
         if (lookupResult !== null) {
             lookupResult = null;
-            document.getElementById('drawerDetails').style.display = 'none';
-            document.getElementById('drawerStatus').style.display  = 'none';
+            const st = document.getElementById("drawerStatus");
+            st.style.display = "block"; st.style.color = "#666";
+            st.textContent = "Word changed — tap Look Up again.";
         }
+        prefetchLookup(e.target.value);
     });
+    document.getElementById("drawerWordInput").addEventListener("blur", (e) => prefetchLookup(e.target.value));
+    ["drawerIpa","drawerPos","drawerEngDef","drawerChiDef","drawerExample","drawerSynonyms","drawerAntonyms","drawerQuotes"]
+        .forEach((id) => document.getElementById(id).addEventListener("input", () => {
+            editedFields.add(id); drawerDirty = true;
+        }));
     document.getElementById('drawerSaveBtn').addEventListener('click', drawerSave);
-    document.getElementById('drawerPronUS').addEventListener('click', () => playAudio(document.getElementById('drawerPronUS').dataset.src));
-    document.getElementById('drawerPronUK').addEventListener('click', () => playAudio(document.getElementById('drawerPronUK').dataset.src));
+    document.getElementById("drawerPronUS").addEventListener("click", (e) => { const b = e.currentTarget; if (b.dataset.src) playAudio(b.dataset.src); else speakWord(b.dataset.word || document.getElementById("drawerWordInput").value, "en-US"); });
+    document.getElementById("drawerPronUK").addEventListener("click", (e) => { const b = e.currentTarget; if (b.dataset.src) playAudio(b.dataset.src); else speakWord(b.dataset.word || document.getElementById("drawerWordInput").value, "en-GB"); });
     document.getElementById('drawerMoreBtn').addEventListener('click', () => {
         const sec  = document.getElementById('drawerMoreSection');
         const open = sec.style.display !== 'none';
@@ -652,26 +698,13 @@ export async function render(container) {
 
 // ── Module-level helpers ──────────────────────────────────────────────────────
 
-async function fetchChineseDefinition(word, sense) {
-    const zh = sense?.translations?.find(t => t.language?.code?.startsWith('zh'));
-    if (zh) return extractSimplified(zh.word);
-    try {
-        const r = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(word)}&langpair=en|zh-CN`);
-        if (r.ok) return (await r.json())?.responseData?.translatedText ?? null;
-    } catch { /* non-fatal */ }
-    return null;
-}
 
-async function probeAudio(url) {
-    try { const r = await fetch(url); r.body?.cancel(); return r.ok; } catch { return false; }
-}
+
+
 
 function playAudio(src) { new Audio(src).play().catch(() => {}); }
 
-function extractSimplified(word) {
-    const i = word.indexOf('/');
-    return (i >= 0 ? word.slice(i + 1) : word).trim();
-}
+
 
 function localYMD(d) {
     return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
@@ -748,45 +781,13 @@ function wordCardBody(w) {
 
 // ── API extraction helpers ────────────────────────────────────────────────────
 
-function extractDefinitions(entries) {
-    const defs = [];
-    for (const entry of (entries ?? [])) {
-        const pos = entry.partOfSpeech ? `(${entry.partOfSpeech}) ` : '';
-        let count = 0;
-        for (const sense of (entry.senses ?? [])) {
-            if (!sense.definition) continue;
-            defs.push(`${pos}${sense.definition}`);
-            if (++count >= 2 || defs.length >= 8) break;
-        }
-        if (defs.length >= 8) break;
-    }
-    return defs.join('\n') || null;
-}
 
-function extractSynonyms(entry) {
-    const seen = new Set();
-    for (const s of (entry?.senses ?? []))
-        for (const syn of (s.synonyms ?? [])) { seen.add(syn); if (seen.size >= 12) return [...seen].join(', '); }
-    return seen.size > 0 ? [...seen].join(', ') : null;
-}
 
-function extractAntonyms(entry) {
-    const seen = new Set();
-    for (const s of (entry?.senses ?? []))
-        for (const ant of (s.antonyms ?? [])) { seen.add(ant); if (seen.size >= 8) return [...seen].join(', '); }
-    return seen.size > 0 ? [...seen].join(', ') : null;
-}
 
-function extractQuotes(entry) {
-    const lines = [];
-    for (const s of (entry?.senses ?? []))
-        for (const q of (s.quotes ?? [])) {
-            if (!q.text) continue;
-            lines.push(q.reference ? `${q.text} — ${q.reference}` : q.text);
-            if (lines.length >= 4) return lines.join('\n');
-        }
-    return lines.length > 0 ? lines.join('\n') : null;
-}
+
+
+
+
 
 const FORM_SKIP  = new Set(['archaic','obsolete','colloquial','nonstandard','dialectal','rare','informal','alternative','table-tags','inflection-template','error-unrecognized-form','error-unknown-tag','dated','proscribed']);
 const FORM_RULES = [
@@ -799,17 +800,7 @@ const FORM_RULES = [
     { key: 'superlative',    require: ['superlative'],                        exclude: [] },
 ];
 
-function extractForms(entry, word) {
-    const forms = {};
-    for (const f of (entry?.forms ?? [])) {
-        if (f.word === word || (f.tags ?? []).some(t => FORM_SKIP.has(t))) continue;
-        const ts = new Set(f.tags ?? []);
-        for (const rule of FORM_RULES)
-            if (!forms[rule.key] && rule.require.every(t => ts.has(t)) && rule.exclude.every(t => !ts.has(t)))
-                forms[rule.key] = f.word;
-    }
-    return Object.keys(forms).length > 0 ? forms : null;
-}
+
 
 const FORMS_ORDER  = ['thirdPerson','gerund','past','pastParticiple','plural','comparative','superlative'];
 const FORMS_LABELS = { thirdPerson: '3rd', gerund: '-ing', past: 'past', pastParticiple: 'past part.', plural: 'pl.', comparative: 'comp.', superlative: 'superl.' };

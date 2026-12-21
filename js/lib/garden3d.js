@@ -71,6 +71,24 @@ const ATTRACTION_CODES = new Set([
     "pendulumride",
     "rollercoaster",
 ]);
+// Every building/structure (plus attractions, decor and squishies) can be
+// rotated in Arrange mode — square footprints rotate visually (front, sign
+// and awning turn) even though the reserved cells do not change. Tiles,
+// vehicles and animals auto-face/auto-connect and are not rotatable.
+export function isRotatableCode(code) {
+    const info = SHOP[code];
+    return !!(
+        BUILDING_CODES.has(code) ||
+        STRUCTURE_CODES.includes(code) ||
+        ATTRACTION_CODES.has(code) ||
+        info?.station ||
+        info?.monorailStation ||
+        info?.tower ||
+        info?.terminal ||
+        info?.decor ||
+        info?.squishy
+    );
+}
 const PAD = 2; // always keep 2 empty rings around the content
 const SP = 1.0; // blocks sit flush, Minecraft-style
 const TOP = 0.5; // block top surface y
@@ -108,6 +126,7 @@ export function createGarden(canvas, opts = {}) {
     };
     let isNight = !!opts.night;
     let holidayName = opts.holiday || null; // seasonal decor overlay (free)
+    const holidaySunlight = opts.sunlight || 0;
     let isWarm = !!opts.warm;
     let arrange = false;
 
@@ -117,6 +136,7 @@ export function createGarden(canvas, opts = {}) {
     // flat-colour models stay readable. Pixel ratio drops further for very
     // large fields (see applyQuality in buildLayout).
     const coarse = window.matchMedia?.("(pointer: coarse)").matches;
+    const reducedMotion = !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: !coarse, alpha: true, powerPreference: "high-performance" });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, coarse ? 1.25 : 2));
     canvas.addEventListener("webglcontextlost", (e) => {
@@ -430,6 +450,9 @@ export function createGarden(canvas, opts = {}) {
         holLightBlue: flat(0x6fc3ff, { emissive: 0x2f8fe8, emissiveIntensity: 1.0 }),
         holLightPink: flat(0xff9ec4, { emissive: 0xe84f8a, emissiveIntensity: 1.0 }),
         holLightGreen: flat(0x7fe08a, { emissive: 0x2fae4c, emissiveIntensity: 1.0 }),
+        holLightPurple: flat(0xb78cff, { emissive: 0x7a3fd0, emissiveIntensity: 1.0 }),
+        holLightOrange: flat(0xffb35c, { emissive: 0xe8760a, emissiveIntensity: 1.05 }),
+        holLightWhite: flat(0xffffff, { emissive: 0xf2e8d8, emissiveIntensity: 0.85 }),
         tunnelDark: flat(0x1d2226),
     };
     // ── Phase 2 building helpers (shared geometry, main-volume shadows) ───────
@@ -2038,6 +2061,19 @@ export function createGarden(canvas, opts = {}) {
     // Deterministic placement on empty grass + building fronts; no layout/DB
     // change, shared geometry/materials, mesh-capped for iPad.
     const HOL_LIGHTS = [PAL.holLightWarm, PAL.holLightRed, PAL.holLightBlue, PAL.holLightPink, PAL.holLightGreen];
+    const HOL_LIGHTS_HALLOWEEN = [PAL.holLightOrange, PAL.holLightPurple, PAL.holLightWarm, PAL.holLightOrange];
+    // Blink style per holiday (see tick): christmas chase, halloween
+    // candle flicker, lunar warm pulse, valentine heartbeat, canada
+    // red/white sparkle, spring shimmer.
+    const holBlinkKind = () =>
+        holidayName === "christmas" ? "chase"
+        : holidayName === "halloween" ? "flicker"
+        : holidayName === "lunar" ? "lantern"
+        : holidayName === "valentine" ? "heartbeat"
+        : holidayName === "canada" ? "sparkle"
+        : "shimmer";
+    const holAnim = (obj, kind, phase = 0, extra = {}) =>
+        holidayAnim.push({ obj, kind, phase, baseY: obj.position?.y ?? 0, ...extra });
     function holLightString(g, x0, y0, z0, x1, y1, z1, n = 7, sag = 0.16) {
         let prev = null;
         for (let i = 0; i < n; i++) {
@@ -2045,9 +2081,10 @@ export function createGarden(canvas, opts = {}) {
             const x = x0 + (x1 - x0) * t;
             const y = y0 + (y1 - y0) * t - Math.sin(t * Math.PI) * sag;
             const z = z0 + (z1 - z0) * t;
-            if (prev) tube(g, prev[0], prev[1], prev[2], x, y, z, 0.012, PAL.holGreenDk);
-            const bulb = bball(g, 0.045, 0.055, 0.045, x, y - 0.05, z, HOL_LIGHTS[i % HOL_LIGHTS.length]);
-            holidayAnim.push({ obj: bulb, phase: i * 1.3 + x, kind: "twinkle", baseY: y - 0.05 });
+            // wire tube omitted: invisible at garden zoom, saves a mesh per segment
+            const palette = holidayName === "halloween" ? HOL_LIGHTS_HALLOWEEN : HOL_LIGHTS;
+            const bulb = bball(g, 0.045, 0.055, 0.045, x, y - 0.05, z, palette[i % palette.length]);
+            holAnim(bulb, holBlinkKind(), i * 0.9 + x);
             prev = [x, y, z];
         }
     }
@@ -2068,21 +2105,21 @@ export function createGarden(canvas, opts = {}) {
             bball(g, r * 0.72 * s, 0.05 * s, r * 0.72 * s, 0, (y - h / 2 + 0.1) * s, 0, PAL.holWhite);
         }
         // Spiral string lights + baubles.
-        for (let i = 0; i < (big ? 26 : 12); i++) {
-            const t = i / (big ? 26 : 12);
+        for (let i = 0; i < (big ? 14 : 8); i++) {
+            const t = i / (big ? 14 : 8);
             const a = t * Math.PI * 5;
             const r = (0.5 - t * 0.26) * s;
             const bulb = bball(g, 0.04 * s, 0.05 * s, 0.04 * s, Math.cos(a) * r, (0.42 + t * 1.35) * s, Math.sin(a) * r, HOL_LIGHTS[i % HOL_LIGHTS.length]);
-            holidayAnim.push({ obj: bulb, phase: i * 0.9, kind: "twinkle", baseY: bulb.position.y });
+            holAnim(bulb, "chase", i * 0.55); // spiral chase up the tree
         }
-        for (let i = 0; i < (big ? 10 : 5); i++) {
+        for (let i = 0; i < (big ? 5 : 3); i++) {
             const a = i * 2.4;
             const r = (0.44 - (i % 3) * 0.09) * s;
             bball(g, 0.055 * s, 0.055 * s, 0.055 * s, Math.cos(a) * r, (0.55 + (i % 4) * 0.32) * s, Math.sin(a) * r,
                 [PAL.holRed, PAL.holGold, PAL.bldPink, PAL.bldBlue][i % 4]);
         }
         const star = bball(g, 0.11 * s, 0.13 * s, 0.05 * s, 0, 1.86 * s, 0, PAL.holLightWarm);
-        holidayAnim.push({ obj: star, phase: 0, kind: "twinkle", baseY: star.position.y });
+        holAnim(star, "star", 0);
         if (big) {
             holGift(g, 0.42, 0.3, PAL.holRed);
             holGift(g, -0.4, 0.34, PAL.bldTeal, 0.85);
@@ -2111,9 +2148,10 @@ export function createGarden(canvas, opts = {}) {
         ring.position.set(x, y, z);
         ring.userData.sharedGeometry = true;
         g.add(ring);
-        for (let i = 0; i < 6; i++) {
-            const a = (i / 6) * Math.PI * 2;
-            bball(g, 0.035, 0.035, 0.035, x + Math.cos(a) * 0.16, y + Math.sin(a) * 0.16, z + 0.05, HOL_LIGHTS[i % HOL_LIGHTS.length]);
+        for (let i = 0; i < 4; i++) {
+            const a = (i / 4) * Math.PI * 2;
+            const bulb = bball(g, 0.035, 0.035, 0.035, x + Math.cos(a) * 0.16, y + Math.sin(a) * 0.16, z + 0.05, HOL_LIGHTS[i % HOL_LIGHTS.length]);
+            holAnim(bulb, "chase", i * 1.05);
         }
         bball(g, 0.07, 0.05, 0.04, x, y - 0.19, z + 0.04, PAL.holRed); // bow
     }
@@ -2135,7 +2173,7 @@ export function createGarden(canvas, opts = {}) {
         bbox(g, 0.05 * s, 0.07 * s, 0.03 * s, -0.07 * s, 0.13 * s, 0.27 * s, PAL.eyeDark);
         bbox(g, 0.05 * s, 0.07 * s, 0.03 * s, 0.07 * s, 0.13 * s, 0.27 * s, PAL.eyeDark);
         const glow = bball(g, 0.05 * s, 0.04 * s, 0.02 * s, 0, 0.22 * s, 0.28 * s, PAL.holLightWarm);
-        holidayAnim.push({ obj: glow, phase: s * 3, kind: "twinkle", baseY: glow.position.y });
+        holAnim(glow, "flicker", s * 3); // candle inside the pumpkin
     }
     function holGhost(g) {
         const body = bcone(g, 0.24, 0.62, 0, 0.55, 0, PAL.holWhite, false, false);
@@ -2152,20 +2190,31 @@ export function createGarden(canvas, opts = {}) {
             arm.rotation.z = sx * -0.5;
         }
         bball(g, 0.045, 0.06, 0.03, 0, 0.79, 0.19, PAL.eyeDark); // ooh mouth
-        holidayAnim.push({ obj: g, phase: Math.random() * 6, kind: "bob", baseY: 0 });
+        // Per-ghost translucent material so it can fade in/out (few ghosts,
+        // disposed with the holiday layer via userData.holMaterial).
+        const ghostMat = PAL.holWhite.clone();
+        ghostMat.transparent = true;
+        ghostMat.opacity = 0.88;
+        g.traverse((o) => {
+            if (o.isMesh && o.material === PAL.holWhite) {
+                o.material = ghostMat;
+                o.userData.holMaterial = true;
+            }
+        });
+        holAnim(g, "ghost", Math.random() * 6, { mat: ghostMat });
     }
     function holBat(g) {
         bball(g, 0.11, 0.1, 0.09, 0, 0, 0, PAL.holPurple);
         for (const sx of [-1, 1]) {
             const ear = bcone(g, 0.04, 0.12, sx * 0.07, 0.13, 0, PAL.holPurple, false, false);
             ear.rotation.z = sx * -0.3;
-            bball(g, 0.025, 0.03, 0.025, sx * 0.05, 0.03, 0.085, PAL.holLightWarm);
+            holAnim(bball(g, 0.025, 0.03, 0.025, sx * 0.05, 0.03, 0.085, PAL.holLightOrange), "flicker", sx);
             const wing = bball(g, 0.2, 0.03, 0.13, sx * 0.26, 0.04, -0.02, PAL.holPurple);
             wing.rotation.z = sx * 0.35;
             const tip = bball(g, 0.13, 0.025, 0.09, sx * 0.44, 0.12, -0.05, PAL.holPurple);
             tip.rotation.z = sx * 0.6;
         }
-        holidayAnim.push({ obj: g, phase: Math.random() * 6, kind: "bob", baseY: 0 });
+        holAnim(g, "bob", Math.random() * 6);
     }
     function holLantern(g, x, y, z, s = 1) {
         const body = bball(g, 0.17 * s, 0.15 * s, 0.17 * s, x, y, z, PAL.holRed);
@@ -2179,7 +2228,7 @@ export function createGarden(canvas, opts = {}) {
         tube(g, x, y - 0.18 * s, z, x, y - 0.34 * s, z, 0.014 * s, PAL.holGold); // tassel
         bball(g, 0.045 * s, 0.07 * s, 0.045 * s, x, y - 0.4 * s, z, PAL.holGold);
         const glow = bball(g, 0.07 * s, 0.06 * s, 0.07 * s, x, y, z, PAL.holLightWarm);
-        holidayAnim.push({ obj: glow, phase: x * 2 + z, kind: "twinkle", baseY: y });
+        holAnim(glow, "lantern", x * 2 + z);
     }
     function holLanternString(g, x0, y0, z0, x1, y1, z1, n = 3) {
         let prev = [x0, y0, z0];
@@ -2195,10 +2244,15 @@ export function createGarden(canvas, opts = {}) {
         tube(g, prev[0], prev[1], prev[2], x1, y1, z1, 0.012, PAL.holRedDk);
     }
     function holHeart(g, x, y, z, s = 1, mat = PAL.holPink) {
-        for (const sx of [-1, 1]) bball(g, 0.11 * s, 0.11 * s, 0.07 * s, x + sx * 0.09 * s, y + 0.08 * s, z, mat);
-        const tip = bcone(g, 0.16 * s, 0.26 * s, x, y - 0.08 * s, z, mat, false, false);
+        const heart = new THREE.Group();
+        heart.position.set(x, y, z);
+        for (const sx of [-1, 1]) bball(heart, 0.11 * s, 0.11 * s, 0.07 * s, sx * 0.09 * s, 0.08 * s, 0, mat);
+        const tip = bcone(heart, 0.16 * s, 0.26 * s, 0, -0.08 * s, 0, mat, false, false);
         tip.rotation.x = Math.PI;
         tip.scale.z = 0.45;
+        g.add(heart);
+        if (holidayName === "valentine") holAnim(heart, "heartbeat", x * 1.7 + z);
+        return heart;
     }
     function holBunting(g, x0, y0, z0, x1, y1, z1, mats, n = 7) {
         let prev = [x0, y0, z0];
@@ -2211,6 +2265,7 @@ export function createGarden(canvas, opts = {}) {
             const flag = bcone(g, 0.09, 0.18, x, y - 0.1, z, mats[i % mats.length], false, false);
             flag.rotation.x = Math.PI;
             flag.scale.z = 0.25;
+            holAnim(flag, holBlinkKind(), i * 0.8);
             prev = [x, y, z];
         }
         tube(g, prev[0], prev[1], prev[2], x1, y1, z1, 0.01, PAL.cream);
@@ -2222,6 +2277,7 @@ export function createGarden(canvas, opts = {}) {
             [-0.12, -0.04], [-0.22, 0.02], [-0.12, 0.04], [-0.16, 0.16], [-0.05, 0.1]];
         const leaf = vshape(g, pts, x, y, z, PAL.holRed, { scale: s, rotX: 0 });
         leaf.material = PAL.holRed;
+        if (holidayName === "canada") holAnim(leaf, "sparkle", x + z);
         return leaf;
     }
     function holCanadaFlag(g) {
@@ -2234,7 +2290,7 @@ export function createGarden(canvas, opts = {}) {
         bbox(flag, 0.16, 0.42, 0.025, 0.66, 0, 0, PAL.holRed);
         holMapleLeaf(flag, 0.38, 0, 0.03, 0.85);
         g.add(flag);
-        holidayAnim.push({ obj: flag, phase: 0, kind: "spin", baseY: 1.45 });
+        holAnim(flag, "spin", 0);
     }
     function holEgg(g, x, z, mat, s = 1) {
         const egg = bball(g, 0.16 * s, 0.21 * s, 0.16 * s, x, 0.19 * s, z, mat);
@@ -2243,6 +2299,8 @@ export function createGarden(canvas, opts = {}) {
         band.rotation.x = Math.PI / 2;
         bball(g, 0.04 * s, 0.04 * s, 0.04 * s, x + 0.08 * s, 0.3 * s, z + 0.12 * s, PAL.holWhite);
         bball(g, 0.035 * s, 0.035 * s, 0.035 * s, x - 0.09 * s, 0.12 * s, z + 0.11 * s, PAL.holWhite);
+        if (holidayName === "spring")
+            holAnim(bball(g, 0.045 * s, 0.045 * s, 0.03 * s, x, 0.34 * s, z + 0.1 * s, PAL.holLightPink), "shimmer", x * 2 + z);
     }
     function holBlossomTree(g) {
         bcyl(g, 0.07, 0.7, 0, 0.35, 0, PAL.trunk);
@@ -2252,7 +2310,9 @@ export function createGarden(canvas, opts = {}) {
             bball(g, r, r * 0.82, r, x, y, z, PAL.sakura).castShadow = true;
         for (let i = 0; i < 10; i++) {
             const a = i * 2.3;
-            bball(g, 0.07, 0.06, 0.07, Math.cos(a) * 0.38, 1.05 + (i % 3) * 0.16, Math.sin(a) * 0.38, PAL.sakuraDk);
+            const dot = bball(g, 0.07, 0.06, 0.07, Math.cos(a) * 0.38, 1.05 + (i % 3) * 0.16, Math.sin(a) * 0.38,
+                i % 3 === 0 ? PAL.holLightPink : PAL.sakuraDk);
+            if (i % 3 === 0) holAnim(dot, "shimmer", i * 1.1); // petal shimmer
         }
     }
     // One ground decor piece for the active holiday.
@@ -2261,7 +2321,7 @@ export function createGarden(canvas, opts = {}) {
         if (name === "christmas") {
             if (variant === 0) holSnowman(g);
             else if (variant === 1) holChristmasTree(g, false);
-            else holGift(g, 0, 0, [PAL.holRed, PAL.bldTeal, PAL.bldPink][variant % 3], 1.15);
+            else { holGift(g, -0.14, 0, PAL.holRed, 1.15); holGift(g, 0.2, 0.12, PAL.bldTeal, 0.85); }
         } else if (name === "halloween") {
             if (variant === 0) holGhost(g);
             else if (variant === 1) { holPumpkin(g, 1); const p2 = new THREE.Group(); p2.position.set(0.42, 0, 0.18); holPumpkin(p2, 0.62); g.add(p2); }
@@ -2276,19 +2336,21 @@ export function createGarden(canvas, opts = {}) {
                 for (const [x, z, s] of [[0, 0, 1], [0.28, 0.12, 0.8], [-0.26, 0.14, 0.7]]) {
                     bball(g, 0.2 * s, 0.11 * s, 0.15 * s, x, 0.1 * s, z, PAL.holGold);
                     bball(g, 0.1 * s, 0.08 * s, 0.09 * s, x, 0.2 * s, z, PAL.holGold);
+                    holAnim(bball(g, 0.035, 0.035, 0.035, x + 0.08, 0.3 * s, z + 0.06, PAL.holLightWarm), "sparkle", x * 3 + z);
                 }
             } else {
                 // Firecracker string on a pole.
                 bcyl(g, 0.03, 1.3, 0, 0.65, 0, PAL.trunk);
                 for (let i = 0; i < 6; i++)
                     bcyl(g, 0.055, 0.13, (i % 2 ? 0.07 : -0.07), 1.18 - i * 0.15, 0, i % 2 ? PAL.holRed : PAL.holGold);
+                holAnim(bball(g, 0.05, 0.05, 0.05, 0, 1.32, 0, PAL.holLightOrange), "sparkle", 1.7);
             }
         } else if (name === "canada") {
             if (variant === 0) holCanadaFlag(g);
             else if (variant === 1) {
                 for (const [x, z, mat] of [[-0.16, 0, PAL.holRed], [0.16, 0.05, PAL.holWhite], [0, -0.14, PAL.holRed]]) {
                     tube(g, 0, 0.35, 0, x, 0.85, z, 0.008, PAL.cream);
-                    bball(g, 0.15, 0.18, 0.15, x, 1.02, z, mat);
+                    holAnim(bball(g, 0.15, 0.18, 0.15, x, 1.02, z, mat), "sparkle", x * 4 + z);
                 }
                 bcyl(g, 0.09, 0.3, 0, 0.15, 0, PAL.holRed);
             } else {
@@ -2303,8 +2365,9 @@ export function createGarden(canvas, opts = {}) {
                 bball(g, 0.34, 0.26, 0.34, 0, 0.3, 0, PAL.holGreen);
                 for (let i = 0; i < 8; i++) {
                     const a = i * 2.2;
-                    bball(g, 0.075, 0.075, 0.075, Math.cos(a) * 0.3, 0.38 + (i % 3) * 0.12, Math.sin(a) * 0.3,
-                        i % 2 ? PAL.holRed : PAL.holPink);
+                    const rose = bball(g, 0.075, 0.075, 0.075, Math.cos(a) * 0.3, 0.38 + (i % 3) * 0.12, Math.sin(a) * 0.3,
+                        i % 2 ? PAL.holRed : PAL.holLightPink);
+                    if (i % 2 === 0) holAnim(rose, "heartbeat", i * 0.7);
                 }
             } else {
                 holHeart(g, -0.18, 0.42, 0, 1.0, PAL.holPink);
@@ -2334,30 +2397,32 @@ export function createGarden(canvas, opts = {}) {
         return g;
     }
     // Front-of-building attachment for the active holiday.
-    function holBuildingDecor(name, g, x, z, rot) {
+    function holBuildingDecor(name, g, x, z, rot, front = fz, scale = 1) {
         const holder = new THREE.Group();
         holder.position.set(x, TOP, z);
         holder.rotation.y = rot;
+        holder.scale.setScalar(scale);
+        const fz = front / scale; // facade offset in holder-local units
         if (name === "christmas") {
-            holWreath(holder, 0, 0.78, 0.52);
-            holLightString(holder, -0.5, 1.12, 0.52, 0.5, 1.12, 0.52, 7, 0.14);
+            holWreath(holder, 0, 0.78, fz);
+            holLightString(holder, -0.5, 1.12, fz, 0.5, 1.12, fz, 7, 0.14);
         } else if (name === "halloween") {
-            holLightString(holder, -0.5, 1.1, 0.52, 0.5, 1.1, 0.52, 7, 0.18);
+            holLightString(holder, -0.5, 1.1, fz, 0.5, 1.1, fz, 7, 0.18);
             const p = new THREE.Group();
-            p.position.set(0.42, 0, 0.55);
+            p.position.set(0.42, 0, fz + 0.03);
             holPumpkin(p, 0.7);
             holder.add(p);
         } else if (name === "lunar") {
-            holLanternString(holder, -0.62, 1.25, 0.55, 0.62, 1.25, 0.55, 3);
+            holLanternString(holder, -0.62, 1.25, fz + 0.03, 0.62, 1.25, fz + 0.03, 3);
         } else if (name === "canada") {
-            holBunting(holder, -0.55, 1.12, 0.52, 0.55, 1.12, 0.52, [PAL.holRed, PAL.holWhite], 7);
-            holMapleLeaf(holder, 0, 0.72, 0.54, 0.9);
+            holBunting(holder, -fz + 0.03, 1.12, fz, fz + 0.03, 1.12, fz, [PAL.holRed, PAL.holWhite], 7);
+            holMapleLeaf(holder, 0, 0.72, fz + 0.02, 0.9);
         } else if (name === "valentine") {
-            holBunting(holder, -0.55, 1.12, 0.52, 0.55, 1.12, 0.52, [PAL.holPink, PAL.holRed, PAL.holWhite], 7);
-            holHeart(holder, 0, 0.7, 0.54, 0.9, PAL.holRed);
+            holBunting(holder, -fz + 0.03, 1.12, fz, fz + 0.03, 1.12, fz, [PAL.holPink, PAL.holRed, PAL.holWhite], 7);
+            holHeart(holder, 0, 0.7, fz + 0.02, 0.9, PAL.holRed);
         } else if (name === "spring") {
-            holBunting(holder, -0.55, 1.12, 0.52, 0.55, 1.12, 0.52, [PAL.holPink, PAL.holGold, PAL.bldBlue, PAL.holWhite], 7);
-            holEgg(holder, 0.42, 0.55, PAL.bldPink, 0.8);
+            holBunting(holder, -fz + 0.03, 1.12, fz, fz + 0.03, 1.12, fz, [PAL.holPink, PAL.holGold, PAL.bldBlue, PAL.holWhite], 7);
+            holEgg(holder, 0.42, fz + 0.03, PAL.bldPink, 0.8);
         }
         g.add(holder);
     }
@@ -2368,52 +2433,113 @@ export function createGarden(canvas, opts = {}) {
         holidayAnim = [];
         if (!holidayName) return;
         const name = holidayName;
-        // Empty grass spots, deterministic hash order, spaced apart.
-        const spots = [];
+        // Award scaling: decor grows with the garden (plants / Sunlight).
+        // Lv1 base set … Lv5 spread clusters + quadrant heroes. Mesh cap:
+        // ground pieces + attachments are budgeted so the whole holiday
+        // layer stays < ~300 meshes (shared geo/materials, no shadows).
+        const plants = words.length;
+        const tier = plants >= 2500 || holidaySunlight >= 50000 ? 5
+            : plants >= 1500 || holidaySunlight >= 20000 ? 4
+            : plants >= 700 || holidaySunlight >= 5000 ? 3
+            : plants >= 200 || holidaySunlight >= 1000 ? 2 : 1;
+        const BUDGET = [null,
+            { ground: 12, attach: 8, heroes: 1, scale: 1.0, spacing: 3 },
+            { ground: 14, attach: 9, heroes: 1, scale: 1.15, spacing: 3 },
+            { ground: 16, attach: 10, heroes: 2, scale: 1.3, spacing: 4 },
+            { ground: 18, attach: 11, heroes: 3, scale: 1.5, spacing: 4 },
+            { ground: 20, attach: 12, heroes: 4, scale: 1.7, spacing: 5 },
+        ][tier];
+        // Empty grass spots, deterministic hash order, spaced apart and
+        // distributed across quadrants so decor is visible wherever the
+        // camera is on a huge field.
+        const centre = { c: (B.minC + B.maxC) / 2, r: (B.minR + B.maxR) / 2 };
+        const quadrants = [[], [], [], []];
         for (let r = B.minR - PAD; r <= B.maxR + PAD; r++)
             for (let c = B.minC - PAD; c <= B.maxC + PAD; c++) {
                 const cell = currentCells.get(cellKey(c, r));
                 if (cell?.occupant) continue;
                 if (cell?.surface && cell.surface !== "grass") continue;
-                spots.push({ c, r, h: tileHash(c, r, 777) });
+                const q = (c >= centre.c ? 1 : 0) + (r >= centre.r ? 2 : 0);
+                quadrants[q].push({ c, r, h: tileHash(c, r, 777) });
             }
-        spots.sort((a, b) => a.h - b.h);
+        quadrants.forEach((list) => list.sort((a, b) => a.h - b.h));
+        const spots = [];
+        for (let i = 0; spots.length < quadrants.reduce((n, l) => n + l.length, 0); i++) {
+            let added = false;
+            for (const list of quadrants)
+                if (list[i]) { spots.push(list[i]); added = true; }
+            if (!added) break;
+        }
         const picked = [];
         for (const spot of spots) {
-            if (picked.length >= 20) break;
-            if (picked.some((q) => Math.abs(q.c - spot.c) + Math.abs(q.r - spot.r) < 3)) continue;
+            if (picked.length >= BUDGET.ground + BUDGET.heroes + 8) break;
+            if (picked.some((q) => Math.abs(q.c - spot.c) + Math.abs(q.r - spot.r) < BUDGET.spacing)) continue;
             picked.push(spot);
         }
-        // Hero piece nearest the garden centre (big tree / flag / blossom…).
-        const heroCodes = { christmas: "tree", canada: "flag", spring: "blossom" };
-        if (picked.length && heroCodes[name]) {
-            const centre = { c: (B.minC + B.maxC) / 2, r: (B.minR + B.maxR) / 2 };
-            const heroSpot = [...picked].sort(
-                (a, b) => Math.hypot(a.c - centre.c, a.r - centre.r) - Math.hypot(b.c - centre.c, b.r - centre.r),
-            )[0];
+        // Hero pieces: one near centre, extra heroes toward quadrant
+        // centres at higher tiers, scaled up so they read from afar.
+        const makeHero = () => {
             const hero = new THREE.Group();
             if (name === "christmas") holChristmasTree(hero, true);
             else if (name === "canada") holCanadaFlag(hero);
-            else holBlossomTree(hero);
+            else if (name === "spring") holBlossomTree(hero);
+            else if (name === "halloween") {
+                holPumpkin(hero, 1.5);
+                const p2 = new THREE.Group(); p2.position.set(0.55, 0, 0.25); holPumpkin(p2, 0.95); hero.add(p2);
+                const gh = new THREE.Group(); gh.position.set(-0.55, 0, 0.2); holGhost(gh); hero.add(gh);
+            } else if (name === "lunar") {
+                // Lantern arch.
+                for (const sx of [-1, 1]) bcyl(hero, 0.045, 1.9, sx * 0.85, 0.95, 0, PAL.holRedDk);
+                holLanternString(hero, -0.85, 1.9, 0, 0.85, 1.9, 0, 5);
+            } else {
+                holHeart(hero, 0, 1.05, 0, 2.6, PAL.holRed);
+                bcyl(hero, 0.04, 0.8, 0, 0.4, 0, PAL.holGreenDk);
+            }
+            hero.scale.setScalar(BUDGET.scale);
+            return hero;
+        };
+        const heroTargets = [centre,
+            { c: B.minC + (B.maxC - B.minC) * 0.25, r: B.minR + (B.maxR - B.minR) * 0.25 },
+            { c: B.minC + (B.maxC - B.minC) * 0.75, r: B.minR + (B.maxR - B.minR) * 0.75 },
+            { c: B.minC + (B.maxC - B.minC) * 0.75, r: B.minR + (B.maxR - B.minR) * 0.25 },
+        ];
+        for (let hi = 0; hi < BUDGET.heroes && picked.length; hi++) {
+            const target = heroTargets[hi];
+            const heroSpot = [...picked].sort(
+                (a, b) => Math.hypot(a.c - target.c, a.r - target.r) - Math.hypot(b.c - target.c, b.r - target.r),
+            )[0];
+            const hero = makeHero();
             hero.position.set(worldX(heroSpot.c), TOP, worldZ(heroSpot.r));
             holidayLayer.add(hero);
             picked.splice(picked.indexOf(heroSpot), 1);
         }
-        picked.slice(0, 16).forEach((spot, i) => {
+        picked.slice(0, BUDGET.ground).forEach((spot, i) => {
             const decor = holGroundDecor(name, i % 3);
             decor.position.set(worldX(spot.c), TOP, worldZ(spot.r));
             decor.rotation.y = tileHash(spot.c, spot.r, 778) * Math.PI * 2;
+            decor.scale.setScalar(BUDGET.scale * (0.9 + tileHash(spot.c, spot.r, 779) * 0.25));
             holidayLayer.add(decor);
         });
-        // Building fronts + lamp/tree garlands (capped).
+        // Building fronts + lamp/tree garlands (tier-capped, spread out:
+        // deterministic stride so attachments cover the whole field).
+        const attachable = placedItems.filter((it) => it.col != null &&
+            ((isBuilding(it.code) && !["mountain", "streetlabel", "basketballcourt"].includes(it.code)) ||
+             it.code === "cottage" || it.code === "lamppost" || it.code === "roundtree"));
+        attachable.sort((a, b) => tileHash(a.col, a.row, 780) - tileHash(b.col, b.row, 780));
         let attached = 0;
-        for (const it of placedItems) {
-            if (attached >= 14 || it.col == null) continue;
+        for (const it of attachable) {
+            if (attached >= BUDGET.attach) break;
             const rot = Number(it.rotation || 0) * (Math.PI / 2);
-            if (isBuilding(it.code) || it.code === "cottage" || it.code === "church") {
-                holBuildingDecor(name, holidayLayer, worldX(it.col), worldZ(it.row), rot);
+            if (isBuilding(it.code) || it.code === "cottage") {
+                // Wreath/lights sit on the (possibly rotated) front facade:
+                // footprint centre + half the rotated depth.
+                const [fw, fd] = footprintSize(it.code, it.rotation || 0);
+                const cx = worldX(it.col) - (fw % 2 === 0 ? SP / 2 : 0);
+                const cz = worldZ(it.row) - (fd % 2 === 0 ? SP / 2 : 0);
+                holBuildingDecor(name, holidayLayer, cx, cz, rot, fd / 2 + 0.03,
+                    Math.min(2.2, Math.max(1, fw / 2)));
                 attached++;
-            } else if (it.code === "lamppost" || it.code === "roundtree") {
+            } else {
                 const holder = new THREE.Group();
                 holder.position.set(worldX(it.col), TOP, worldZ(it.row));
                 if (name === "lunar") holLantern(holder, 0, 1.05, 0.18, 0.95);
@@ -2426,6 +2552,55 @@ export function createGarden(canvas, opts = {}) {
                 attached++;
             }
         }
+        // Merge every static holiday mesh by material into one geometry:
+        // hundreds of tiny decor meshes become ~a dozen draw calls.
+        // Animated bulbs/hearts/ghosts stay individual for blink phases.
+        {
+            holidayLayer.updateMatrixWorld(true);
+            const animated = new Set(holidayAnim.map((a) => a.obj));
+            const byMaterial = new Map();
+            const statics = [];
+            holidayLayer.traverse((o) => {
+                if (!o.isMesh || animated.has(o) || o.material?.transparent) return;
+                statics.push(o);
+                if (!byMaterial.has(o.material)) byMaterial.set(o.material, []);
+                byMaterial.get(o.material).push(o);
+            });
+            for (const [material, meshes] of byMaterial) {
+                if (meshes.length < 2) continue;
+                let vTotal = 0, iTotal = 0;
+                const parts = meshes.map((m) => {
+                    const geo = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+                    geo.applyMatrix4(m.matrixWorld);
+                    vTotal += geo.attributes.position.count;
+                    return geo;
+                });
+                const pos = new Float32Array(vTotal * 3);
+                const nor = new Float32Array(vTotal * 3);
+                const uv = new Float32Array(vTotal * 2);
+                let vo = 0;
+                for (const geo of parts) {
+                    pos.set(geo.attributes.position.array, vo * 3);
+                    if (geo.attributes.normal) nor.set(geo.attributes.normal.array, vo * 3);
+                    if (geo.attributes.uv) uv.set(geo.attributes.uv.array, vo * 2);
+                    vo += geo.attributes.position.count;
+                    geo.dispose();
+                }
+                const merged = new THREE.BufferGeometry();
+                merged.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+                merged.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+                merged.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+                const mesh = new THREE.Mesh(merged, material);
+                mesh.castShadow = false;
+                mesh.receiveShadow = false;
+                holidayLayer.add(mesh);
+                meshes.forEach((m) => m.parent?.remove(m));
+            }
+        }
+        // Perf accounting (test hook + docs cap).
+        let meshes = 0;
+        holidayLayer.traverse((o) => { if (o.isMesh) { meshes++; o.castShadow = false; } });
+        window.__gardenHoliday = { tier, meshes, ground: Math.min(picked.length, BUDGET.ground), attached, heroes: BUDGET.heroes };
         renderer.shadowMap.needsUpdate = true;
     }
     function setHoliday(name) {
@@ -4493,7 +4668,13 @@ export function createGarden(canvas, opts = {}) {
                       : buildStructure(it.code);
         const [footWidth, footDepth] = footprintSize(it.code, it.rotation || 0);
         g.position.set(x - (footWidth % 2 === 0 ? SP / 2 : 0), TOP, z - (footDepth % 2 === 0 ? SP / 2 : 0));
-        if (isBuilding(it.code) || isDecor(it.code)) g.rotation.y = it.code === "mountain" ? -rot : rot;
+        // Orientation: every building/structure/attraction/decor turns with
+        // its stored rotation. Stations, the ferry terminal and the airport
+        // terminal auto-face their transit/ocean/runway neighbour and the
+        // stored rotation is a manual offset from that facing (0 = auto).
+        if (isBuilding(it.code) || isDecor(it.code) || isStructure(it.code) ||
+            isAttraction(it.code) || isTower(it.code))
+            g.rotation.y = it.code === "mountain" ? -rot : rot;
         if (isStation(it.code)) g.rotation.y = rot + stationFacing(it.col, it.row, currentCells, it.code);
         if (it.code === "ferryterminal") {
             const berthSide = hasFerryBerths(currentCells, it.col, it.row, it.rotation || 0);
@@ -4507,7 +4688,8 @@ export function createGarden(canvas, opts = {}) {
                         ? -Math.PI / 2
                         : 0);
         }
-        if (runway) g.rotation.y = rot + Math.atan2(-(runway.c - it.col), -(runway.r - it.row));
+        if (isTerminal(it.code))
+            g.rotation.y = rot + (runway ? Math.atan2(-(runway.c - it.col), -(runway.r - it.row)) : 0);
         addItemGroup(it, g);
         if (isAttraction(it.code) || it.code === "windsock" || it.code === "seagull")
             attractionModels.push({ group: g, code: it.code, phase: it.col * 0.7 + it.row * 0.4 });
@@ -4607,7 +4789,9 @@ export function createGarden(canvas, opts = {}) {
         // Vehicles may need re-anchoring after a track edit; stations,
         // terminals and mountains re-face/re-tunnel against new neighbours.
         for (const it of placedItems) if (SHOP[it.code]?.vehicle && it.col != null) reconcileVehicle(it);
-        if (groundAffecting || boundsChanged) buildHoliday();
+        if (groundAffecting || boundsChanged ||
+            (changedItem && (isBuilding(changedItem.code) || changedItem.code === "cottage")))
+            buildHoliday();
         if (groundAffecting && changedItem && !isStation(changedItem.code))
             for (const it of placedItems)
                 if (
@@ -4671,7 +4855,7 @@ export function createGarden(canvas, opts = {}) {
             if (o.geometry && o.geometry !== blockGeo && o.geometry !== slabGeo && !o.userData?.sharedGeometry)
                 o.geometry.dispose();
             if (o.material?.isSpriteMaterial) o.material.dispose();
-            if (o.userData?.labelMaterial) o.material.dispose();
+            if (o.userData?.labelMaterial || o.userData?.holMaterial) o.material.dispose();
         });
         group.removeFromParent?.();
     }
@@ -4870,6 +5054,11 @@ export function createGarden(canvas, opts = {}) {
                 return { ok: false, reason: "Build a runway before placing the terminal." };
             return { ok: true };
         }
+        if (kind === "structure") {
+            if (cell && (occupantBlocks(cell, kind) || isHardSurface(cell.surface)))
+                return { ok: false, reason: "That block is taken." };
+            return { ok: true };
+        }
         if (kind === "attraction") {
             if (cell && (occupantBlocks(cell, kind) || isHardSurface(cell.surface)))
                 return { ok: false, reason: "That playground block is taken." };
@@ -4914,6 +5103,7 @@ export function createGarden(canvas, opts = {}) {
         if (isSquishy(code)) return "squishy";
         if (isDecor(code)) return "decor";
         if (isBuilding(code)) return "building";
+        if (isStructure(code)) return "structure";
         if (info?.station) return "station";
         if (info?.monorailStation) return "station";
         if (info?.tower) return "tower";
@@ -5583,15 +5773,26 @@ export function createGarden(canvas, opts = {}) {
     }
     function setItemRotation(id, rotation) {
         const it = placedItems.find((p) => p.id === id);
-        if (!it || !SHOP[it.code]?.footprint) return false;
+        if (!it || !isRotatableCode(it.code) || it.col == null) return false;
         const prev = Number(it.rotation || 0);
         const next = (((Number(rotation) || 0) % 4) + 4) % 4;
-        it.rotation = next;
-        const valid = validPlacement(kindOf(it.code), it.col, it.row, it.id, it.code, next);
-        if (!valid.ok) {
-            it.rotation = prev;
-            return false;
+        if (next === prev) return true;
+        // Square / 1x1 footprints reserve the same cells at every turn, so
+        // rotating is visual-only and always allowed (front/sign turn).
+        // Non-square footprints swap width/depth and must pass the same
+        // collision/surface validation as a move.
+        const [pw, pd] = footprintSize(it.code, prev);
+        const [nw, nd] = footprintSize(it.code, next);
+        if (pw !== nw || pd !== nd || it.code === "ferryterminal") {
+            it.rotation = next;
+            const valid = validPlacement(kindOf(it.code), it.col, it.row, it.id, it.code, next);
+            if (!valid.ok) {
+                it.rotation = prev;
+                cb.invalidDrop(valid.reason || "That rotation does not fit there.");
+                return false;
+            }
         }
+        it.rotation = next;
         cb.itemMoved(it.id, it.col, it.row, next, {
             paint: it.paint || null,
             airline: it.airline || null,
@@ -5604,7 +5805,7 @@ export function createGarden(canvas, opts = {}) {
     }
     function rotateItem(id) {
         const it = placedItems.find((p) => p.id === id);
-        if (!it || !SHOP[it.code]?.footprint) return false;
+        if (!it || !isRotatableCode(it.code)) return false;
         const next = (((Number(it.rotation || 0) + 1) % 4) + 4) % 4;
         return setItemRotation(id, next);
     }
@@ -6304,16 +6505,65 @@ export function createGarden(canvas, opts = {}) {
             } else if (p.group && p.group.scale.x !== 1) p.group.scale.set(1, 1, 1);
         }
 
-        for (const a of holidayAnim) {
-            if (a.kind === "bob") {
-                if (a.obj.userData.holBaseY == null) a.obj.userData.holBaseY = a.obj.position.y;
-                a.obj.position.y = a.obj.userData.holBaseY + Math.sin(t * 1.8 + a.phase) * 0.09;
-            } else if (a.kind === "spin") {
-                a.obj.rotation.y = Math.sin(t * 0.9 + a.phase) * 0.35;
-            } else if (a.kind === "twinkle") {
+        // Holiday blinking, designed per holiday. Shared light materials
+        // carry the emissive chase/flicker/pulse (no per-bulb materials);
+        // per-object phase comes from scale/opacity. Static under
+        // prefers-reduced-motion.
+        if (!reducedMotion && holidayAnim.length) {
+            const beat = (x) => {
+                const u = ((x % 1.6) + 1.6) % 1.6; // lub-dub every 1.6s
+                return Math.exp(-u * 9) + 0.55 * Math.exp(-Math.abs(u - 0.28) * 11);
+            };
+            const flick = (x) =>
+                0.72 + 0.28 * Math.sin(x * 11.3) + 0.18 * Math.sin(x * 23.7 + 1.7) + 0.1 * Math.sin(x * 41.1);
+            // Shared-material emissive choreography for the active holiday.
+            const chaseMats = [...HOL_LIGHTS, PAL.holLightPurple, PAL.holLightOrange, PAL.holLightWhite, PAL.holGold];
+            chaseMats.forEach((mat, i) => {
+                if (holidayName === "christmas")
+                    mat.emissiveIntensity = 0.35 + Math.pow(Math.max(0, Math.sin(t * 4 - i * 1.26)), 2) * 1.7;
+                else if (holidayName === "halloween")
+                    mat.emissiveIntensity = 0.45 + flick(t + i * 0.37) * 0.85;
+                else if (holidayName === "lunar")
+                    mat.emissiveIntensity = 0.75 + Math.sin(t * 1.6 + i * 0.8) * 0.4;
+                else if (holidayName === "valentine")
+                    mat.emissiveIntensity = 0.65 + beat(t + i * 0.12) * 0.9;
+                else if (holidayName === "canada")
+                    mat.emissiveIntensity = 0.5 + Math.pow(Math.max(0, Math.sin(t * 3.4 + (i % 2) * Math.PI)), 3) * 1.3;
+                else if (holidayName === "spring")
+                    mat.emissiveIntensity = 0.7 + Math.sin(t * 2.1 + i * 1.1) * 0.35;
+            });
+            for (const a of holidayAnim) {
                 if (!a.obj.userData.holBaseScale) a.obj.userData.holBaseScale = a.obj.scale.clone();
-                const k = 1 + Math.sin(t * 3.2 + a.phase) * 0.28;
-                a.obj.scale.copy(a.obj.userData.holBaseScale).multiplyScalar(k);
+                const base = a.obj.userData.holBaseScale;
+                let k = 1;
+                if (a.kind === "bob") {
+                    if (a.obj.userData.holBaseY == null) a.obj.userData.holBaseY = a.obj.position.y;
+                    a.obj.position.y = a.obj.userData.holBaseY + Math.sin(t * 1.8 + a.phase) * 0.09;
+                } else if (a.kind === "spin") {
+                    a.obj.rotation.y = Math.sin(t * 0.9 + a.phase) * 0.35;
+                } else if (a.kind === "ghost") {
+                    if (a.obj.userData.holBaseY == null) a.obj.userData.holBaseY = a.obj.position.y;
+                    a.obj.position.y = a.obj.userData.holBaseY + Math.sin(t * 1.5 + a.phase) * 0.11;
+                    if (a.mat) a.mat.opacity = 0.62 + 0.3 * (0.5 + 0.5 * Math.sin(t * 0.9 + a.phase));
+                } else if (a.kind === "chase") {
+                    k = 0.82 + Math.pow(Math.max(0, Math.sin(t * 4 - a.phase)), 2) * 0.55;
+                } else if (a.kind === "star") {
+                    k = 1 + Math.sin(t * 2.4) * 0.22;
+                    a.obj.rotation.z = Math.sin(t * 1.2) * 0.18;
+                } else if (a.kind === "flicker") {
+                    k = 0.75 + flick(t + a.phase) * 0.45;
+                } else if (a.kind === "lantern") {
+                    k = 1 + Math.sin(t * 1.6 + a.phase) * 0.3;
+                } else if (a.kind === "heartbeat") {
+                    k = 1 + beat(t + a.phase * 0.23) * 0.16;
+                } else if (a.kind === "sparkle") {
+                    k = 0.72 + Math.pow(Math.max(0, Math.sin(t * 3.4 + a.phase)), 6) * 0.75;
+                } else if (a.kind === "shimmer") {
+                    k = 1 + Math.sin(t * 2.1 + a.phase) * 0.24;
+                } else if (a.kind === "twinkle") {
+                    k = 1 + Math.sin(t * 3.2 + a.phase) * 0.28;
+                }
+                if (k !== 1) a.obj.scale.copy(base).multiplyScalar(k);
             }
         }
 
@@ -6841,6 +7091,73 @@ export function createGarden(canvas, opts = {}) {
         group.clear?.();
     }
 
+
+    // Shop thumbnail: render the item's real 3D model with the EXISTING
+    // renderer (no second WebGL context — iPad Safari context cap), cache
+    // the data URL per code, restore viewport/shadow state afterwards.
+    // Tiles/themes/hints have no standalone model -> null (emoji card).
+    const thumbCache = new Map();
+    function shopThumbnail(code) {
+        if (thumbCache.has(code)) return thumbCache.get(code);
+        let model = null;
+        try {
+            if (isSquishy(code)) model = buildSquishy(THREE, code);
+            else if (isDecor(code)) model = buildDecor(code);
+            else if (isBuilding(code)) model = buildBuilding(code, code === "streetlabel" ? "YOUR STREET" : "", []);
+            else if (isAttraction(code)) model = buildAttraction(code);
+            else if (isStation(code)) model = buildStation(isMonorailStation(code));
+            else if (isTower(code)) model = buildControlTower();
+            else if (isTerminal(code)) model = buildAirportTerminal(true);
+            else if (isStructure(code)) model = buildStructure(code);
+            else if (isAnimal(code) || code === "pedestrian") model = buildAnimal(code, 1);
+            else if (SHOP[code]?.vehicle) model = buildVehicleModel({ code, id: 1 });
+            else if (code === "gnome") model = buildGnome();
+            else if (["butterflies", "bees", "bird"].includes(code))
+                model = buildCritter(code === "butterflies" ? "butterfly" : code === "bees" ? "bee" : "bird");
+        } catch { model = null; }
+        if (!model) { thumbCache.set(code, null); return null; }
+        const sceneT = new THREE.Scene();
+        sceneT.background = new THREE.Color(0xfdf3e3);
+        sceneT.add(new THREE.HemisphereLight(0xffffff, 0x9db98a, 1.15));
+        const sun = new THREE.DirectionalLight(0xfff2dd, 1.6);
+        sun.position.set(3, 6, 4);
+        sceneT.add(sun);
+        const groundDisc = new THREE.Mesh(
+            new THREE.CircleGeometry(1, 40),
+            new THREE.MeshBasicMaterial({ color: 0xbfe3a8 }),
+        );
+        groundDisc.rotation.x = -Math.PI / 2;
+        groundDisc.position.y = -0.02;
+        sceneT.add(groundDisc);
+        sceneT.add(model);
+        const box = new THREE.Box3().setFromObject(model);
+        const centre = box.getCenter(new THREE.Vector3());
+        const size = box.getSize(new THREE.Vector3());
+        const radius = Math.max(size.x, size.y, size.z, 0.6);
+        groundDisc.scale.setScalar(radius * 0.85);
+        groundDisc.position.x = centre.x; groundDisc.position.z = centre.z;
+        groundDisc.position.y = box.min.y - 0.02;
+        const cam = new THREE.PerspectiveCamera(38, 4 / 3, 0.1, 100);
+        const distT = radius * 2.6;
+        cam.position.set(centre.x + distT * 0.72, centre.y + distT * 0.58, centre.z + distT * 0.72);
+        cam.lookAt(centre.x, centre.y, centre.z);
+        const prevPR = renderer.getPixelRatio();
+        let url = null;
+        try {
+            renderer.setPixelRatio(1);
+            renderer.setSize(192, 144, false);
+            renderer.render(sceneT, cam);
+            url = canvas.toDataURL("image/png");
+        } catch { url = null; }
+        renderer.setPixelRatio(prevPR);
+        syncViewport();
+        renderer.shadowMap.needsUpdate = true;
+        disposeOne(model);
+        groundDisc.geometry.dispose(); groundDisc.material.dispose();
+        thumbCache.set(code, url);
+        return url;
+    }
+
     function dispose() {
         cancelSquishPress(false);
         cancelAnimationFrame(raf);
@@ -6892,5 +7209,6 @@ export function createGarden(canvas, opts = {}) {
         fitGardenView,
         beginSetCenterMode,
         cancelSetCenterMode,
+        shopThumbnail,
     };
 }

@@ -172,11 +172,20 @@ onto chosen blocks:
   block beside an existing runway. It faces the nearest runway and generates a
   visible gate. Airplanes can be styled per item with Air Canada, Westjet, Flair,
   China Eastern, or Air China colours and Gloss, Matte, or Metallic coating.
-- **`rotation` matters only for footprint items** — auto-connecting tiles and
-  auto-facing vehicles ignore it. The Arrange panel offers ↻ Rotate for
-  buildings and for non-square squishies (Toast Loaf 4×2, Butter Bar 5×1,
-  rotating 0°/90° with the footprint swapped and collision-checked); square
-  squishies keep their facing. Rotation persists on `garden_items.rotation`.
+- **Every building/structure can change orientation** — footprint buildings,
+  pond/fountain/cottage, transit/monorail stations, control tower, airport
+  terminal, ferry terminal, attractions, decor and squishies all show
+  **↻ Rotate** in the Arrange panel (desktop: **R** with an item selected),
+  cycling 0°/90°/180°/270° and persisting on `garden_items.rotation`
+  (`isRotatableCode`). Square/1×1 footprints rotate visually (front, sign,
+  awning turn) with the same reserved cells; non-square footprints swap
+  width/depth and must pass move validation, otherwise the rotation is
+  rejected with a toast and nothing changes. Stations, the ferry terminal
+  and the airport terminal still auto-face their road/rail/ocean/runway
+  neighbour — stored rotation is a manual offset from that facing (0 = auto),
+  and dwell/berth/gate rules are unchanged. Mountain rotation recomputes
+  tunnel portals. Holiday wreaths/lights follow the rotated front facade.
+  Auto-connecting tiles, vehicles and animals are not rotatable.
 
 - **Plants** are **soft rounded growth-stage models** (`buildPlant(level, seed)`,
   group tagged `userData.wordId`) — 6 stages mapped to SRS mastery (seed mound →
@@ -330,10 +339,36 @@ onto chosen blocks:
   Shop cards show their emoji on a pastel category chip (themes/hints get a
   gradient chip); real 3D thumbnails were skipped — the model builders are
   not exported and a second WebGL context risks iPad Safari context loss.
-- **Candy rain** (🍬, free for everyone, never shop-gated): a Weather choice
-  in the climate popover — wrapped candies, lollipops and gumdrops (SVG,
-  pastel, capped at 42, pointer-events none, off with reduced motion) fall
-  under a pink-warm sky. Persisted like other weather.
+- **Shop sheet:** cream-glass bottom sheet with sticky header (coin pill,
+  search, category chips incl. All). Cards show footprint + Owned ×N badges,
+  "Need N more 🪙" instead of a silently disabled Buy, and a −/＋ stepper
+  (no number input / iOS keyboard) only on cheap repeatables (≤25 🪙).
+  Card thumbnails are the item's **real 3D model rendered lazily with the
+  garden's existing WebGL renderer** (`controller.shopThumbnail`, cached per
+  code — deliberately no second WebGL context, iPad Safari context cap);
+  tiles/themes/hints keep pastel emoji cards (no standalone model).
+- **Candy rain** (🍬, free for everyone, never shop-gated): an independent
+  layer toggle in the climate popover, layered over any weather (snow +
+  candy, rain + candy, …) — wrapped candies, lollipops and gumdrops (SVG,
+  pastel, capped at 42 alone / 30 combined with trimmed rain/snow counts,
+  pointer-events none, off with reduced motion). The pink-warm sky tint
+  blends weaker over rain/snow so their grey still reads. Persisted as
+  `candy: boolean`; old saved `weather: "candy"` migrates to clear + candy on.
+- **Raining cats & dogs** (🐱🐶, free for everyone, never shop-gated): a
+  second independent fun-layer toggle beside candy in the climate popover,
+  layered over any weather and stacking with candy (snow + candy + cats &
+  dogs all at once). Round pastel SVG pets — tabby / black / cream / grey
+  cats, corgi-ish / floppy-ear / spotted / golden dogs, paw prints — drift
+  down gently with a small tilt (never tumbling), every third under a
+  parachute, a few with tiny meow/woof bubbles. Counts trim as layers
+  combine: pets 28 alone / 22 with weather or candy / 16 with both; candy
+  42 / 30 / 28 (with pets on clear) / 20 (all three); rain 70/52/40, snow
+  55/42/32, spring petals 30/22/16 (worst case snow + candy + pets = 68
+  pieces). Pointer-events none, off with reduced motion. The cream-peach
+  sky tint blends weaker over rain/snow and under candy; the climate button
+  icon shows the combo (🐱🐶 alone, 🍬🐾 with candy, 🌨️🍬🐾 over snow).
+  Persisted as `catsdogs: boolean`; older saved settings without the field
+  load as off.
 - **Seasonal holiday decor** (free, auto by local date; `sky.js`
   `holidayForDate`/`resolveHoliday`, climate popover Holiday: Auto/Off/
   preview): 🎄 Christmas Dec 1–31 (big tree + gifts, snowmen, wreaths,
@@ -345,8 +380,22 @@ onto chosen blocks:
   red/white bunting and balloons), 🌸 Spring/Easter April (blossom trees,
   eggs, bunnies, falling petals). Decor is a deterministic 3D overlay on
   empty grass + building fronts + lamps/trees — no layout or DB change,
-  shared geometry/materials, capped counts (≤17 ground pieces, ≤14
-  attachments), twinkle/bob animation, rebuilt only on layout edits.
+  shared geometry/materials, rebuilt only on layout edits. Decor is an
+  award that grows with the garden (`sky.js holidayTier`, Lv1–5 by plant
+  count 0/200/700/1500/2500 or Sunlight 0/1k/5k/20k/50k, whichever is
+  higher; climate popover shows the level + next-tier hint): higher tiers
+  spread more clusters across field quadrants (ground 12→20, attachments
+  8→12), add quadrant heroes (1→4: big tree / pumpkin patch / lantern
+  arch / heart / flag / blossom) and scale pieces up (×1.0→×1.7) so they
+  read on a 55×55 garden. Static holiday meshes are merged by material
+  (animated bulbs stay individual), no shadow casters — measured 241
+  holiday meshes at Lv5, under the ~300 cap. Blinking is designed per
+  holiday: Christmas multicolour chase + star glow pulse, Halloween candle
+  flicker + ghost bob/fade + pumpkin glow, Lunar lantern warm pulse + gold
+  sparkle, Valentine heartbeat pulse, Canada Day red/white sparkle, spring
+  petal shimmer + egg glow — shared-material emissive choreography plus
+  per-object scale/opacity phase (no per-bulb materials), static under
+  prefers-reduced-motion.
 - **Compact chrome:** slimmer site navbar (38px logo, tighter padding) and
   garden topbar — watering/Arrange merge into the top row when it fits and
   wrap below on narrow screens; topbar buttons are 36px on mouse/trackpad

@@ -1,4 +1,5 @@
 import { getCurrentProfile, isAuthenticated, getUserRole, onAuthStateChanged, logout } from './auth.js';
+import { AUTH_LINK_TYPE } from './supabase.js';
 
 let currentRoute = null;
 
@@ -8,7 +9,7 @@ const LEARNER_ROUTES = new Set([
     '/learner/tiny-lander', '/learner/achievements', '/learner/leaderboard', '/learner/settings',
 ]);
 
-const PARENT_ROUTES = new Set(['/parent/dashboard', '/parent/words', '/parent/activity']);
+const PARENT_ROUTES = new Set(['/parent/dashboard', '/parent/words', '/parent/activity', '/parent/settings']);
 
 // Thunks so bundler-free dynamic import with static strings works in all browsers
 const ROUTES = {
@@ -27,6 +28,7 @@ const ROUTES = {
     '/parent/dashboard':     () => import('../pages/parent-dashboard.js'),
     '/parent/words':         () => import('../pages/parent-words.js'),
     '/parent/activity':      () => import('../pages/parent-activity.js'),
+    '/parent/settings':      () => import('../pages/settings.js'),
 };
 
 // ============================================================================
@@ -35,7 +37,16 @@ const ROUTES = {
 
 function routeFromHash() {
     const h = globalThis.location.hash;
-    return h && h !== '#' ? h.slice(1) : null;
+    // Supabase auth links land tokens in the hash fragment
+    // (#access_token=…&type=recovery) — that is not a route.
+    if (!h || h === '#' || h.includes('access_token=') || h.includes('type=recovery') || h.includes('type=invite'))
+        return null;
+    return h.slice(1);
+}
+
+async function settingsRoute() {
+    const role = await getUserRole();
+    return role === 'parent' ? '/parent/settings' : '/learner/settings';
 }
 
 function go(path) {
@@ -135,9 +146,10 @@ function renderNavbar(profile) {
             { href: '/learner/leaderboard', label: 'Leaderboard' },
           ];
 
+    const settingsHref = profile.role === 'parent' ? '/parent/settings' : '/learner/settings';
     const navLinks = links.map(l =>
         `<a href="#${l.href}" class="nav-link${currentRoute === l.href ? ' active' : ''}">${l.label}</a>`
-    ).join('');
+    ).join('') + `<a href="#${settingsHref}" class="nav-link nav-settings${currentRoute === settingsHref ? ' active' : ''}" aria-label="Settings">⚙️ Settings</a>`;
 
     const initial = (profile.display_name || '?')[0].toUpperCase();
     const avatarFace = profile.avatar_emoji || initial;
@@ -154,8 +166,10 @@ function renderNavbar(profile) {
             <button class="nav-toggle" id="navToggle" aria-label="Toggle menu">☰</button>
             <nav class="navbar-menu" id="navMenu">${navLinks}</nav>
             <div class="navbar-user">
-                <div class="avatar${profile.avatar_emoji ? ' avatar-emoji' : ''}" style="background:${color};width:32px;height:32px;font-size:0.85rem">${avatarFace}</div>
-                <span class="username">${profile.display_name}</span>
+                <a href="#${settingsHref}" class="navbar-profile" title="Settings" aria-label="Open settings">
+                    <span class="avatar${profile.avatar_emoji ? ' avatar-emoji' : ''}" style="background:${color};width:32px;height:32px;font-size:0.85rem">${avatarFace}</span>
+                    <span class="username">${profile.display_name}</span>
+                </a>
                 <button class="logout-btn" id="logoutBtn">Logout</button>
             </div>
         </div>`;
@@ -175,11 +189,20 @@ function renderNavbar(profile) {
 // ============================================================================
 
 document.addEventListener('DOMContentLoaded', async () => {
-    onAuthStateChanged((event) => {
+    onAuthStateChanged(async (event) => {
         if (event === 'SIGNED_OUT') go('/login');
+        // Recovery link session established: land on set-password.
+        if (event === 'PASSWORD_RECOVERY') go(await settingsRoute());
     });
 
-    await renderPage(routeFromHash());
+    // Recovery/invite link landing: session is being established from the
+    // hash tokens; go straight to Settings set-password section (the
+    // PASSWORD_RECOVERY handler above also covers late session arrival).
+    if (AUTH_LINK_TYPE === 'recovery' || AUTH_LINK_TYPE === 'invite') {
+        await renderPage(await settingsRoute());
+    } else {
+        await renderPage(routeFromHash());
+    }
 
     globalThis.addEventListener('hashchange', () => {
         document.getElementById('navMenu')?.classList.remove('open');

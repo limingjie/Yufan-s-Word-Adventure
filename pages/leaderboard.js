@@ -17,6 +17,16 @@ export async function render(container) {
         supabase.from('profiles').select('id,display_name,avatar_color,avatar_emoji').eq('role', 'learner').eq('is_public', true),
     ]);
 
+    if (learnersResult.error) {
+        container.innerHTML = `
+            <div class="empty-state">
+                <span class="empty-icon">⚠️</span>
+                <h3>Couldn't load the leaderboard</h3>
+                <p>${esc(learnersResult.error.message || "Please check your connection and try again.")}</p>
+                <button class="btn btn-primary" onclick="location.reload()">Try again</button>
+            </div>`;
+        return;
+    }
     const learners = learnersResult.data || [];
 
     if (learners.length === 0) {
@@ -65,8 +75,10 @@ export async function render(container) {
                 </div>`;
         }).join('');
 
-        document.getElementById('leaderboardBody').innerHTML = rowsHTML || `
-            <div class="empty-state"><span class="empty-icon">📊</span><h3>No data yet</h3><p>Complete some reviews to appear here.</p></div>`;
+        const errNote = rows.some((r) => r.statsError)
+            ? `<p style="color:#b42318;font-size:0.85rem">⚠️ Some scores couldn't load — numbers may be incomplete.</p>` : '';
+        document.getElementById('leaderboardBody').innerHTML = errNote + (rowsHTML || `
+            <div class="empty-state"><span class="empty-icon">📊</span><h3>No data yet</h3><p>Complete some reviews to appear here.</p></div>`);
 
         document.querySelectorAll('.leaderboard-tab').forEach(t => {
             t.classList.toggle('active', t.dataset.tab === activeTab);
@@ -103,13 +115,15 @@ async function fetchStats(userId) {
         fetchStreak(userId),
     ]);
 
+    const statsError = [wordsRes, testsTakenRes, testsCorrectRes, masteredRes]
+        .find((r) => r.error)?.error?.message || null;
     const wordsAdded  = wordsRes.count || 0;
     const testsTaken  = testsTakenRes.count || 0;
     const testsCorrect = testsCorrectRes.count || 0;
     const sun         = computeSunlight({ wordsAdded, testsTaken, testsCorrect });
     const mastered    = masteredRes.count || 0;
 
-    return { sun, words: wordsAdded, mastered, streak: streakRes };
+    return { sun, words: wordsAdded, mastered, streak: streakRes, statsError };
 }
 
 async function fetchStreak(userId) {
@@ -118,28 +132,27 @@ async function fetchStreak(userId) {
         supabase.from('test_results').select('tested_at').eq('user_id', userId),
     ]);
 
+    // Local calendar dates, consistent with Home/missions (was UTC, which
+    // disagreed near midnight in Vancouver).
+    const localYMD = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
     const dates = new Set();
-    for (const w of wordsRes.data || []) dates.add(w.created_at.split('T')[0]);
-    for (const t of testsRes.data || []) dates.add(t.tested_at.split('T')[0]);
+    for (const w of wordsRes.data || []) if (w.created_at) dates.add(localYMD(new Date(w.created_at)));
+    for (const t of testsRes.data || []) if (t.tested_at) dates.add(localYMD(new Date(t.tested_at)));
 
     if (dates.size === 0) return 0;
-
-    const sorted    = [...dates].sort((a, b) => (a < b ? 1 : -1));
-    const today     = new Date().toISOString().split('T')[0];
-    const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0];
-
+    const sorted = [...dates].sort((a, b) => (a < b ? 1 : -1));
+    const now = new Date();
+    const today = localYMD(now);
+    const yesterday = localYMD(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
     if (sorted[0] !== today && sorted[0] !== yesterday) return 0;
-
     let streak = 0;
-    let cursor = new Date(sorted[0] + 'T12:00:00Z');
-
+    const cursor = new Date(sorted[0] + 'T12:00:00');
     for (const date of sorted) {
-        if (date === cursor.toISOString().split('T')[0]) {
+        if (date === localYMD(cursor)) {
             streak++;
-            cursor = new Date(cursor.getTime() - 86400000);
+            cursor.setDate(cursor.getDate() - 1);
         } else break;
     }
-
     return streak;
 }
 

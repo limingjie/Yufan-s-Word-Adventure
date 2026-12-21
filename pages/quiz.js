@@ -28,6 +28,19 @@ async function uncappedDeck(words, testType) {
     return words.filter((w) => (counts.get(w.id) || 0) < DAILY_QUIZ_CAP);
 }
 
+function renderEmptyDeck(container, label) {
+    container.innerHTML = `
+        <div class="empty-state" style="max-width:480px;margin:2rem auto">
+            <span class="empty-icon">📚</span>
+            <h3>No ${label} words ready yet</h3>
+            <p>Add some new words first, then come back for the quiz.</p>
+            <div style="display:flex;gap:0.75rem;justify-content:center;margin-top:1.5rem;flex-wrap:wrap">
+                <a href="#/learner/add-word" class="btn btn-primary">Add a Word</a>
+                <a href="#/learner/home" class="btn btn-secondary">Home</a>
+            </div>
+        </div>`;
+}
+
 function renderCapReached(container, label) {
     container.innerHTML = `
         <div class="empty-state" style="max-width:480px;margin:2rem auto">
@@ -190,6 +203,7 @@ export async function startMeaning(container, allWords, opts = {}) {
         score = 0,
         combo = 0,
         maxCombo = 0;
+    if (!deck.length) { renderEmptyDeck(container, "meaning"); return; }
     const wallet = opts.wallet || makeWallet((await getUserCoins()).balance);
 
     function renderQ() {
@@ -260,16 +274,26 @@ export async function startMeaning(container, allWords, opts = {}) {
                 }
 
                 grid.querySelectorAll("button").forEach((b) => (b.disabled = true));
-                btn.style.background = isCorrect ? "var(--success-color)" : "var(--danger-color)";
-                btn.style.color = "white";
+                // Not colour-only: ✓/✗ marker + dark text on light tint
+                // (white on teal/coral failed contrast).
+                const mark = (b, ok) => {
+                    b.style.background = ok ? "#d3f4ee" : "#ffe0e6";
+                    b.style.color = ok ? "#065f56" : "#8f1d33";
+                    b.style.border = `2px solid ${ok ? "#0b7a6e" : "#c92a42"}`;
+                    b.insertAdjacentHTML("afterbegin",
+                        `<span aria-hidden="true" style="font-weight:800">${ok ? "✓ Correct — " : "✗ Not this — "}</span>`);
+                };
+                mark(btn, isCorrect);
                 if (!isCorrect) {
                     grid.querySelectorAll("button").forEach((b) => {
-                        if (b.dataset.correct === "1") {
-                            b.style.background = "var(--success-color)";
-                            b.style.color = "white";
-                        }
+                        if (b.dataset.correct === "1") mark(b, true);
                     });
                 }
+                const fb = document.createElement("p");
+                fb.setAttribute("role", "status");
+                fb.style.cssText = "text-align:center;font-weight:700;margin-top:0.75rem";
+                fb.textContent = isCorrect ? "✓ Correct!" : "✗ Not quite — the ✓ one is correct.";
+                grid.after(fb);
                 refreshHintButtons();
 
                 await Promise.all([
@@ -284,7 +308,7 @@ export async function startMeaning(container, allWords, opts = {}) {
                         showResult(container, score, deck.length, "meaning", maxCombo, wallet.spent, settings, () =>
                             startMeaning(container, allWords, { ...opts, deck, settings }),
                         );
-                }, 900);
+                }, isCorrect ? 900 : 1800);
             });
             grid.appendChild(btn);
             optionBtns.push(btn);
@@ -380,6 +404,7 @@ export async function startSpelling(container, allWords, opts = {}) {
         return;
     }
     const deck = opts.deck || opts.todayOnly ? eligible : eligible.slice(0, deckSizeFor(eligible, settings));
+    if (!deck.length) { renderEmptyDeck(container, "spelling"); return; }
     let idx = 0,
         score = 0,
         combo = 0,
@@ -505,6 +530,13 @@ export async function startSpelling(container, allWords, opts = {}) {
 
         async function check() {
             if (answered) return;
+            if (!buildGuess().trim()) {
+                const fb = document.getElementById("feedback");
+                fb.textContent = "Type the word first — empty answers don't count.";
+                fb.style.color = "#8a5a00";
+                focusInput(inputs.findIndex((inp) => !inp.readOnly && !inp.value));
+                return;
+            }
             answered = true;
             const isCorrect = buildGuess().trim().toLowerCase() === word.word.toLowerCase();
             if (isCorrect) {

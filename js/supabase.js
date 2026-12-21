@@ -5,6 +5,23 @@
 
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./config.js";
 
+// Capture recovery/invite/magic-link landings BEFORE createClient parses
+// (and clears) the auth tokens from the URL hash — the hash is also our
+// router, so app.js needs to know this was an auth link, not a route.
+export const AUTH_LINK_TYPE = (() => {
+    try {
+        const params = new URLSearchParams(globalThis.location.hash.slice(1));
+        const type = params.get("type");
+        if (type === "recovery" || type === "invite") {
+            sessionStorage.setItem("setPasswordPrompt", type);
+            return type;
+        }
+        return type; // e.g. "magiclink" / "signup" — normal login flow
+    } catch {
+        return null;
+    }
+})();
+
 // Initialize Supabase client
 const { createClient } = window.supabase;
 

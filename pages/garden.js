@@ -16,13 +16,13 @@ import {
 import { getRankInfo } from "../js/lib/growth.js";
 import { gardenStats } from "../js/lib/garden.js";
 import { srsLabel } from "../js/lib/srs.js";
-import { createGarden } from "../js/lib/garden3d.js";
+import { createGarden, isRotatableCode } from "../js/lib/garden3d.js";
 import { shopList, SHOP, isPlaceable } from "../js/lib/coins.js";
 import { runAfterActivity } from "../js/lib/awards.js";
 import { toast, celebrateEvents } from "../js/lib/celebrate.js";
-import { showEarnHelp } from "../js/lib/help.js";
+import { showEarnHelp, coinIcon } from "../js/lib/help.js";
 import { ensureStarted, stopMusic, audioIcon, mountAudioControls, setAudioTheme } from "../js/lib/audio.js";
-import { loadClimate, saveClimate, resolveSky, localHour, resolveHoliday, HOLIDAY_INFO } from "../js/lib/sky.js";
+import { loadClimate, saveClimate, resolveSky, localHour, resolveHoliday, HOLIDAY_INFO, holidayTier } from "../js/lib/sky.js";
 
 export async function render(container) {
     container.innerHTML = `<div class="empty-state"><div class="empty-icon">🌱</div><p>Growing your garden…</p></div>`;
@@ -90,32 +90,37 @@ export async function render(container) {
 
     // Recomputed live after an in-garden review (word objects are shared with `words`).
     const countsHtml = () => {
-        const c = gardenStats(words);
+        const raw = gardenStats(words);
+        const c = [0, 1, 2, 3, 4, 5].map((i) => Number(raw?.[i]) || 0);
+        const total = c.reduce((a, b) => a + b, 0);
         return `
-            <span title="Seeds">🌱 ${c[0]}</span>
-            <span title="Sprouts">🌿 ${c[1]}</span>
-            <span title="Flowers">🌷 ${c[2]}</span>
-            <span title="Trees">🌳 ${c[3]}</span>
-            <span title="Golden">🏆 ${c[4] + c[5]}</span>`;
+            <span class="gt-total" title="Plants">🌱 ${total}</span>
+            <span class="gt-count-detail" title="Seeds">🌱 ${c[0]}</span>
+            <span class="gt-count-detail" title="Sprouts">🌿 ${c[1]}</span>
+            <span class="gt-count-detail" title="Flowers">🌷 ${c[2]}</span>
+            <span class="gt-count-detail" title="Trees">🌳 ${c[3]}</span>
+            <span class="gt-count-detail" title="Golden">🏆 ${c[4] + c[5]}</span>`;
     };
     const waterCtaHtml = () => {
         const n = dueIds.size;
         return n > 0
-            ? `<a class="btn btn-primary btn-sm" href="#/learner/review">💧 ${n} need watering — Review all →</a>`
+            ? `<a class="btn btn-primary btn-sm" href="#/learner/review">💧 ${n} thirsty — Review →</a>`
             : `<span class="gt-allgood">✓ All plants happy</span>`;
     };
 
     container.innerHTML = `
-        <div class="garden-fs" data-night="${skyState.isNight ? "1" : "0"}" data-weather="${climate.weather}">
+        <div class="garden-fs" data-night="${skyState.isNight ? "1" : "0"}" data-weather="${climate.weather}" data-candy="${climate.candy ? "1" : "0"}" data-catsdogs="${climate.catsdogs ? "1" : "0"}">
             <div class="garden-topbar">
                 <div class="gt-row gt-top">
-                    <span class="gt-rank">${rank.emoji} ${esc(rank.name)}</span>
-                    <span class="gt-sun">☀️ ${sunData.sun}</span>
-                    <span class="gt-counts">${countsHtml()}</span>
+                    <button type="button" id="gtStatsBtn" class="gt-stats-chip" aria-expanded="false" title="Garden stats">
+                        <span class="gt-rank">${rank.emoji} ${esc(rank.name)}</span>
+                        <span class="gt-sun">☀️ ${sunData.sun}</span>
+                        <span class="gt-counts">${countsHtml()}</span>
+                    </button>
                     <button id="climateBtn" class="btn btn-secondary btn-sm gt-icon-btn" title="Sky & weather" aria-label="Sky and weather controls" aria-haspopup="dialog" aria-expanded="false">${skyState.icon}</button>
                     <span style="flex:1"></span>
-                    <span class="coin-chip" id="coinWallet">🪙 ${balance}</span>
-                    <button id="shopBtn" class="btn btn-secondary btn-sm gt-icon-btn">🛒 Shop</button>
+                    <span class="gt-coin" title="Coins"><span class="gt-coin-dot" aria-hidden="true"></span><b id="coinWallet">${balance}</b></span>
+                    <button id="shopBtn" class="btn btn-secondary btn-sm gt-icon-btn" aria-label="Shop">🛒<span class="gt-label"> Shop</span></button>
                     <button id="musicBtn" class="btn btn-secondary btn-sm gt-icon-btn" title="Sound controls" aria-haspopup="dialog" aria-expanded="false">${audioIcon()}</button>
                     <button id="helpBtn" class="help-btn" title="How to earn">?</button>
                 </div>
@@ -196,6 +201,7 @@ export async function render(container) {
             warm: owned.has("sunnyday"),
             light: skyState,
             holiday: activeHoliday,
+            sunlight: sunData.sun,
             onPlantClick: (id) => showPlantPopup(wordById.get(id)),
             onAssignHomes: (homes) => {
                 if (homes.length) setPlantPositions(homes).catch(() => {});
@@ -357,6 +363,7 @@ export async function render(container) {
         document.removeEventListener("pointerdown", startAudioOnce);
         clearInterval(skyTimer);
         document.removeEventListener("visibilitychange", onSkyVisibility);
+        document.removeEventListener("keydown", onRotateKey);
         cleanupClimateControls();
         if (window.__gardenSky) delete window.__gardenSky;
         globalThis.removeEventListener("hashchange", cleanupGarden);
@@ -364,7 +371,11 @@ export async function render(container) {
     globalThis.addEventListener("hashchange", cleanupGarden);
 
     // ── Top-bar buttons: help + sound controls popover ─────────────────────────
-    document.getElementById("helpBtn").addEventListener("click", showEarnHelp);
+    document.getElementById("helpBtn").addEventListener("click", () => showEarnHelp({ sun: sunData.sun, rank }));
+    document.getElementById("gtStatsBtn")?.addEventListener("click", (e) => {
+        const open = e.currentTarget.classList.toggle("open");
+        e.currentTarget.setAttribute("aria-expanded", open ? "true" : "false");
+    });
     const cleanupAudioControls = mountAudioControls(document.getElementById("musicBtn"));
     const cleanupClimateControls = mountClimateControls(document.getElementById("climateBtn"));
     // Sky tracks the clock: refresh every minute and when the tab returns.
@@ -403,6 +414,8 @@ export async function render(container) {
             fs.style.setProperty("--sky-stars", String(st.nightFactor));
             fs.dataset.night = st.isNight ? "1" : "0";
             fs.dataset.weather = st.weather;
+            fs.dataset.candy = st.candy ? "1" : "0";
+            fs.dataset.catsdogs = st.catsdogs ? "1" : "0";
             fs.dataset.holiday = activeHoliday || "";
             const body = document.getElementById("skyBody");
             if (body) {
@@ -423,7 +436,7 @@ export async function render(container) {
             activeHoliday = nextHoliday;
             controller?.setHoliday(activeHoliday);
         }
-        buildPrecip(target.weather, activeHoliday);
+        buildPrecip(target.weather, activeHoliday, target.candy, target.catsdogs);
         const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
         cancelAnimationFrame(skyAnim);
         if (!animate || reduced || !skyState) {
@@ -458,28 +471,53 @@ export async function render(container) {
         skyAnim = requestAnimationFrame(step);
     }
 
-    function buildPrecip(weather, holiday = null) {
-        const key = weather + "|" + (holiday || "");
+    // Precipitation layers: weather (rain/snow, or spring petals on clear)
+    // plus the independent candy and cats-&-dogs layers can all fall at the
+    // same time. Counts are trimmed as layers combine so iPad particle load
+    // stays bounded (worst case snow+candy+catsdogs = 32+20+16 = 68 pieces).
+    function buildPrecip(weather, holiday = null, candy = false, catsdogs = false) {
+        const key = weather + "|" + (holiday || "") + "|" + (candy ? "candy" : "")
+            + "|" + (catsdogs ? "catsdogs" : "");
         if (key === precipWeather) return;
         precipWeather = key;
         const box = document.getElementById("skyPrecip");
         if (!box) return;
         box.innerHTML = "";
         const petals = holiday === "spring" && weather === "clear";
-        if (weather !== "rain" && weather !== "snow" && weather !== "candy" && !petals) return;
+        if (weather !== "rain" && weather !== "snow" && !petals && !candy && !catsdogs) return;
+        const funLayers = (candy ? 1 : 0) + (catsdogs ? 1 : 0);
         // Deterministic pseudo-random spread; modest counts for iPad.
-        const n = weather === "rain" ? 70 : weather === "candy" ? 42 : petals ? 30 : 55;
         let seed = 42;
         const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
-        for (let i = 0; i < n; i++) {
-            const el = document.createElement("span");
-            if (weather === "rain") {
+        const add = (el) => box.appendChild(el);
+        if (weather === "rain") {
+            const n = funLayers === 2 ? 40 : funLayers === 1 ? 52 : 70;
+            for (let i = 0; i < n; i++) {
+                const el = document.createElement("span");
                 el.className = "sky-drop";
                 el.style.left = `${rnd() * 104 - 2}%`;
                 el.style.animationDuration = `${0.55 + rnd() * 0.35}s`;
                 el.style.animationDelay = `${-rnd() * 0.9}s`;
                 el.style.opacity = String(0.45 + rnd() * 0.5);
-            } else if (petals) {
+                add(el);
+            }
+        } else if (weather === "snow") {
+            const n = funLayers === 2 ? 32 : funLayers === 1 ? 42 : 55;
+            for (let i = 0; i < n; i++) {
+                const el = document.createElement("span");
+                el.className = "sky-flake";
+                el.textContent = "❄";
+                el.style.left = `${rnd() * 100}%`;
+                el.style.fontSize = `${10 + rnd() * 14}px`;
+                el.style.animationDuration = `${5 + rnd() * 5}s`;
+                el.style.animationDelay = `${-rnd() * 9}s`;
+                el.style.opacity = String(0.6 + rnd() * 0.4);
+                add(el);
+            }
+        } else if (petals) {
+            const n = funLayers === 2 ? 16 : funLayers === 1 ? 22 : 30;
+            for (let i = 0; i < n; i++) {
+                const el = document.createElement("span");
                 el.className = "sky-petal";
                 el.style.left = `${rnd() * 100}%`;
                 el.style.animationDuration = `${7 + rnd() * 6}s`;
@@ -487,8 +525,15 @@ export async function render(container) {
                 el.style.setProperty("--candy-sway", `${(rnd() * 8 - 4).toFixed(1)}vw`);
                 el.style.setProperty("--candy-spin", `${Math.round(rnd() * 360 - 180)}deg`);
                 el.style.opacity = String(0.65 + rnd() * 0.35);
-            } else if (weather === "candy") {
-                const palettes = [["#ff8fb8","#ffd3e4"],["#7fd4c1","#d8f6ee"],["#ffc46b","#ffe9c4"],["#a8c8ff","#e2eeff"],["#ff9d8a","#ffe0d6"],["#c3a6ff","#eee6ff"]];
+                add(el);
+            }
+        }
+        if (candy) {
+            const combined = weather === "rain" || weather === "snow" || petals;
+            const n = combined ? (catsdogs ? 20 : 30) : catsdogs ? 28 : 42;
+            const palettes = [["#ff8fb8","#ffd3e4"],["#7fd4c1","#d8f6ee"],["#ffc46b","#ffe9c4"],["#a8c8ff","#e2eeff"],["#ff9d8a","#ffe0d6"],["#c3a6ff","#eee6ff"]];
+            for (let i = 0; i < n; i++) {
+                const el = document.createElement("span");
                 const [c1, c2] = palettes[i % palettes.length];
                 el.className = "sky-candy";
                 el.innerHTML = CANDY_SVGS[i % CANDY_SVGS.length](c1, c2);
@@ -499,16 +544,28 @@ export async function render(container) {
                 el.style.setProperty("--candy-sway", `${(rnd() * 6 - 3).toFixed(1)}vw`);
                 el.style.setProperty("--candy-spin", `${Math.round(rnd() * 360 - 180)}deg`);
                 el.style.opacity = String(0.85 + rnd() * 0.15);
-            } else {
-                el.className = "sky-flake";
-                el.textContent = "❄";
-                el.style.left = `${rnd() * 100}%`;
-                el.style.fontSize = `${10 + rnd() * 14}px`;
-                el.style.animationDuration = `${5 + rnd() * 5}s`;
-                el.style.animationDelay = `${-rnd() * 9}s`;
-                el.style.opacity = String(0.6 + rnd() * 0.4);
+                add(el);
             }
-            box.appendChild(el);
+        }
+        if (catsdogs) {
+            // Literally raining cats and dogs: round SVG pets drifting down
+            // gently (small tilt, no tumbling), some under parachutes, a few
+            // with tiny meow/woof bubbles. 28 alone, trimmed when stacked.
+            const combined = weather === "rain" || weather === "snow" || petals;
+            const n = combined && candy ? 16 : combined || candy ? 22 : 28;
+            for (let i = 0; i < n; i++) {
+                const el = document.createElement("span");
+                el.className = "sky-pet";
+                el.innerHTML = petSvg(i);
+                el.style.left = `${rnd() * 96}%`;
+                el.style.width = `${34 + rnd() * 26}px`;
+                el.style.animationDuration = `${9 + rnd() * 6}s`;
+                el.style.animationDelay = `${-rnd() * 14}s`;
+                el.style.setProperty("--pet-sway", `${(rnd() * 7 - 3.5).toFixed(1)}vw`);
+                el.style.setProperty("--pet-tilt", `${Math.round(rnd() * 36 - 18)}deg`);
+                el.style.opacity = String(0.92 + rnd() * 0.08);
+                add(el);
+            }
         }
     }
 
@@ -539,7 +596,6 @@ export async function render(container) {
             ["cloudy", "☁️ Cloudy"],
             ["rain", "🌧️ Rain"],
             ["snow", "🌨️ Snow"],
-            ["candy", "🍬 Candy"],
         ];
         const sync = () => {
             const now = new Date();
@@ -563,13 +619,22 @@ export async function render(container) {
                             `<button type="button" class="climate-choice${climate.weather === v ? " active" : ""}" data-weather="${v}">${label}</button>`,
                     )
                     .join("")}</div>
+                <div class="climate-label">Fun layers (free)</div>
+                <div class="climate-row">
+                    <button type="button" class="climate-choice climate-candy-toggle${climate.candy ? " active" : ""}" data-candy-toggle aria-pressed="${climate.candy ? "true" : "false"}">🍬 Candy rain ${climate.candy ? "· On" : "· Off"}</button>
+                    <button type="button" class="climate-choice climate-pets-toggle${climate.catsdogs ? " active" : ""}" data-catsdogs-toggle aria-pressed="${climate.catsdogs ? "true" : "false"}">🐱🐶 Cats &amp; dogs ${climate.catsdogs ? "· On" : "· Off"}</button>
+                </div>
                 <div class="climate-label">Holiday decor ${activeHoliday ? `· ${HOLIDAY_INFO[activeHoliday].icon} ${HOLIDAY_INFO[activeHoliday].label}` : ""}</div>
                 <select class="climate-select" data-holiday aria-label="Holiday decorations">
                     <option value="auto" ${climate.holiday === "auto" ? "selected" : ""}>🎉 Auto (by date)</option>
                     <option value="off" ${climate.holiday === "off" ? "selected" : ""}>Off</option>
                     ${Object.entries(HOLIDAY_INFO).map(([v, h]) => `<option value="${v}" ${climate.holiday === v ? "selected" : ""}>${h.icon} ${h.label} (preview)</option>`).join("")}
                 </select>
-                <div class="climate-hint">Auto follows your local time — dawn, midday, dusk and night. 🍬 Candy rain is free for everyone. Holiday decor appears automatically in its season${
+                ${(() => { const t = holidayTier(words.length, sunData.sun);
+                    const icon = activeHoliday ? HOLIDAY_INFO[activeHoliday].icon : "🎉";
+                    return `<div class="climate-hint">${icon} Holiday decor Lv ${t.level} — grows with your garden${
+                        t.next ? `. Next level at ${t.next.plants.toLocaleString()} plants or ${t.next.sun.toLocaleString()} ☀️.` : " — max level! 🏆"}</div>`; })()}
+                <div class="climate-hint">Auto follows your local time — dawn, midday, dusk and night. 🍬 Candy rain and 🐱🐶 cats &amp; dogs are free layers over any weather — they stack, try snow + candy + cats &amp; dogs. Holiday decor appears automatically in its season${
                     canNight ? "" : "; night arrives free at night-time, 🔒 Night forces it anytime (Shop)"
                 }${owned.has("sunnyday") ? ". ☀️ Sunny Day adds extra-warm daytime light." : "."}</div>`;
             button.setAttribute("aria-expanded", pop.hidden ? "false" : "true");
@@ -602,9 +667,11 @@ export async function render(container) {
             sync();
         };
         const onClick = (e) => {
-            const b = e.target.closest("[data-sky], [data-weather]");
+            const b = e.target.closest("[data-sky], [data-weather], [data-candy-toggle], [data-catsdogs-toggle]");
             if (!b || b.disabled) return;
             if (b.dataset.sky) setClimate({ sky: b.dataset.sky });
+            else if (b.hasAttribute("data-candy-toggle")) setClimate({ candy: !climate.candy });
+            else if (b.hasAttribute("data-catsdogs-toggle")) setClimate({ catsdogs: !climate.catsdogs });
             else setClimate({ weather: b.dataset.weather });
             sync();
         };
@@ -688,7 +755,7 @@ export async function render(container) {
             maxCombo: correct ? 1 : 0,
         });
         balance = result.coins.balance;
-        document.getElementById("coinWallet").textContent = `🪙 ${balance}`;
+        document.getElementById("coinWallet").textContent = balance;
         document.querySelector(".gt-sun").textContent = `☀️ ${result.sun}`;
         celebrateEvents(result.events);
     }
@@ -703,6 +770,16 @@ export async function render(container) {
     const tray = document.getElementById("arrangeTray");
     const panel = document.getElementById("itemPanel");
     let arrangeOn = false;
+    let selectedItemId = null;
+    // Desktop: R rotates the selected building/structure in Arrange mode.
+    const onRotateKey = (e) => {
+        if (!arrangeOn || !selectedItemId || e.metaKey || e.ctrlKey || e.altKey) return;
+        if (e.key !== "r" && e.key !== "R") return;
+        if (e.target.closest?.("input, select, textarea")) return;
+        e.preventDefault();
+        controller?.rotateItem(selectedItemId);
+    };
+    document.addEventListener("keydown", onRotateKey);
 
     const arrangeBtn = document.getElementById("arrangeBtn");
     arrangeBtn?.addEventListener("click", () => setArrange(!arrangeOn));
@@ -735,7 +812,7 @@ export async function render(container) {
         tray.innerHTML = `
             <div class="tray-hint">${
                 unplaced.length
-                    ? "Drag onto a block. Tap a placed item to rotate or remove it."
+                    ? "Drag onto a block. Tap a building to rotate (↻ or R) or remove it."
                     : "Buy roads, rails, fences, runways, vehicles, towers or squishies in the 🛒 Shop, then drag them here."
             }</div>
             <div class="tray-row">${chips}</div>`;
@@ -750,15 +827,16 @@ export async function render(container) {
     }
 
     function showItemPanel(id) {
+        selectedItemId = id || null;
         if (!id) {
             panel.style.display = "none";
             return;
         }
         const item = items.find((i) => i.id === id);
-        const fp = item ? SHOP[item.item_code]?.footprint : null;
-        // Square squishies keep their facing; non-square ones (toast/butter)
-        // rotate 0°/90°. Buildings keep the existing rotate behaviour.
-        const canRotate = !!fp && !(SHOP[item.item_code]?.squishy && fp[0] === fp[1]);
+        // Every building/structure (and attraction/decor/squishy) can change
+        // orientation; square footprints turn visually, non-square ones swap
+        // footprint with collision checks. R key does the same on desktop.
+        const canRotate = !!item && isRotatableCode(item.item_code);
         const paint =
             item?.item_code === "car"
                 ? `
@@ -774,7 +852,7 @@ export async function render(container) {
             item?.item_code === "streetlabel"
                 ? `<label>Street name <input id="streetLabel" type="text" maxlength="24" value="${esc(item.custom_label || "YOUR STREET")}"></label>`
                 : "";
-        panel.innerHTML = `${paint}${airplane}${streetLabel}${canRotate ? '<button id="rotateItem" class="btn btn-secondary btn-sm">↻ Rotate</button>' : ""}<button id="delItem" class="btn btn-danger btn-sm">🗑 Remove</button>`;
+        panel.innerHTML = `${paint}${airplane}${streetLabel}${canRotate ? '<button id="rotateItem" class="btn btn-secondary btn-sm" title="Rotate 90° (R)">↻ Rotate</button>' : ""}<button id="delItem" class="btn btn-danger btn-sm">🗑 Remove</button>`;
         panel.style.display = "flex";
         const airlineSelect = panel.querySelector("#planeAirline");
         const coatingSelect = panel.querySelector("#planeCoating");
@@ -813,7 +891,7 @@ export async function render(container) {
             if (row) {
                 itemCounts.set(row.item_code, Math.max(0, (itemCounts.get(row.item_code) || 1) - 1));
                 balance += SHOP[row.item_code]?.cost || 0; // derived balance refunds on delete
-                document.getElementById("coinWallet").textContent = `🪙 ${balance}`;
+                document.getElementById("coinWallet").textContent = balance;
             }
             unplaced = unplaced.filter((u) => u.id !== id);
             toast("Removed — coins refunded.");
@@ -845,9 +923,16 @@ export async function render(container) {
         ["decor", "✨ Decorations"],
         ["themes", "🌗 Themes & Boosters"],
     ];
+    let shopCat = "all";
+    let shopQuery = "";
+    const shopQty = new Map(); // code -> stepper quantity (cheap repeatables)
+    let shopThumbObserver = null;
     function shopCard(it) {
         const qty = itemCounts.get(it.code) || 0;
         const oneOff = !!it.oneOff || it.type === "theme" || it.type === "booster";
+        const fp = it.footprint ? `<span class="shop-badge">${it.footprint[0]}×${it.footprint[1]}</span>` : "";
+        const ownedBadge = qty > 0 ? `<span class="shop-badge shop-badge-owned">Owned ×${qty}</span>` : "";
+        const short = balance < it.cost ? it.cost - balance : 0;
         let btn;
         if (oneOff && qty > 0) {
             btn =
@@ -856,14 +941,22 @@ export async function render(container) {
                         ? `<span class="shop-owned">Active ✓</span>`
                         : `<button class="btn btn-secondary btn-sm shop-theme" data-code="${it.code}">Use</button>`
                     : `<span class="shop-owned">Owned ✓</span>`;
-        } else {
-            const maxQty = Math.min(999, Math.floor(balance / it.cost));
-            btn = `<div class="shop-buy-row">
-                <input class="shop-quantity" data-code="${it.code}" type="number" min="1" max="${maxQty}" value="1" aria-label="Quantity of ${esc(it.name)}">
-                <button class="btn btn-primary btn-sm shop-buy" data-code="${it.code}" ${maxQty < 1 ? "disabled" : ""}>Buy</button>
+        } else if (short > 0) {
+            btn = `<button class="btn btn-secondary btn-sm shop-buy" data-code="${it.code}" disabled>Need ${short} more coins</button>`;
+        } else if (!oneOff && it.cost <= 25) {
+            // Stepper only on cheap repeatables (roads/fences/tiles…): no
+            // number input, so no iOS keyboard pops over the sheet.
+            const n = Math.min(shopQty.get(it.code) || 1, Math.max(1, Math.floor(balance / it.cost)));
+            shopQty.set(it.code, n);
+            btn = `<div class="shop-buy-row"><div class="shop-stepper">
+                <button class="shop-step" data-code="${it.code}" data-d="-1" aria-label="Fewer">−</button>
+                <span class="shop-qty" data-code="${it.code}">${n}</span>
+                <button class="shop-step" data-code="${it.code}" data-d="1" aria-label="More">+</button></div>
+                <button class="btn btn-primary btn-sm shop-buy" data-code="${it.code}">Buy ${n > 1 ? `×${n} · ${n * it.cost}` : ""}</button>
             </div>`;
+        } else {
+            btn = `<button class="btn btn-primary btn-sm shop-buy" data-code="${it.code}">Buy</button>`;
         }
-        const countBadge = !oneOff && qty > 0 ? `<span class="shop-count">×${qty}</span>` : "";
         const tag =
             it.type === "theme"
                 ? ' <span class="shop-tag">theme</span>'
@@ -872,50 +965,88 @@ export async function render(container) {
                   : "";
         return `
             <div class="shop-item ${qty > 0 ? "owned" : ""}">
-                <span class="shop-ic shop-ic-${it.type === "theme" ? "theme" : it.type === "booster" ? "booster" : it.cat || "decor"}">${it.icon}</span>
-                <div class="shop-name">${esc(it.name)}${tag}${countBadge}</div>
+                <div class="shop-thumb shop-ic-${it.type === "theme" ? "theme" : it.type === "booster" ? "booster" : it.cat || "decor"}" data-code="${it.code}">
+                    <span class="shop-thumb-emoji">${it.icon}</span>
+                    <span class="shop-badges">${fp}${ownedBadge}</span>
+                </div>
+                <div class="shop-name">${esc(it.name)}${tag}</div>
                 ${it.desc ? `<div class="shop-desc">${esc(it.desc)}</div>` : ""}
-                <div class="shop-price">${it.cost} 🪙</div>
+                <div class="shop-price">${coinIcon()} ${it.cost}</div>
                 ${btn}
             </div>`;
     }
     function renderShop() {
-        const all = shopList();
-        const sections = CATS.map(([cat, label]) => {
+        const q = shopQuery.trim().toLowerCase();
+        const all = shopList().filter((it) =>
+            (shopCat === "all" || (it.cat || "decor") === shopCat) &&
+            (!q || it.name.toLowerCase().includes(q) || (it.desc || "").toLowerCase().includes(q)));
+        const sections = (shopCat === "all" && !q ? CATS : [[shopCat, ""]]).map(([cat, label]) => {
             const cards = all
-                .filter((it) => (it.cat || "decor") === cat)
+                .filter((it) => shopCat !== "all" || q || (it.cat || "decor") === cat)
                 .map(shopCard)
                 .join("");
             return cards
-                ? `<div class="shop-section"><h4 class="shop-cat">${label}</h4><div class="shop-grid">${cards}</div></div>`
+                ? `<div class="shop-section">${label ? `<h4 class="shop-cat">${label}</h4>` : ""}<div class="shop-grid">${cards}</div></div>`
                 : "";
         }).join("");
-
+        const chips = [["all", "✨ All"], ...CATS].map(([cat, label]) =>
+            `<button class="shop-chip${shopCat === cat ? " active" : ""}" data-cat="${cat}">${label}</button>`).join("");
+        const searchWasFocused = document.activeElement?.id === "shopSearch";
         drawer.innerHTML = `
             <div class="shop-head">
-                <strong>🛒 Garden Shop</strong>
-                <span class="coin-chip">🪙 ${balance}</span>
-                <button id="shopClose" class="modal-close" style="margin-left:auto">✕</button>
+                <div class="shop-head-row">
+                    <strong>🛒 Garden Shop</strong>
+                    <span class="coin-chip">${coinIcon()} ${balance}</span>
+                    <button id="shopClose" class="modal-close" style="margin-left:auto" aria-label="Close shop">✕</button>
+                </div>
+                <input id="shopSearch" type="search" placeholder="Search shop…" value="${esc(shopQuery)}" aria-label="Search shop">
+                <div class="shop-chips">${chips}</div>
             </div>
-            ${sections}`;
-
+            ${sections || '<div class="empty-state"><span class="empty-icon">🔍</span><h3>Nothing matches</h3><p>Try another search or category.</p></div>'}`;
+        if (searchWasFocused) {
+            const inp = drawer.querySelector("#shopSearch");
+            inp.focus();
+            inp.setSelectionRange(inp.value.length, inp.value.length);
+        }
         drawer.querySelector("#shopClose").addEventListener("click", () => {
             drawer.style.display = "none";
         });
-        drawer.querySelectorAll(".shop-buy").forEach((b) =>
+        drawer.querySelector("#shopSearch").addEventListener("input", (e) => {
+            shopQuery = e.target.value;
+            renderShop();
+        });
+        drawer.querySelectorAll(".shop-chip").forEach((c) =>
+            c.addEventListener("click", () => { shopCat = c.dataset.cat; renderShop(); }));
+        drawer.querySelectorAll(".shop-step").forEach((b) =>
             b.addEventListener("click", () => {
-                const input = drawer.querySelector(`.shop-quantity[data-code="${b.dataset.code}"]`);
-                buy(b.dataset.code, input?.value);
-            }),
-        );
+                const code = b.dataset.code;
+                const max = Math.max(1, Math.floor(balance / SHOP[code].cost));
+                shopQty.set(code, Math.max(1, Math.min(max, (shopQty.get(code) || 1) + Number(b.dataset.d))));
+                renderShop();
+            }));
+        drawer.querySelectorAll(".shop-buy").forEach((b) =>
+            b.addEventListener("click", () => buy(b.dataset.code, shopQty.get(b.dataset.code) || 1)));
         drawer.querySelectorAll(".shop-theme").forEach((b) =>
             b.addEventListener("click", () => {
-                // Owned theme card = apply it: Night forces night, Sunny Day
-                // returns to Auto with the warm boost.
                 setClimate({ sky: b.dataset.code === "night" ? "night" : "auto" });
                 renderShop();
-            }),
-        );
+            }));
+        // Real 3D thumbnails, rendered lazily as cards scroll into view with
+        // the garden's existing WebGL renderer (no second context); emoji
+        // stays for tiles/themes/hints which have no standalone model.
+        shopThumbObserver?.disconnect();
+        shopThumbObserver = new IntersectionObserver((entries) => {
+            for (const e of entries) {
+                if (!e.isIntersecting) continue;
+                shopThumbObserver.unobserve(e.target);
+                const code = e.target.dataset.code;
+                const url = controller?.shopThumbnail?.(code);
+                if (url) e.target.innerHTML =
+                    `<img class="shop-thumb-img" src="${url}" alt="">` +
+                    e.target.querySelector(".shop-badges").outerHTML;
+            }
+        }, { root: drawer, rootMargin: "200px" });
+        drawer.querySelectorAll(".shop-thumb").forEach((t) => shopThumbObserver.observe(t));
     }
 
     async function buy(code, requestedQuantity = 1) {
@@ -928,7 +1059,7 @@ export async function render(container) {
             owned.add(code);
             itemCounts.set(code, (itemCounts.get(code) || 0) + res.ids.length);
             res.ids.forEach((id) => items.push({ id, item_code: code, col: null, grid_row: null, rotation: 0 }));
-            document.getElementById("coinWallet").textContent = `🪙 ${balance}`;
+            document.getElementById("coinWallet").textContent = balance;
             if (SHOP[code]?.type === "theme") {
                 setClimate({ sky: code === "night" ? "night" : "auto" });
                 toast(
@@ -966,7 +1097,7 @@ export async function render(container) {
         } catch (err) {
             toast(
                 err.message === "Not enough coins"
-                    ? "🪙 Not enough coins yet — keep learning!"
+                    ? "Not enough coins yet — keep learning!"
                     : err.message === "Already owned"
                       ? "Already in your garden."
                       : "Could not buy that.",
@@ -994,3 +1125,76 @@ const CANDY_SVGS = [
   (c1,c2)=>`<svg viewBox="0 0 44 64" aria-hidden="true"><rect x="20" y="30" width="4.5" height="32" rx="2" fill="#fff7ea"/><circle cx="22" cy="20" r="18" fill="${c1}"/><path d="M22 20 m-11 0 a11 11 0 1 1 11 11 a7 7 0 1 0 -7 -7" stroke="${c2}" stroke-width="4" fill="none" stroke-linecap="round"/></svg>`,
   (c1,c2)=>`<svg viewBox="0 0 48 44" aria-hidden="true"><path d="M8 40 a16 26 0 0 1 32 0Z" fill="${c1}"/><circle cx="17" cy="24" r="2.6" fill="#fff" opacity=".85"/><circle cx="27" cy="16" r="2.2" fill="${c2}"/><circle cx="32" cy="29" r="2.6" fill="#fff" opacity=".85"/><rect x="5" y="38" width="38" height="5" rx="2.5" fill="${c2}"/></svg>`,
 ];
+
+// ── Raining cats & dogs (free fun layer, stacks with candy + weather) ──────
+// Round pastel SVG pets in a 64×64 box; petSvg() adds a parachute to every
+// third piece and a tiny meow/woof bubble to a few, so the fall reads gentle
+// and silly rather than scary.
+const catSvg = (c, belly, stripe, eye = "#4a3428") => `
+  <path d="M47 50 Q60 46 56 32" stroke="${c}" stroke-width="7" fill="none" stroke-linecap="round"/>
+  <ellipse cx="32" cy="45" rx="17" ry="14" fill="${c}"/>
+  <ellipse cx="32" cy="49" rx="10" ry="9" fill="${belly}"/>
+  <ellipse cx="21" cy="58" rx="6" ry="3.5" fill="${c}"/><ellipse cx="43" cy="58" rx="6" ry="3.5" fill="${c}"/>
+  <polygon points="19,16 22,3 31,11" fill="${c}"/><polygon points="45,16 42,3 33,11" fill="${c}"/>
+  <polygon points="21.5,13 23,7 28,11" fill="#ffb3c6"/><polygon points="42.5,13 41,7 36,11" fill="#ffb3c6"/>
+  <circle cx="32" cy="25" r="15" fill="${c}"/>
+  ${stripe ? `<path d="M26 12 v5 M32 11 v6 M38 12 v5" stroke="${stripe}" stroke-width="3" stroke-linecap="round"/><path d="M17 42 h6 M17 48 h6 M41 42 h6 M41 48 h6" stroke="${stripe}" stroke-width="3" stroke-linecap="round"/>` : ""}
+  <circle cx="26" cy="24" r="2.4" fill="${eye}"/><circle cx="38" cy="24" r="2.4" fill="${eye}"/>
+  <path d="M30 29 h4 l-2 2.6Z" fill="#ff8fab"/>
+  <path d="M32 31.6 Q29 34.5 26.5 32.5 M32 31.6 Q35 34.5 37.5 32.5" stroke="#8a5a44" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+  <path d="M14 27 h8 M15 31 l7-1.5 M50 27 h-8 M49 31 l-7-1.5" stroke="#cbb" stroke-width="1.6" stroke-linecap="round" opacity=".8"/>
+  <circle cx="21" cy="30" r="3.4" fill="#ff9db8" opacity=".65"/><circle cx="43" cy="30" r="3.4" fill="#ff9db8" opacity=".65"/>`;
+const dogSvg = (c, belly, ear, floppy, patch) => `
+  <path d="M47 48 Q59 42 57 30" stroke="${c}" stroke-width="7" fill="none" stroke-linecap="round"/>
+  <ellipse cx="32" cy="45" rx="17" ry="14" fill="${c}"/>
+  ${patch ? `<ellipse cx="42" cy="42" rx="7" ry="6" fill="${patch}"/>` : ""}
+  <ellipse cx="32" cy="49" rx="10" ry="9" fill="${belly}"/>
+  <ellipse cx="21" cy="58" rx="6.5" ry="3.5" fill="${c}"/><ellipse cx="43" cy="58" rx="6.5" ry="3.5" fill="${c}"/>
+  ${floppy
+    ? `<ellipse cx="17" cy="24" rx="6" ry="12" fill="${ear}" transform="rotate(14 17 24)"/><ellipse cx="47" cy="24" rx="6" ry="12" fill="${ear}" transform="rotate(-14 47 24)"/>`
+    : `<polygon points="18,17 20,2 31,10" fill="${c}"/><polygon points="46,17 44,2 33,10" fill="${c}"/><polygon points="21,13 22.5,6.5 28,10.5" fill="#ffb3c6"/><polygon points="43,13 41.5,6.5 36,10.5" fill="#ffb3c6"/>`}
+  <circle cx="32" cy="25" r="15" fill="${c}"/>
+  ${patch ? `<ellipse cx="41" cy="20" rx="7" ry="6.5" fill="${patch}"/>` : ""}
+  <ellipse cx="32" cy="31" rx="8.5" ry="6.5" fill="${belly}"/>
+  <circle cx="25.5" cy="23" r="2.4" fill="#4a3428"/><circle cx="38.5" cy="23" r="2.4" fill="#4a3428"/>
+  <ellipse cx="32" cy="28.5" rx="3.6" ry="2.8" fill="#5a4038"/>
+  <path d="M32 31.3 v2 M32 33.3 Q28.5 35.5 26 33.8 M32 33.3 Q35.5 35.5 38 33.8" stroke="#8a5a44" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+  <path d="M29.5 35.5 h5 v3.5 a2.5 2.5 0 0 1 -5 0Z" fill="#ff9db8"/>
+  <circle cx="20" cy="30" r="3.4" fill="#ff9db8" opacity=".55"/><circle cx="44" cy="30" r="3.4" fill="#ff9db8" opacity=".55"/>`;
+const pawSvg = (c, pad) => `
+  <ellipse cx="32" cy="42" rx="15" ry="12" fill="${c}"/>
+  <ellipse cx="13" cy="30" rx="6" ry="8" fill="${c}" transform="rotate(-22 13 30)"/>
+  <ellipse cx="24" cy="20" rx="6.5" ry="8.5" fill="${c}" transform="rotate(-8 24 20)"/>
+  <ellipse cx="40" cy="20" rx="6.5" ry="8.5" fill="${c}" transform="rotate(8 40 20)"/>
+  <ellipse cx="51" cy="30" rx="6" ry="8" fill="${c}" transform="rotate(22 51 30)"/>
+  <ellipse cx="32" cy="44" rx="8.5" ry="6.5" fill="${pad}"/>`;
+const PET_PIECES = [
+    { kind: "cat", body: catSvg("#f5a65b", "#ffe3c2", "#d97b2f") },          // tabby
+    { kind: "dog", body: dogSvg("#e8975a", "#fff3e2", "#e8975a", false) },   // corgi-ish
+    { kind: "cat", body: catSvg("#4a4a5e", "#6d6d82", null, "#ffc46b") },    // black cat
+    { kind: "dog", body: dogSvg("#b07a4f", "#f3e2cc", "#7d5230", true) },    // floppy-ear
+    { kind: "paw", body: pawSvg("#f6c6d4", "#ef8fab") },                     // pink paw
+    { kind: "cat", body: catSvg("#f7ead9", "#ffffff", null) },               // cream cat
+    { kind: "dog", body: dogSvg("#fdfbf7", "#ffffff", "#5a5a66", true, "#5a5a66") }, // spotted
+    { kind: "cat", body: catSvg("#aebfd0", "#e8f1f8", "#7e97ad") },          // grey tabby
+    { kind: "dog", body: dogSvg("#f2c063", "#fff0d2", "#d99a3d", true) },    // golden
+    { kind: "paw", body: pawSvg("#e3b98d", "#c98d64") },                     // tan paw
+];
+const PARACHUTE_COLOURS = [["#ff8fb8", "#ffd3e4"], ["#7fd4c1", "#d8f6ee"], ["#ffc46b", "#ffe9c4"]];
+function petSvg(i) {
+    const piece = PET_PIECES[i % PET_PIECES.length];
+    if (i % 3 === 1) {
+        const [c1, c2] = PARACHUTE_COLOURS[Math.floor(i / 3) % PARACHUTE_COLOURS.length];
+        return `<svg viewBox="0 0 64 92" aria-hidden="true">
+          <path d="M4 30 A28 24 0 0 1 60 30 L51 23 L42 30 L32 23 L22 30 L13 23Z" fill="${c1}"/>
+          <path d="M22 30 L32 23 L42 30 L37 12 A28 24 0 0 0 27 12Z" fill="${c2}"/>
+          <path d="M8 28 L21 56 M56 28 L43 56 M32 24 L32 50" stroke="#b8a89a" stroke-width="1.6"/>
+          <g transform="translate(0 28) scale(0.94) translate(2 0)">${piece.body}</g></svg>`;
+    }
+    const bubble = i % 7 === 3 && piece.kind !== "paw"
+        ? `<g><ellipse cx="47" cy="9" rx="15" ry="8.5" fill="#ffffff" opacity=".94"/>
+           <polygon points="38,15 34,21 43,16" fill="#ffffff" opacity=".94"/>
+           <text x="47" y="12.5" text-anchor="middle" font-size="9" font-weight="700" fill="#8a7a72" font-family="inherit">${piece.kind === "cat" ? "meow" : "woof"}</text></g>`
+        : "";
+    return `<svg viewBox="0 0 64 64" aria-hidden="true">${piece.body}${bubble}</svg>`;
+}

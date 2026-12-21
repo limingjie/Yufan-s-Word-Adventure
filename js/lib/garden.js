@@ -61,7 +61,10 @@ export function renderInteractiveGarden(words, dueIds) {
 // Summary counts per mastery level
 export function gardenStats(words) {
     const counts = { 0: 0, 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
-    for (const w of words) counts[Math.min(w.review_level ?? 0, 5)]++;
+    for (const w of Array.isArray(words) ? words : []) {
+        const level = Math.max(0, Math.min(5, Math.floor(Number(w?.review_level) || 0)));
+        counts[level]++;
+    }
     return counts;
 }
 

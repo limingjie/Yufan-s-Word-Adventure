@@ -80,3 +80,13 @@ The app must be fully usable on a smartphone. Apply these rules everywhere:
 - Press-and-hold (≥420ms, still) squashes a squishy until release; holding
   the Giant Cat makes it purr. Sounds respect the garden 🔊 mute toggle and
   only start after a user gesture (iPad Safari autoplay rules).
+
+### Shop Dense Blocks + Settings Entry
+
+- Garden Shop goods are dense square-ish blocks: 3 columns on iPhone, 4–5 on
+  iPad, 6–8 on desktop, square thumbnail, compact name/price/footprint/Owned
+  badges, Buy/stepper targets at least 40px; search + category chips stay
+  sticky, unaffordable items show "Need N more 🪙".
+- Settings is discoverable from the navbar for both roles: a ⚙️ Settings menu
+  link plus tapping the avatar/name (learner `#/learner/settings`, parent
+  `#/parent/settings`).

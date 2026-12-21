@@ -1,4 +1,4 @@
-import { getWordsForReviewToday, completeReview, recordTestResult } from '../js/db.js';
+import { getWordsForReviewToday, completeReview, recordTestResult, undoReview } from '../js/db.js';
 import { runAfterActivity } from '../js/lib/awards.js';
 import { celebrateEvents, comboPopup } from '../js/lib/celebrate.js';
 
@@ -43,6 +43,8 @@ export function runReviewSession(container, words, opts = {}) {
     let shown    = false;
     let combo    = 0;
     let maxCombo = 0;
+    let rating   = false; // in-flight guard: double-tap must not rate twice
+    let lastRating = null; // { item, isCorrect, prevLevel, testResultId, correct, combo, maxCombo }
 
     function renderCard() {
         shown = false;
@@ -55,7 +57,7 @@ export function runReviewSession(container, words, opts = {}) {
         container.innerHTML = `
             <div style="max-width:560px;margin:0 auto">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem">
-                    <span style="font-size:0.85rem;color:#666">${idx + 1} of ${total}</span>
+                    <span style="font-size:0.85rem;color:#666">${idx + 1} of ${total}${lastRating ? ' <button id="undoBtn" class="btn btn-secondary btn-sm" style="margin-left:0.5rem">↩ Undo last</button>' : ''}</span>
                     <span style="font-size:0.85rem;color:#666">${correct} correct${acc !== null ? ` · ${acc}%` : ''}</span>
                 </div>
                 <div class="progress-bar-wrap" style="margin-bottom:1.5rem">
@@ -99,29 +101,57 @@ export function runReviewSession(container, words, opts = {}) {
 
         document.getElementById('rightBtn').addEventListener('click', () => rate(item, true));
         document.getElementById('wrongBtn').addEventListener('click', () => rate(item, false));
+        document.getElementById('undoBtn')?.addEventListener('click', undoLast);
     }
 
     async function rate(item, isCorrect) {
-        if (isCorrect) {
-            correct++;
-            combo++;
-            if (combo > maxCombo) maxCombo = combo;
-            if (combo === 5 || combo === 10 || combo === 20) comboPopup(combo);
-        } else {
-            combo = 0;
-        }
+        if (rating) return;
+        rating = true;
+        const rightBtn = document.getElementById('rightBtn');
+        const wrongBtn = document.getElementById('wrongBtn');
+        if (rightBtn) rightBtn.disabled = true;
+        if (wrongBtn) wrongBtn.disabled = true;
+        const snapshot = { correct, combo, maxCombo };
+        try {
+            const [, testRow] = await Promise.all([
+                completeReview(item.word_id, isCorrect),
+                recordTestResult(item.word_id, 'review', isCorrect),
+            ]);
+            lastRating = { item, isCorrect, prevLevel: item.review_level ?? 0,
+                testResultId: testRow?.id ?? null, ...snapshot };
+            if (isCorrect) {
+                correct++; combo++;
+                if (combo > maxCombo) maxCombo = combo;
+                if (combo === 5 || combo === 10 || combo === 20) comboPopup(combo);
+            } else combo = 0;
+            idx++;
+            if (idx < words.length) renderCard(); else showSummary();
+        } catch {
+            // Nothing advanced: let them tap again instead of losing the card.
+            if (rightBtn) rightBtn.disabled = false;
+            if (wrongBtn) wrongBtn.disabled = false;
+            const wrap = document.getElementById('rateWrap');
+            if (wrap && !document.getElementById('rateError')) {
+                const e = document.createElement('p');
+                e.id = 'rateError'; e.style.cssText = 'color:#b42318;text-align:center';
+                e.textContent = 'Could not save — check connection and tap again.';
+                wrap.after(e);
+            }
+        } finally { rating = false; }
+    }
 
-        await Promise.all([
-            completeReview(item.word_id, isCorrect),
-            recordTestResult(item.word_id, 'review', isCorrect),
-        ]);
-
-        idx++;
-        if (idx < words.length) {
+    async function undoLast() {
+        if (!lastRating || rating) return;
+        rating = true;
+        try {
+            await undoReview(lastRating.item.word_id, lastRating.prevLevel, lastRating.testResultId);
+            ({ correct, combo, maxCombo } = lastRating);
+            idx = Math.max(0, idx - 1);
+            lastRating = null;
             renderCard();
-        } else {
-            showSummary();
-        }
+            document.getElementById('showBtn')?.click(); // answer back open for re-rating
+        } catch { /* keep lastRating so undo can be retried */ }
+        finally { rating = false; }
     }
 
     async function showSummary() {
@@ -147,11 +177,13 @@ export function runReviewSession(container, words, opts = {}) {
                 </p>
                 ${result.coinsDelta > 0 ? `<p class="session-coins">🪙 +${result.coinsDelta} coins earned!</p>` : ''}
                 <div style="display:flex;gap:0.75rem;justify-content:center;margin-top:1.5rem;flex-wrap:wrap">
+                    ${lastRating ? '<button id="undoBtn" class="btn btn-secondary">↩ Undo last rating</button>' : ''}
                     <a href="#/learner/garden"   class="btn btn-primary">🌳 See your Garden</a>
                     <a href="#/learner/home"     class="btn btn-secondary">Home</a>
                 </div>
             </div>`;
 
+        document.getElementById('undoBtn')?.addEventListener('click', undoLast);
         celebrateEvents(result.events);
     }
 

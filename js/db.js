@@ -758,7 +758,7 @@ export async function getUserCoins() {
 
     const earned = computeCoins({ wordsAdded, testsTaken, testsCorrect, badgeCount, parkedCars });
     const seenOneOff = new Set();
-    const spent = (itemsRes.data || []).reduce((s, r) => {
+    const spent = (Array.isArray(itemsRes.data) ? itemsRes.data : []).reduce((s, r) => {
         if (isOneOffItem(r.item_code)) {
             if (seenOneOff.has(r.item_code)) return s;
             seenOneOff.add(r.item_code);
@@ -1329,6 +1329,29 @@ export async function completeReview(wordId, correct) {
 
     if (error) throw error;
     return newLevel;
+}
+
+// Undo one review rating: restore the previous SRS level (due again today)
+// and delete the test-result row that rating recorded.
+export async function undoReview(wordId, prevLevel, testResultId) {
+    const user = await getCurrentUser();
+    if (!user) throw new Error("Not authenticated");
+    const { error } = await supabase
+        .from("review_schedule")
+        .update({
+            review_level: prevLevel,
+            next_review_date: localYMD(new Date()),
+            interval_days: intervalDays(prevLevel),
+            updated_at: new Date().toISOString(),
+        })
+        .eq("word_id", wordId)
+        .eq("user_id", user.id);
+    if (error) throw error;
+    if (testResultId) {
+        const { error: delErr } = await supabase
+            .from("test_results").delete().eq("id", testResultId).eq("user_id", user.id);
+        if (delErr) throw delErr;
+    }
 }
 
 // ============================================================================

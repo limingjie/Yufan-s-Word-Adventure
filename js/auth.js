@@ -75,6 +75,34 @@ export async function login(email, password) {
 }
 
 /**
+ * Set or change the logged-in user's password. Works for any session,
+ * including magic-link / recovery / invite sessions (no current password
+ * needed — Supabase updateUser acts on the session). UI requires 8+
+ * characters (Supabase default minimum is 6).
+ */
+export async function setPassword(password) {
+    if (!password || password.length < 8)
+        return { success: false, error: "Password must be at least 8 characters." };
+    try {
+        const { error } = await supabase.auth.updateUser({ password });
+        if (error) throw error;
+        return { success: true };
+    } catch (err) {
+        const msg = String(err?.message || err || "");
+        let friendly = "Could not set your password. Please try again.";
+        if (/weak|at least|too short|characters/i.test(msg))
+            friendly = "That password is too weak. Use at least 8 characters with a mix of letters and numbers.";
+        else if (/same.*password|different from the old/i.test(msg))
+            friendly = "That is already your password. Choose a different one.";
+        else if (/session|jwt|token|not authenticated|auth/i.test(msg))
+            friendly = "Your sign-in has expired. Please log in again, then set your password.";
+        else if (/rate|too many/i.test(msg))
+            friendly = "Too many tries. Please wait a minute and try again.";
+        return { success: false, error: friendly };
+    }
+}
+
+/**
  * Logout
  */
 export async function logout() {

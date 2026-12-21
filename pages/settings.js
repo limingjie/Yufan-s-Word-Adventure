@@ -1,5 +1,5 @@
 import { supabase } from '../js/supabase.js';
-import { getCurrentUser, getCurrentProfile } from '../js/auth.js';
+import { getCurrentUser, getCurrentProfile, setPassword } from '../js/auth.js';
 
 export async function render(container) {
     container.innerHTML = `<div class="empty-state"><div class="empty-icon">⏳</div><p>Loading…</p></div>`;
@@ -37,6 +37,40 @@ export async function render(container) {
                 <div id="profileMsg" style="margin-top:0.75rem;font-size:0.9rem;display:none"></div>
             </div>
 
+            <div class="card" id="passwordCard" style="margin-bottom:1rem">
+                <h3 style="margin:0 0 0.75rem">Password</h3>
+                <div id="passwordPrompt" style="display:none;background:#e8f6ec;border:1px solid #9fd8ae;border-radius:10px;padding:0.7rem 0.9rem;margin-bottom:1rem;font-size:0.92rem">
+                    👋 Welcome! Set a password so you can log in with your email next time.
+                </div>
+                <p style="font-size:0.88rem;color:#666;margin:0 0 1rem">
+                    Set or change your password for <strong>${esc(user?.email || '')}</strong>.
+                    Use at least 8 characters.
+                </p>
+                <form id="passwordForm" novalidate>
+                    <div class="form-group">
+                        <label for="newPassword">New password</label>
+                        <div class="password-field">
+                            <input type="password" id="newPassword" autocomplete="new-password"
+                                   minlength="8" required placeholder="At least 8 characters">
+                            <button type="button" class="password-toggle" data-toggle="newPassword"
+                                    aria-label="Show new password" aria-pressed="false">👁️</button>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="confirmPassword">Confirm new password</label>
+                        <div class="password-field">
+                            <input type="password" id="confirmPassword" autocomplete="new-password"
+                                   minlength="8" required placeholder="Type it again">
+                            <button type="button" class="password-toggle" data-toggle="confirmPassword"
+                                    aria-label="Show confirm password" aria-pressed="false">👁️</button>
+                        </div>
+                    </div>
+                    <button id="savePasswordBtn" type="submit" class="btn btn-primary">Set Password</button>
+                    <div id="passwordMsg" role="status" aria-live="polite"
+                         style="margin-top:0.75rem;font-size:0.9rem;display:none"></div>
+                </form>
+            </div>
+
             <div class="card">
                 <h3 style="margin:0 0 0.75rem">Privacy</h3>
                 <label style="display:flex;align-items:center;gap:0.75rem;cursor:pointer;font-weight:400">
@@ -72,6 +106,51 @@ export async function render(container) {
         showMsg(msg, error ? `Error: ${error.message}` : 'Profile saved!', error ? 'danger' : 'success');
     });
 
+    // Recovery/invite landing: banner + focus the password section.
+    let promptType = null;
+    try { promptType = sessionStorage.getItem('setPasswordPrompt'); } catch {}
+    if (promptType) {
+        document.getElementById('passwordPrompt').style.display = 'block';
+        document.getElementById('passwordCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        setTimeout(() => document.getElementById('newPassword')?.focus(), 350);
+    }
+
+    document.querySelectorAll('[data-toggle]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const input = document.getElementById(btn.dataset.toggle);
+            const show = input.type === 'password';
+            input.type = show ? 'text' : 'password';
+            btn.textContent = show ? '🙈' : '👁️';
+            btn.setAttribute('aria-pressed', String(show));
+            btn.setAttribute('aria-label', `${show ? 'Hide' : 'Show'} password`);
+            input.focus();
+        });
+    });
+
+    document.getElementById('passwordForm').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('savePasswordBtn');
+        const msg = document.getElementById('passwordMsg');
+        const pw = document.getElementById('newPassword').value;
+        const confirm = document.getElementById('confirmPassword').value;
+        if (pw.length < 8) { showMsg(msg, 'Password must be at least 8 characters.', 'danger', true); return; }
+        if (pw !== confirm) { showMsg(msg, 'The two passwords do not match. Please type them again.', 'danger', true); return; }
+        btn.disabled = true;
+        btn.textContent = 'Setting…';
+        const result = await setPassword(pw);
+        btn.disabled = false;
+        btn.textContent = 'Set Password';
+        if (result.success) {
+            document.getElementById('newPassword').value = '';
+            document.getElementById('confirmPassword').value = '';
+            document.getElementById('passwordPrompt').style.display = 'none';
+            try { sessionStorage.removeItem('setPasswordPrompt'); } catch {}
+            showMsg(msg, '✅ Password set! You can now log in with your email and this password.', 'success', true);
+        } else {
+            showMsg(msg, result.error, 'danger', true);
+        }
+    });
+
     document.getElementById('savePrivacyBtn').addEventListener('click', async () => {
         const btn  = document.getElementById('savePrivacyBtn');
         const msg  = document.getElementById('privacyMsg');
@@ -88,11 +167,11 @@ export async function render(container) {
     });
 }
 
-function showMsg(el, text, type) {
+function showMsg(el, text, type, keep = false) {
     el.textContent = text;
     el.style.color = type === 'success' ? '#155724' : '#721c24';
     el.style.display = 'block';
-    setTimeout(() => { el.style.display = 'none'; }, 3000);
+    if (!keep) setTimeout(() => { el.style.display = 'none'; }, 3000);
 }
 
 function esc(str) {

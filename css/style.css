@@ -2178,7 +2178,7 @@ body.garden-page .app-container {
     transition: left 1s ease, top 1s ease, opacity 0.8s ease;
 }
 .sky-body[data-kind="moon"] { filter: drop-shadow(0 4px 12px rgba(190, 205, 255, 0.45)); }
-.sky-body svg, .sky-cloud svg, .sky-candy svg { display: block; width: 100%; height: auto; }
+.sky-body svg, .sky-cloud svg, .sky-candy svg, .sky-pet svg { display: block; width: 100%; height: auto; }
 .sky-sun-rays rect { fill: #ffb84d; }
 .sky-sun-core { fill: #ffd94a; stroke: #ffb84d; stroke-width: 3; }
 .sky-sun-eye { fill: #8a5a1d; }
@@ -2219,7 +2219,8 @@ body.garden-page .app-container {
 .garden-fs[data-weather="rain"] .sky-cloud-e,
 .garden-fs[data-weather="snow"] .sky-cloud-d,
 .garden-fs[data-weather="snow"] .sky-cloud-e,
-.garden-fs[data-weather="candy"] .sky-cloud-d { display: block; }
+.garden-fs[data-weather="candy"] .sky-cloud-d,
+.garden-fs[data-catsdogs="1"] .sky-cloud-d { display: block; }
 .sky-cloud-d { top: 12%; left: 53%; }
 .sky-cloud-e { top: 27%; left: 66%; opacity: 0.85; animation-duration: 80s; }
 .garden-fs[data-night="1"] .sky-cloud-shape { fill: rgba(205, 220, 244, 0.72); }
@@ -2227,10 +2228,12 @@ body.garden-page .app-container {
 .garden-fs[data-weather="cloudy"] .sky-cloud-shape,
 .garden-fs[data-weather="rain"] .sky-cloud-shape { fill: rgba(226, 232, 238, 0.96); }
 .garden-fs[data-weather="candy"] .sky-cloud-shape { fill: rgba(255, 240, 247, 0.97); }
+.garden-fs[data-catsdogs="1"] .sky-cloud-shape { fill: rgba(255, 246, 234, 0.97); }
 .garden-fs[data-weather="rain"] .sky-body,
 .garden-fs[data-weather="snow"] .sky-body { opacity: 0.25; }
 
-/* Rain / snow / candy overlay: modest particle counts, pointer-events none. */
+/* Rain / snow / candy / cats-&-dogs overlay: modest particle counts,
+   pointer-events none. */
 .sky-precip {
     position: absolute;
     inset: 0;
@@ -2241,7 +2244,8 @@ body.garden-page .app-container {
 }
 .garden-fs[data-weather="rain"] .sky-precip,
 .garden-fs[data-weather="snow"] .sky-precip,
-.garden-fs[data-weather="candy"] .sky-precip,
+.garden-fs[data-candy="1"] .sky-precip,
+.garden-fs[data-catsdogs="1"] .sky-precip,
 .garden-fs[data-holiday="spring"][data-weather="clear"] .sky-precip { display: block; }
 .sky-drop {
     position: absolute;
@@ -2283,6 +2287,21 @@ body.garden-page .app-container {
     82% { transform: translate(calc(var(--candy-sway, 2vw) * 0.5), 94vh) rotate(calc(var(--candy-spin, 90deg) * 0.88)); }
     100% { transform: translate(0, 116vh) rotate(var(--candy-spin, 90deg)); }
 }
+.sky-pet {
+    position: absolute;
+    top: -12%;
+    filter: drop-shadow(0 4px 5px rgba(150, 110, 80, 0.3));
+    animation: skyPetFall linear infinite;
+    will-change: transform;
+}
+/* Gentle drift down with a small tilt — pets never tumble. */
+@keyframes skyPetFall {
+    0% { transform: translate(0, 0) rotate(calc(var(--pet-tilt, 10deg) * -1)); }
+    25% { transform: translate(var(--pet-sway, 2vw), 30vh) rotate(var(--pet-tilt, 10deg)); }
+    55% { transform: translate(calc(var(--pet-sway, 2vw) * -0.7), 62vh) rotate(calc(var(--pet-tilt, 10deg) * -0.8)); }
+    82% { transform: translate(calc(var(--pet-sway, 2vw) * 0.5), 94vh) rotate(calc(var(--pet-tilt, 10deg) * 0.6)); }
+    100% { transform: translate(0, 118vh) rotate(calc(var(--pet-tilt, 10deg) * -0.5)); }
+}
 .sky-petal {
     position: absolute;
     top: -5%;
@@ -2294,7 +2313,7 @@ body.garden-page .app-container {
     will-change: transform;
 }
 @media (prefers-reduced-motion: reduce) {
-    .sky-cloud, .sky-drop, .sky-flake, .sky-candy, .sky-petal { animation: none; }
+    .sky-cloud, .sky-drop, .sky-flake, .sky-candy, .sky-pet, .sky-petal { animation: none; }
     .sky-precip { display: none !important; }
     .sky-body { transition: none; }
 }
@@ -2522,10 +2541,25 @@ body.garden-page .app-container {
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
 }
+.climate-candy-toggle.active {
+    background: #ffe3ee;
+    border-color: #f28bb4;
+    color: #a4135c;
+}
 .climate-choice.active {
     background: #e3f2fd;
     border-color: #42a5f5;
     color: #0d5aa6;
+}
+.climate-row .climate-candy-toggle.active {
+    background: #ffe3ee;
+    border-color: #f28bb4;
+    color: #a4135c;
+}
+.climate-row .climate-pets-toggle.active {
+    background: #fff0d9;
+    border-color: #f0a860;
+    color: #9a5410;
 }
 .climate-choice:disabled { opacity: 0.45; cursor: default; }
 .climate-select {
@@ -2538,6 +2572,15 @@ body.garden-page .app-container {
     font-size: 0.92rem;
     font-weight: 600;
 }
+.password-field { position: relative; display: flex; align-items: center; }
+.password-field input { flex: 1; min-height: 44px; padding-right: 52px; }
+.password-toggle {
+    position: absolute; right: 2px; top: 50%; transform: translateY(-50%);
+    width: 44px; height: 44px; min-height: 44px; border: none; background: transparent;
+    font-size: 1.1rem; cursor: pointer; border-radius: 10px;
+    -webkit-tap-highlight-color: transparent;
+}
+#savePasswordBtn { min-height: 44px; }
 .climate-hint { font-size: 0.78rem; color: #777; margin-top: 0.55rem; line-height: 1.35; }
 
 /* Speech bubbles floating above critters */
@@ -3792,4 +3835,204 @@ body.tiny-lander-page .main-content {
     .garden-topbar .btn,
     .garden-topbar .gt-icon-btn { min-height: 36px; }
     .garden-topbar { padding-top: 0.25rem; padding-bottom: 0.25rem; }
+}
+
+/* ── Garden Shop redesign: cream-glass sheet, sticky chips + search ── */
+.garden-shop {
+    background: rgba(255, 250, 240, 0.94);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+    border-radius: 22px 22px 0 0;
+    box-shadow: 0 -10px 36px rgba(120, 80, 40, 0.25);
+}
+.shop-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.45rem;
+    background: rgba(255, 250, 240, 0.96);
+    padding-top: 0.25rem;
+}
+.shop-head-row { display: flex; align-items: center; gap: 0.6rem; }
+#shopSearch {
+    width: 100%;
+    min-height: 44px;
+    border-radius: 999px;
+    border: 1.5px solid #ead9c2;
+    background: #fff;
+    padding: 0.5rem 1rem;
+    font-size: 1rem;
+}
+.shop-chips {
+    display: flex;
+    gap: 0.4rem;
+    overflow-x: auto;
+    padding-bottom: 0.35rem;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+}
+.shop-chips::-webkit-scrollbar { display: none; }
+.shop-chip {
+    flex: 0 0 auto;
+    min-height: 40px;
+    padding: 0.4rem 0.85rem;
+    border-radius: 999px;
+    border: 1.5px solid #ead9c2;
+    background: #fff;
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+.shop-chip.active { background: #0e7c86; border-color: #0e7c86; color: #fff; }
+.shop-item {
+    border: 1px solid #f0e2cc;
+    border-radius: 18px;
+    background: #fffdf8;
+    box-shadow: 0 3px 10px rgba(120, 90, 60, 0.08);
+    padding: 0.5rem;
+}
+.shop-thumb {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    border-radius: 14px;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+}
+.shop-thumb-emoji { font-size: 2.6rem; line-height: 1; }
+.shop-thumb-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.shop-badges {
+    position: absolute;
+    left: 0.35rem;
+    bottom: 0.35rem;
+    display: flex;
+    gap: 0.3rem;
+}
+.shop-badge {
+    font-size: 0.68rem;
+    font-weight: 700;
+    background: rgba(255, 255, 255, 0.92);
+    color: #6b5320;
+    border-radius: 999px;
+    padding: 2px 7px;
+}
+.shop-badge-owned { background: #dff3df; color: #256b2e; }
+.shop-step {
+    width: 40px;
+    height: 40px;
+    flex: 0 0 auto;
+    border-radius: 12px;
+    border: 1.5px solid #ead9c2;
+    background: #fff;
+    font-size: 1.15rem;
+    cursor: pointer;
+}
+.shop-qty { min-width: 1.6rem; text-align: center; font-weight: 700; }
+.shop-buy[disabled] { opacity: 0.75; }
+.shop-buy-row { flex-wrap: wrap; justify-content: center; }
+.shop-buy-row .shop-buy { flex: 1 1 100%; }
+.shop-step { width: 36px; height: 36px; }
+.shop-stepper { display: flex; align-items: center; justify-content: center; gap: 0.3rem; width: 100%; }
+
+/* Navbar settings entry */
+.navbar-profile{display:inline-flex;align-items:center;gap:0.45rem;text-decoration:none;color:inherit;min-height:44px}
+.nav-settings{white-space:nowrap}
+
+/* Shop dense square blocks */
+.shop-grid{gap:0.45rem;grid-template-columns:repeat(8,1fr)}
+@media(max-width:1400px){.shop-grid{grid-template-columns:repeat(6,1fr)}}
+@media(max-width:1024px){.shop-grid{grid-template-columns:repeat(5,1fr)}}
+@media(max-width:768px){.shop-grid{grid-template-columns:repeat(4,1fr)}}
+@media(max-width:600px){.shop-grid{grid-template-columns:repeat(3,1fr);gap:0.35rem}}
+.shop-item{aspect-ratio:4/5;padding:0.35rem;gap:0.2rem;border-radius:14px;overflow:hidden}
+.shop-thumb{aspect-ratio:1/1;flex:1 1 auto;min-height:0;border-radius:10px}
+.shop-thumb-emoji{font-size:2rem}
+.shop-name{font-size:0.8rem;line-height:1.15;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.shop-desc{display:none}
+.shop-price{font-size:0.78rem}
+.shop-badge{font-size:0.62rem;padding:1px 5px}
+.shop-badges{left:0.2rem;bottom:0.2rem;gap:0.2rem;flex-wrap:wrap}
+.shop-item .shop-buy,.shop-item .shop-theme{min-height:40px;width:100%;padding:0.3rem 0.4rem;font-size:0.8rem}
+.shop-buy-row{gap:0.25rem}
+.shop-step{width:40px;height:40px;border-radius:10px}
+.shop-qty{min-width:1.2rem}
+.shop-owned{min-height:40px;display:flex;align-items:center}
+@media(max-width:600px){.shop-item{aspect-ratio:auto;min-height:168px}.shop-name{font-size:0.75rem}}
+
+/* Garden topbar: compact glass toolbar (narrow) */
+.gt-stats-chip{display:inline-flex;align-items:center;gap:0.5rem;background:none;border:none;font:inherit;color:inherit;cursor:pointer;padding:0.2rem 0.3rem;min-height:40px;text-align:left}
+.gt-total{display:none}
+.gt-coin{display:inline-flex;align-items:center;gap:0.35rem;font-weight:800;color:#7a5a00;background:rgba(255,248,220,.85);border:1px solid #ecd9a0;border-radius:999px;padding:0.3rem 0.65rem;min-height:40px;box-sizing:border-box}
+.gt-coin-dot{width:14px;height:14px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ffe98a,#f5b301 70%);box-shadow:inset 0 0 0 2px rgba(160,110,0,.35);flex:0 0 auto}
+@media(max-width:640px){
+ .garden-topbar{background:rgba(255,252,245,.88);backdrop-filter:blur(12px);padding:0.35rem max(0.5rem,env(safe-area-inset-right,0px)) 0.35rem max(0.5rem,env(safe-area-inset-left,0px));gap:0.3rem}
+ .gt-top{flex-wrap:nowrap;gap:0.3rem;width:100%}
+ .gt-stats-chip{background:rgba(255,255,255,.75);border:1px solid rgba(190,170,140,.35);border-radius:999px;padding:0.15rem 0.55rem;gap:0.4rem;min-width:0}
+ .gt-rank{max-width:26vw;overflow:hidden;text-overflow:ellipsis;font-size:0.8rem}
+ .gt-counts{gap:0.3rem}
+ .gt-total{display:inline;white-space:nowrap}
+ .gt-count-detail{display:none}
+ .gt-stats-chip.open .gt-count-detail{display:inline}
+ .gt-stats-chip.open .gt-total{display:none}
+ .gt-stats-chip.open{flex-wrap:wrap;border-radius:16px}
+ .gt-label{display:none}
+ .garden-topbar .gt-icon-btn,.garden-topbar .help-btn{width:40px;height:40px;min-width:40px;min-height:40px;border-radius:50%;padding:0;display:inline-flex;align-items:center;justify-content:center;background:rgba(255,255,255,.8);color:#475569;border:1px solid rgba(190,170,140,.4);box-shadow:none}
+ .gt-coin{min-height:40px;padding:0.2rem 0.55rem;font-size:0.85rem}
+ .gt-actions{width:100%;flex-wrap:nowrap;gap:0.4rem}
+ .gt-actions #waterSlot{flex:1;min-width:0}
+ .gt-actions #waterSlot .btn{width:100%;min-height:40px;border-radius:999px}
+ .gt-actions #arrangeBtn{min-height:40px;border-radius:999px;background:rgba(255,255,255,.85);color:#475569;border:1px solid rgba(190,170,140,.45);box-shadow:none;white-space:nowrap}
+ .gt-allgood{display:inline-flex;align-items:center;min-height:40px;font-size:0.82rem}
+}
+
+/* Gold coin icon (consistent everywhere; 🪙 renders grey on some systems) */
+.gold-coin{display:inline-block;width:14px;height:14px;border-radius:50%;vertical-align:-2px;background:radial-gradient(circle at 35% 30%,#ffe98a,#f5b301 70%);box-shadow:inset 0 0 0 2px rgba(160,110,0,.35)}
+.gold-coin-lg{width:30px;height:30px;vertical-align:middle}
+/* Help cards */
+.help-card{max-width:440px;width:calc(100vw - 2rem);max-height:88dvh;overflow-y:auto;text-align:left}
+.help-tile{display:flex;gap:0.75rem;align-items:flex-start;border-radius:16px;padding:0.7rem 0.85rem;margin-top:0.55rem}
+.help-tile h4{margin:0 0 0.2rem;font-size:1rem}
+.help-tile p{margin:0;font-size:0.9rem;line-height:1.45;color:#444}
+.help-tile-icon{font-size:1.7rem;line-height:1.2;flex:0 0 auto;width:2.2rem;text-align:center}
+.help-green{background:#eaf7e6}.help-sun{background:#fff6d9}.help-gold{background:#fff3d6}
+.help-pink{background:#ffeef5}.help-blue{background:#e8f2ff}
+.help-rank{font-size:0.92rem;margin-bottom:0.35rem}
+.help-bar{height:10px;background:#f3e2ac;border-radius:999px;overflow:hidden;margin:0.3rem 0}
+.help-bar span{display:block;height:100%;background:linear-gradient(90deg,#ffd54d,#ff9f1c);border-radius:999px}
+.help-card .celebrate-ok{width:100%;min-height:48px;margin-top:0.8rem}
+
+/* narrow topbar fit fixes */
+@media(max-width:640px){
+ .gt-rank{max-width:none}
+ .gt-stats-chip .gt-rank{font-size:0}
+ .gt-stats-chip .gt-rank::first-letter{font-size:1rem}
+ .gt-stats-chip.open .gt-rank{font-size:0.82rem}
+ .gt-actions #waterSlot .btn{font-size:0.82rem;padding:0.3rem 0.5rem;overflow:hidden;text-overflow:ellipsis}
+}
+.help-card{margin:1rem auto}
+.help-overlay{align-items:flex-start;overflow-y:auto}
+.shop-thumb{flex:1 1 0;min-height:56px;aspect-ratio:auto}
+.shop-name{flex:0 0 auto;min-height:2.3em}
+.shop-price{flex:0 0 auto}
+.help-card{padding:1.1rem 1.15rem}
+.help-title{line-height:1.35;margin-bottom:0.2rem}
+@media(max-width:640px){
+ .gt-top>*{flex:0 0 auto}
+ .gt-stats-chip{flex:1 1 auto;overflow:hidden}
+ .gt-sun,.gt-total{font-size:0.78rem;white-space:nowrap}
+ .garden-topbar .gt-icon-btn{flex:0 0 40px;overflow:hidden;font-size:0.95rem}
+ .gt-actions #waterSlot .btn{display:flex;align-items:center;justify-content:center;text-align:center}
+}
+
+@media(max-width:640px){
+ .gt-stats-chip .gt-rank{display:none}
+ .gt-stats-chip.open .gt-rank{display:inline}
+ .gt-actions #waterSlot .btn{box-sizing:border-box;white-space:nowrap}
+}
+@media(max-width:640px){
+ .gt-stats-chip{gap:0.25rem;padding:0.15rem 0.45rem}
+ .gt-sun,.gt-total{font-size:0.72rem}
+ .gt-coin{padding:0.2rem 0.45rem;font-size:0.8rem}
+ .gt-top{gap:0.25rem}
 }
