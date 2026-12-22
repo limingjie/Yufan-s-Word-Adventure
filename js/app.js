@@ -21,7 +21,7 @@ const ROUTES = {
     '/learner/words':        () => import('../pages/word-list.js'),
     '/learner/review':       () => import('../pages/review.js'),
     '/learner/quiz':         () => import('../pages/quiz.js'),
-    '/learner/curve-drill':  () => import('../pages/curve-drill.js'),
+    '/learner/curve-drill':  () => import('../pages/curve-drill.js?v=drill1'), // cache-bust: stray runReview() removed
     '/learner/garden':       () => import('../pages/garden.js'),
     '/learner/library':      () => import('../pages/library.js'),
     '/learner/tiny-lander':  () => import('../pages/tiny-lander.js'),

@@ -100,8 +100,6 @@ export async function render(container) {
 
         celebrateEvents(result.events);
     }
-
-    runReview();
 }
 
 function renderEmptyState(container, turnedOff, coveredByBonus = false) {
