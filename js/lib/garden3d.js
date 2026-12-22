@@ -42,6 +42,7 @@ import { masteryEmoji } from "./srs.js";
 import { SHOP } from "./coins.js";
 import { creatureSound, vehicleSound, squishySound, placementSound } from "./audio.js";
 import { buildGrassCushion, buildGrassDecoration, buildSquishy, formatBunVariant, parseBunVariant } from "./squishies.js?v=bun1";
+import { planAutoArrange as planPlantAutoArrange } from "./auto-arrange.js?v=auto1";
 
 const PHRASES = ["Great!", "Yay!", "Nice!", "Wow!", "Bloom! 🌸", "Keep going!", "Lovely!", "Hello! 👋", "So pretty!"];
 const STRUCTURE_CODES = ["pond", "fountain", "cottage"];
@@ -296,6 +297,7 @@ export function createGarden(canvas, opts = {}) {
     const holidaySunlight = opts.sunlight || 0;
     let isWarm = !!opts.warm;
     let arrange = false;
+    let layoutLocked = false; // auto-arrange preview: orbit only, no edits
     let shopOpen = false; // page mirrors shop sheet via setShopOpen()
 
     // iPad Safari loses the WebGL context under GPU memory pressure
@@ -5545,7 +5547,7 @@ export function createGarden(canvas, opts = {}) {
             part.mesh.instanceMatrix.needsUpdate = true;
         }
     }
-    function movePlantInstances(entry, nx, nz) {
+    function movePlantInstances(entry, nx, nz, topByWordId = null) {
         const dx = nx - entry.x,
             dz = nz - entry.z;
         for (const part of entry.parts) {
@@ -5560,7 +5562,8 @@ export function createGarden(canvas, opts = {}) {
         entry.z = nz;
         if (entry.group) entry.group.position.set(nx, TOP, nz);
         if (entry.dropEntry) entry.dropEntry.sprite.position.x = nx, entry.dropEntry.sprite.position.z = nz;
-        const top = plantTops.find((t) => t.wordId === entry.wordId);
+        const top = topByWordId ? topByWordId.get(entry.wordId)
+            : plantTops.find((t) => t.wordId === entry.wordId);
         if (top) (top.x = nx), (top.z = nz);
     }
 
@@ -7095,7 +7098,7 @@ export function createGarden(canvas, opts = {}) {
     // usual hint). The page owns the tray UI/hint and mirrors this state.
     let pendingPlace = null; // { code, id, paint }
     function armPlaceFromTray(code, id, paint = null) {
-        if (!arrange) return false;
+        if (!arrange || layoutLocked) return false;
         pendingPlace = { code, id, paint };
         return true;
     }
@@ -7110,7 +7113,7 @@ export function createGarden(canvas, opts = {}) {
     // Tray → place a freshly-bought (or any unplaced) item. Page calls this on
     // pointerdown of a tray chip; we follow the pointer via window listeners.
     function beginPlaceFromTray(code, id, ev, paint = null) {
-        if (!arrange) return;
+        if (!arrange || layoutLocked) return;
         pendingPlace = null; // a drag supersedes an armed tap-to-place
         startDrag({ mode: "new", code, kind: kindOf(code), id, cell: null, moved: true, paint }, SHOP[code]?.icon || "❓");
         const move = (e) => dragTo(e.clientX, e.clientY);
@@ -7445,7 +7448,7 @@ export function createGarden(canvas, opts = {}) {
         // Try the sprite first (good for roaming vehicles), then fall back to the
         // block cell under the finger — a big, reliable target — so plants and
         // structures (incl. the pond, which has no sprite) are easy to grab.
-        if (arrange && pointers.size === 1 && !drag && !pendingPlace) {
+        if (arrange && !layoutLocked && pointers.size === 1 && !drag && !pendingPlace) {
             const ent = entityAt(e.clientX, e.clientY);
             let grab = null;
             if (ent?.wordId) grab = { kind: "plant", wordId: ent.wordId };
@@ -7565,7 +7568,7 @@ export function createGarden(canvas, opts = {}) {
                 pickViewCenter(e.clientX, e.clientY);
                 return;
             }
-            if (arrange && pendingPlace) {
+            if (arrange && !layoutLocked && pendingPlace) {
                 const cell = cellAt(e.clientX, e.clientY);
                 if (cell) {
                     const armed = pendingPlace;
@@ -8531,6 +8534,81 @@ export function createGarden(canvas, opts = {}) {
         return url;
     }
 
+    // ── Auto-arrange word plants ───────────────────────────────────────────
+    // Plan only (no mutation): species/level grouping into the largest
+    // empty grass regions. Blocked = every non-plant cell: surfaces,
+    // buildings/structures/squishies/decor footprints (incl. grandfathered
+    // cottage/coaster cells a plant currently overlaps), animals,
+    // vehicles, crosswalks and bridge/monorail overlays.
+    function planAutoArrangePlants() {
+        const cells = computeCells();
+        const blocked = new Set();
+        for (const [key, cell] of cells) {
+            if ((cell.occupant && cell.occupant !== "plant") ||
+                (cell.surface && cell.surface !== "grass") ||
+                cell.crosswalk || cell.bridgeSurface || cell.monorailSurface)
+                blocked.add(key);
+        }
+        for (const it of placedItems) {
+            if (it.col == null || it.row == null) continue;
+            blocked.add(cellKey(it.col, it.row));
+            if (isBuilding(it.code) || isSquishy(it.code) || isDecor(it.code) ||
+                it.code === "cottage" || it.code === "rollercoaster")
+                for (const spot of footprintCells(it.code, it.col, it.row, it.rotation || 0))
+                    blocked.add(cellKey(spot.col, spot.row));
+        }
+        const wordById = new Map(words.map((w) => [w.id, w.word || ""]));
+        const plants = [...plantsModel.entries()]
+            .filter(([, pl]) => pl.col != null && pl.row != null)
+            .map(([wordId, pl]) => ({
+                wordId,
+                kind: plantSpecies(pl.seed).name,
+                level: pl.level,
+                col: pl.col,
+                row: pl.row,
+                word: wordById.get(wordId) || "",
+            }));
+        return planPlantAutoArrange({ plants, blocked, bounds: { ...B } });
+    }
+
+    // Apply plant positions in place: instance matrices move, nothing is
+    // rebuilt — no ground, item or holiday rebuild (the December hitch).
+    // Used for preview, cancel-restore, and (via snapshot diff) undo.
+    function applyPlantPositions(positions) {
+        const topByWordId = new Map(plantTops.map((t) => [t.wordId, t]));
+        let missingEntry = false;
+        let grew = false;
+        for (const pos of positions || []) {
+            const entry = plantsModel.get(pos.wordId);
+            if (!entry) continue;
+            if (pos.col < B.minC || pos.col > B.maxC || pos.row < B.minR || pos.row > B.maxR)
+                grew = true;
+            entry.col = pos.col;
+            entry.row = pos.row;
+            const sprite = plantEntries.get(pos.wordId);
+            if (sprite) movePlantInstances(sprite, worldX(pos.col), worldZ(pos.row), topByWordId);
+            else missingEntry = true;
+        }
+        if (grew) {
+            computeBounds(true); // keep world origin: no camera jump
+            buildGround(); // field edge moved; holiday border follows on next holiday edit/reload
+        }
+        currentCells = computeCells();
+        if (missingEntry) buildPlants(true); // chunked first build had not reached every plant
+        renderer.shadowMap.needsUpdate = true;
+        return true;
+    }
+
+    function setLayoutLocked(on) {
+        layoutLocked = !!on;
+        if (layoutLocked) {
+            endDrag(false);
+            pendingPlace = null;
+            selectedId = null;
+            cb.selectItem(null);
+        }
+    }
+
     // ── Layout snapshot / restore (Arrange undo/redo) ─────────────────────
     // Snapshot = placed items (position, rotation, paint/style metadata)
     // + plant positions. Tray (unplaced) items are page state, not scene
@@ -8556,6 +8634,14 @@ export function createGarden(canvas, opts = {}) {
     }
     function applyLayoutSnapshot(snapshot) {
         if (!snapshot) return false;
+        // Plant-only restore (auto-arrange undo/redo): move instances in
+        // place instead of rebuilding ground/items/holiday.
+        const currentItems = getLayoutSnapshot().items;
+        if (JSON.stringify(currentItems) === JSON.stringify(snapshot.items || [])) {
+            selectedId = null;
+            pendingPlace = null;
+            return applyPlantPositions(snapshot.plants || []);
+        }
         placedItems = (snapshot.items || []).map((it) => ({ ...it }));
         for (const pl of snapshot.plants || []) {
             const entry = plantsModel.get(pl.wordId);
@@ -8634,5 +8720,8 @@ export function createGarden(canvas, opts = {}) {
         shopThumbnail,
         getLayoutSnapshot,
         applyLayoutSnapshot,
+        planAutoArrangePlants,
+        applyPlantPositions,
+        setLayoutLocked,
     };
 }

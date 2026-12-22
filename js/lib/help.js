@@ -63,6 +63,7 @@ const CONTEXT_HELP = {
             ["🧺", "Place from the tray", "<p>Drag a tray chip onto a block, or tap <b>Place now</b> in the shop and tap a square.<br>Green highlight = fits · red = try another square.</p>", "help-green"],
             ["✋", "Move things", "<p>Drag any placed item, building, animal or <b>plant</b> to a new block.<br>Drag empty grass to orbit the camera instead.</p>", "help-blue"],
             ["↻", "Rotate, restyle, remove", "<p>Tap an item for its panel: <b>↻ Rotate</b> (or press <b>R</b>), paint / colour / name options, and <b>🗑 Remove</b> (coins refunded).</p>", "help-gold"],
+            ["🌱", "Auto-arrange plants", "<p><b>🌱 Auto-arrange plants</b> groups every word plant by kind (tulips with tulips, pines with pines…), low level to high level, in the largest empty grass areas. Buildings and paths stay put. Preview first — <b>Keep</b> or <b>Cancel</b>, and one Undo takes it all back.</p>", "help-green"],
             ["↩", "Undo & redo", "<p>Moved the wrong thing? <b>↩ Undo</b> takes back your last <b>20</b> arrange steps — moves, places, removes, rotations and restyles. <b>↪ Redo</b> replays them.<br>Keyboard: <b>Ctrl/⌘+Z</b> undo · <b>Ctrl/⌘+Shift+Z</b> redo.</p>", "help-pink"],
             ["✓", "Done", "<p>Tap <b>✓ Done</b> to go back to tapping plants and squishing squishies.</p>", "help-sun"],
         ],

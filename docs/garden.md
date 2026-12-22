@@ -134,6 +134,25 @@ onto chosen blocks:
   Ctrl/⌘+Shift+Z / Ctrl+Y in Arrange mode (not while typing). Read-only
   Visit Garden has no history. Undo during a bulk Place-now chain disarms
   the chain (remaining items stay in the tray).
+- **🌱 Auto-arrange plants (Arrange):** one tap groups every word plant by
+  kind/species, then level ascending (word/id tie-breaks, fully
+  deterministic), into the largest connected empty-grass regions first —
+  small pockets stay empty for building. Cells inside a region fill in
+  snake order so the level gradient reads along the row; a kind is placed
+  whole whenever it fits the rest of a region (a later fitting kind jumps
+  ahead rather than splitting a big kind). Blocked cells are never used:
+  surfaces, building/structure/squishy/decor footprints (including
+  grandfathered cottage/coaster overlap), animals, vehicles, crosswalks,
+  bridge/monorail overlays. The candidate rectangle is the current field
+  bounds, growing ring by ring only if overlaps/duplicates leave too few
+  free cells. Pure planner in `js/lib/auto-arrange.js`
+  (`planAutoArrange`, tests in `tests/auto-arrange.test.mjs`); the scene
+  supplies blocked cells/species and applies positions by moving plant
+  instances only — no ground, item or holiday rebuild. UI is
+  preview-first: **Keep this layout** persists changed plants in one
+  batch upsert and pushes exactly one undo step; **Cancel**/Esc/leaving
+  Arrange restores the original snapshot with nothing saved. Layout is
+  locked during preview (orbit/zoom still work).
 - **In-context help (?):** `showContextHelp("garden" | "shop" | "arrange")`
   in `js/lib/help.js` — short visual cards per surface. Garden topbar ?
   opens garden help (with a hand-off to the earn/rank help), the shop

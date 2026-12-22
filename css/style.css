@@ -4858,3 +4858,9 @@ a.leaderboard-badge-count:hover{background:#ffefc2;text-decoration:none}
   .shop-step{width:30px;min-width:30px}
   .shop-item .shop-buy-row .shop-buy{flex:1 1 100%;font-size:.78rem}
 }
+
+/* Auto-arrange plants preview bar */
+.auto-arrange-panel{align-items:center;max-width:min(94vw,640px);flex-wrap:wrap;justify-content:center}
+.auto-arrange-text{display:flex;flex-direction:column;gap:.15rem;font-size:.85rem;flex:1 1 260px;min-width:0}
+.auto-arrange-kinds{opacity:.75;font-size:.78rem}
+.auto-arrange-panel .btn{min-height:44px;border-radius:999px;white-space:nowrap}

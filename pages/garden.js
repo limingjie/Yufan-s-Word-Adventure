@@ -18,7 +18,7 @@ import { getCurrentProfile } from "../js/auth.js";
 import { getRankInfo } from "../js/lib/growth.js";
 import { gardenStats } from "../js/lib/garden.js";
 import { srsLabel } from "../js/lib/srs.js";
-import { createGarden, isRotatableCode } from "../js/lib/garden3d.js";
+import { createGarden, isRotatableCode } from "../js/lib/garden3d.js?v=auto1";
 import { shopList, SHOP, isPlaceable } from "../js/lib/coins.js";
 import { runAfterActivity } from "../js/lib/awards.js";
 import { toast, celebrateEvents, actionToast } from "../js/lib/celebrate.js";
@@ -145,6 +145,7 @@ export async function render(container, visitId = null) {
     const HISTORY_CAP = 20;
     let undoStack = [];
     let redoStack = [];
+    let autoPreview = null; // auto-arrange preview { original, plan, busy }
     let historyBaseline = null;
     let suppressHistory = true; // until the scene + baseline exist
     let historyTimer = 0;
@@ -202,6 +203,7 @@ export async function render(container, visitId = null) {
                            <button id="arrangeBtn" class="btn btn-secondary btn-sm">✋ Arrange</button>
                            <button id="undoBtn" class="btn btn-secondary btn-sm gt-history-btn" style="display:none" disabled title="Undo last arrange step (Ctrl/⌘+Z)" aria-label="Undo">↩ <span class="gt-history-label">Undo</span></button>
                            <button id="redoBtn" class="btn btn-secondary btn-sm gt-history-btn" style="display:none" disabled title="Redo (Ctrl/⌘+Shift+Z)" aria-label="Redo">↪ <span class="gt-history-label">Redo</span></button>
+                           <button id="autoArrangeBtn" class="btn btn-secondary btn-sm gt-history-btn" style="display:none" title="Group word plants by kind and level">🌱 <span class="gt-history-label">Auto-arrange plants</span></button>
                            <button id="arrangeHelpBtn" class="help-btn" style="display:none" title="Arrange help" aria-label="Arrange help">?</button>`}
                 </div>
             </div>
@@ -267,6 +269,7 @@ export async function render(container, visitId = null) {
 
             <div id="arrangeTray" class="garden-tray" style="display:none"></div>
             <div id="itemPanel" class="garden-itempanel" style="display:none"></div>
+            <div id="autoArrangePanel" class="garden-itempanel auto-arrange-panel" style="display:none" role="dialog" aria-label="Auto-arrange plants preview"></div>
         </div>`;
 
     // ── 3D scene ────────────────────────────────────────────────────────────
@@ -1051,6 +1054,7 @@ export async function render(container, visitId = null) {
     };
     document.addEventListener("keydown", onRotateKey);
     const onPlaceKey = (e) => {
+        if (e.key === "Escape" && autoPreview) { cancelAutoArrangePreview(); return; }
         if (e.key !== "Escape" || !arrangeOn || !pendingPlace) return;
         disarmPlace();
         renderTray();
@@ -1059,6 +1063,8 @@ export async function render(container, visitId = null) {
 
     const arrangeBtn = document.getElementById("arrangeBtn");
     arrangeBtn?.addEventListener("click", () => setArrange(!arrangeOn));
+    // Auto-arrange preview: nothing is saved until Keep is tapped.
+    document.getElementById("autoArrangeBtn")?.addEventListener("click", startAutoArrangePreview);
     document.getElementById("undoBtn")?.addEventListener("click", () => applyHistory("undo"));
     document.getElementById("redoBtn")?.addEventListener("click", () => applyHistory("redo"));
     document.getElementById("arrangeHelpBtn")?.addEventListener("click", () => showContextHelp("arrange"));
@@ -1077,13 +1083,13 @@ export async function render(container, visitId = null) {
         const undoBtn = document.getElementById("undoBtn");
         const redoBtn = document.getElementById("redoBtn");
         if (undoBtn) {
-            undoBtn.disabled = readOnly || historyBusy || !undoStack.length;
+            undoBtn.disabled = readOnly || historyBusy || !!autoPreview || !undoStack.length;
             undoBtn.title = undoStack.length
                 ? `Undo last arrange step (${undoStack.length} available, Ctrl/⌘+Z)`
                 : "Nothing to undo";
         }
         if (redoBtn) {
-            redoBtn.disabled = readOnly || historyBusy || !redoStack.length;
+            redoBtn.disabled = readOnly || historyBusy || !!autoPreview || !redoStack.length;
             redoBtn.title = redoStack.length
                 ? `Redo (${redoStack.length} available, Ctrl/⌘+Shift+Z)`
                 : "Nothing to redo";
@@ -1127,7 +1133,7 @@ export async function render(container, visitId = null) {
     // it back — coins are derived, so delete/refund and re-buy/charge
     // stay exact.
     async function applyHistory(direction) {
-        if (readOnly || historyBusy || !controller) return;
+        if (readOnly || historyBusy || !controller || autoPreview) return;
         flushHistoryCapture();
         const from = direction === "undo" ? undoStack : redoStack;
         const to = direction === "undo" ? redoStack : undoStack;
@@ -1226,14 +1232,90 @@ export async function render(container, visitId = null) {
         }
     }
 
+    const KIND_LABEL = {
+        tulip: "🌷 Tulips", sunflower: "🌻 Sunflowers", rose: "🌹 Roses",
+        cherry: "🌸 Cherry", pine: "🌲 Pines", mushroom: "🍄 Mushrooms",
+    };
+    function startAutoArrangePreview() {
+        if (readOnly || !controller || !arrangeOn || autoPreview || historyBusy) return;
+        flushHistoryCapture();
+        disarmPlace();
+        const plan = controller.planAutoArrangePlants();
+        if (!plan.total) { toast("No word plants to arrange yet."); return; }
+        if (!plan.movedCount) { toast("🌱 Plants are already grouped by kind and level."); return; }
+        autoPreview = { original: cloneSnapshot(historyBaseline), plan, busy: false };
+        controller.setLayoutLocked(true);
+        controller.applyPlantPositions(plan.positions);
+        selectedItemId = null;
+        panel.style.display = "none";
+        tray.style.display = "none";
+        const kinds = plan.groups
+            .map((g) => `${KIND_LABEL[g.kind] || g.kind} ×${g.count}`)
+            .join(" · ");
+        const el = document.getElementById("autoArrangePanel");
+        el.innerHTML = `
+            <div class="auto-arrange-text">
+                <b>🌱 Auto-arrange preview</b>
+                <span>${plan.movedCount.toLocaleString()} of ${plan.total.toLocaleString()} plants move,
+                grouped by kind, low level → high level, in the largest empty grass areas.
+                Buildings, paths and items stay put. Drag to look around.</span>
+                <span class="auto-arrange-kinds">${esc(kinds)}</span>
+            </div>
+            <button type="button" id="autoArrangeCancel" class="btn btn-secondary btn-sm">Cancel</button>
+            <button type="button" id="autoArrangeConfirm" class="btn btn-primary btn-sm">✓ Keep this layout</button>`;
+        el.style.display = "flex";
+        document.getElementById("autoArrangeCancel")?.addEventListener("click", cancelAutoArrangePreview);
+        document.getElementById("autoArrangeConfirm")?.addEventListener("click", confirmAutoArrangePreview);
+        syncHistoryButtons();
+    }
+    function endAutoArrangePreview() {
+        autoPreview = null;
+        controller?.setLayoutLocked(false);
+        const el = document.getElementById("autoArrangePanel");
+        if (el) el.style.display = "none";
+        if (arrangeOn) { tray.style.display = "flex"; renderTray(); }
+        syncHistoryButtons();
+    }
+    function cancelAutoArrangePreview() {
+        if (!autoPreview || autoPreview.busy) return;
+        controller.applyPlantPositions(autoPreview.original.plants);
+        endAutoArrangePreview();
+        toast("Auto-arrange cancelled — plants back where they were.");
+    }
+    async function confirmAutoArrangePreview() {
+        if (!autoPreview || autoPreview.busy) return;
+        autoPreview.busy = true;
+        const { original, plan } = autoPreview;
+        const confirmBtn = document.getElementById("autoArrangeConfirm");
+        const cancelBtn = document.getElementById("autoArrangeCancel");
+        if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = "Saving…"; }
+        if (cancelBtn) cancelBtn.disabled = true;
+        try {
+            await Promise.allSettled([...pendingDbOps]);
+            await setPlantPositions(plan.changed); // one batch upsert
+            // One undo step for the whole rearrangement.
+            undoStack.push(original);
+            if (undoStack.length > HISTORY_CAP) undoStack.shift();
+            redoStack = [];
+            historyBaseline = controller.getLayoutSnapshot();
+            endAutoArrangePreview();
+            toast(`🌱 ${plan.movedCount.toLocaleString()} plants grouped by kind and level. Undo takes it all back.`);
+        } catch {
+            controller.applyPlantPositions(original.plants);
+            endAutoArrangePreview();
+            toast("Could not save the new layout — plants restored.");
+        }
+    }
+
     function setArrange(on) {
         if (readOnly) return;
+        if (!on && autoPreview) cancelAutoArrangePreview();
         if (!on) disarmPlace();
         arrangeOn = on && !!controller;
         controller?.setArrangeMode(arrangeOn);
         arrangeBtn.textContent = arrangeOn ? "✓ Done" : "✋ Arrange";
         arrangeBtn.classList.toggle("btn-primary", arrangeOn);
-        for (const id of ["undoBtn", "redoBtn", "arrangeHelpBtn"]) {
+        for (const id of ["undoBtn", "redoBtn", "autoArrangeBtn", "arrangeHelpBtn"]) {
             const btn = document.getElementById(id);
             if (btn) btn.style.display = arrangeOn ? "" : "none";
         }
@@ -1463,6 +1545,7 @@ export async function render(container, visitId = null) {
         closeShop();
     }, true);
     document.getElementById("shopBtn")?.addEventListener("click", () => {
+        if (autoPreview) { toast("Finish the auto-arrange preview first — Keep or Cancel."); return; }
         drawer.style.display = drawer.style.display === "none" ? "block" : "none";
         controller?.setShopOpen?.(drawer.style.display === "block");
         if (drawer.style.display === "block") {
