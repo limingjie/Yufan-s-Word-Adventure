@@ -15,7 +15,7 @@ const gardenPage = readFileSync(new URL('../pages/garden.js', import.meta.url), 
 test('structures, animals and pedestrian are tray placeables', () => {
     for (const code of MANUAL) {
         assert.equal(isPlaceable(code), true, code);
-        assert.deepEqual(SHOP[code].footprint, [1, 1], code);
+        assert.deepEqual(SHOP[code].footprint, code === 'cottage' ? [2, 2] : [1, 1], code);
         assert.equal(isBulkBuy(code), false, `${code} buys one at a time`);
     }
     // Sky critters / gnome stay ambient (out of scope for this change).

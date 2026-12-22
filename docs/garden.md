@@ -210,8 +210,11 @@ onto chosen blocks:
 - **Monorail stations** are elevated: platform top level with the train floor/doors beside the beam, platform screen gates with door gaps, canopy, hanging sign and clock, benches and night-glowing lamp, an animated escalator (moving steps) plus stairs and a glass elevator shaft down to the ground plaza. Placement stays 1×1 beside the track for compatibility; the platform front and escalator foot overhang the tile slightly. Stations face adjacent monorail track and mark its cells for a ~2.5 s train dwell. Monorail track is elevated and auto-connects; monorail bridges share the route network over ocean blocks.
 - **Structures (pond/fountain/cottage)** are **unlimited** (buy as many as you like;
   they stack) **placeable tray items**: buying one offers Place now / Keep
-  shopping like any placeable, the learner taps or drags it onto a clear grass
-  block, and it remembers `col/grid_row`. Unplaced rows (including legacy
+  shopping like any placeable, the learner taps or drags it onto clear grass
+  (cottage is a **two-floor 2×2** house with balcony and needs four clear grass blocks; pond/fountain 1×1),
+  and it remembers `col/grid_row`. A cottage placed when it was 1×1 keeps its
+  anchor, grows over the neighbouring cells without evicting anything already
+  there, and needs a clear 2×2 only when moved. Unplaced rows (including legacy
   ones) wait in the tray; already-placed ones keep their saved spot. All are
   soft rounded pastel models (`buildHouse`/`buildFountain`/`buildPond` — pond =
   water tile + lily pads/lotus/reeds); building/station windows **glow at

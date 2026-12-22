@@ -175,7 +175,7 @@ export const SHOP = {
     // --- Structures (placeable tray items; buy as many as you like) ---
     pond: { name: "Pond", icon: "🟦", cost: 50, layer: "ground", type: "decoration", cat: "structures", placeable: true, footprint: [1, 1], desc: "Place it on a clear grass block" },
     fountain: { name: "Fountain", icon: "⛲", cost: 80, layer: "ground", type: "decoration", cat: "structures", placeable: true, footprint: [1, 1], desc: "Place it on a clear grass block" },
-    cottage: { name: "Cottage", icon: "🏡", cost: 150, layer: "ground", type: "decoration", cat: "structures", placeable: true, footprint: [1, 1], desc: "Place it on a clear grass block · rotate in Arrange" },
+    cottage: { name: "Cottage", icon: "🏡", cost: 150, layer: "ground", type: "decoration", cat: "structures", placeable: true, footprint: [2, 2], desc: "Two floors · 2×2 · place on four clear grass blocks · rotate in Arrange" },
     basketballcourt: {
         name: "Basketball Court",
         icon: "🏀",

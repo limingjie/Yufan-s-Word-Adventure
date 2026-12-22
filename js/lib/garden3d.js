@@ -1284,24 +1284,51 @@ export function createGarden(canvas, opts = {}) {
     // else scales a unit geometry. castShadow only on main volumes (walls,
     // roofs, towers) — windows/small parts never cast (iPad draw-call budget).
     function buildHouse() {
+        // 2x2 two-floor cottage: walls span most of the footprint, a trim
+        // band marks the floor divide, upper floor slightly inset with a
+        // small balcony over the front door.
         const g = new THREE.Group();
-        rbox(g, 0.76, 0.52, 0.64, 0, 0.26, 0, PAL.bldCream, 0.09); // walls
+        rbox(g, 1.72, 0.1, 1.72, 0, 0.05, 0, PAL.stoneWarm, 0.04, false); // foundation
+        rbox(g, 1.52, 0.82, 1.36, 0, 0.51, 0, PAL.bldCream, 0.12); // ground floor
+        rbox(g, 1.6, 0.1, 1.44, 0, 0.95, 0, PAL.bldTerra, 0.04, false); // floor band
+        rbox(g, 1.46, 0.78, 1.3, 0, 1.39, 0, PAL.bldCream, 0.12); // upper floor
         for (const sx of [-1, 1]) {
-            const slab = rbox(g, 0.58, 0.11, 0.8, sx * 0.24, 0.66, 0, PAL.bldTerra, 0.05); // gable roof
-            slab.rotation.z = -sx * 0.62;
-            const gable = bbox(g, 0.46, 0.46, 0.06, 0, 0.56, sx * 0.29, PAL.bldCream);
+            const slab = rbox(g, 1.06, 0.14, 1.62, sx * 0.44, 2.0, 0, PAL.bldTerra, 0.06); // gable roof
+            slab.rotation.z = -sx * 0.6;
+            const gable = bbox(g, 0.82, 0.82, 0.08, 0, 1.82, sx * 0.64, PAL.bldCream);
             gable.rotation.z = Math.PI / 4;
         }
-        bcyl(g, 0.055, 0.8, 0, 0.82, 0, PAL.bldTerraDk, "z"); // ridge roll
-        rbox(g, 0.16, 0.34, 0.16, 0.26, 0.78, -0.12, PAL.bldPink, 0.04); // chimney
-        bdoor(g, 0.2, 0.34, 0, 0.33, PAL.bldTeal);
-        bwin(g, 0.17, 0.17, -0.24, 0.36, 0.33);
-        bwin(g, 0.17, 0.17, 0.24, 0.36, 0.33);
-        bbox(g, 0.05, 0.17, 0.17, 0.39, 0.36, 0, PAL.win, true); // side window
-        bbox(g, 0.4, 0.08, 0.1, 0, 0.13, 0.38, PAL.leaf); // flowerbox
-        bball(g, 0.05, 0.05, 0.045, -0.13, 0.2, 0.4, PAL.bloom);
-        bball(g, 0.05, 0.05, 0.045, 0.13, 0.2, 0.4, PAL.bloomY);
-        rbox(g, 0.36, 0.07, 0.18, 0, 0.035, 0.42, PAL.stoneWarm, 0.03, false); // step
+        bcyl(g, 0.08, 1.62, 0, 2.3, 0, PAL.bldTerraDk, "z"); // ridge roll
+        rbox(g, 0.24, 0.52, 0.24, 0.48, 2.18, -0.28, PAL.bldPink, 0.05); // chimney
+        rbox(g, 0.32, 0.1, 0.32, 0.48, 2.46, -0.28, PAL.bldTerraDk, 0.04); // chimney cap
+        bdoor(g, 0.34, 0.68, 0, 0.69, PAL.bldTeal);
+        bwin(g, 0.3, 0.3, -0.48, 0.56, 0.69); // ground-floor windows
+        bwin(g, 0.3, 0.3, 0.48, 0.56, 0.69);
+        bwin(g, 0.28, 0.32, -0.48, 1.42, 0.66); // upper-floor windows
+        bwin(g, 0.28, 0.32, 0.48, 1.42, 0.66);
+        rbox(g, 0.3, 0.56, 0.07, 0, 1.3, 0.66, PAL.bldTeal, 0.1, false); // balcony door
+        bball(g, 0.03, 0.03, 0.03, 0.09, 1.3, 0.71, PAL.buildingYellow); // knob
+        // Balcony over the front door, inside the 2x2 footprint.
+        rbox(g, 0.78, 0.07, 0.3, 0, 1.02, 0.8, PAL.stoneWarm, 0.03, false); // slab
+        bbox(g, 0.78, 0.05, 0.05, 0, 1.28, 0.93, PAL.bldTerraDk); // front rail
+        for (const sx of [-1, 1]) {
+            bbox(g, 0.05, 0.05, 0.3, sx * 0.37, 1.28, 0.8, PAL.bldTerraDk); // side rails
+            for (const px of [-0.37, -0.19, 0, 0.19, 0.37])
+                bbox(g, 0.035, 0.24, 0.035, px, 1.16, 0.93, PAL.sockWhite); // balusters
+        }
+        bbox(g, 0.24, 0.24, 0.05, 0, 1.98, 0.69, PAL.win, true); // attic window
+        for (const sx of [-1, 1]) {
+            bbox(g, 0.05, 0.3, 0.3, sx * 0.77, 0.56, -0.32, PAL.win, true); // side windows, ground
+            bbox(g, 0.05, 0.3, 0.3, sx * 0.77, 0.56, 0.32, PAL.win, true);
+            bbox(g, 0.05, 0.3, 0.3, sx * 0.74, 1.42, -0.3, PAL.win, true); // side windows, upper
+            bbox(g, 0.05, 0.3, 0.3, sx * 0.74, 1.42, 0.3, PAL.win, true);
+        }
+        bbox(g, 1.3, 0.12, 0.14, 0, 0.34, 0.72, PAL.leaf); // flowerbox
+        for (const [x, mat] of [[-0.52, PAL.bloom], [-0.26, PAL.bloomY], [0.26, PAL.bloomY], [0.52, PAL.bloom]])
+            bball(g, 0.075, 0.075, 0.065, x, 0.45, 0.74, mat);
+        for (const [x, mat] of [[-0.28, PAL.bloomY], [0.28, PAL.bloom]])
+            bball(g, 0.065, 0.065, 0.06, x, 1.1, 0.9, mat); // balcony flowers
+        rbox(g, 0.62, 0.09, 0.3, 0, 0.045, 0.84, PAL.stoneWarm, 0.04, false); // step
         return g;
     }
     function buildFountain() {
@@ -2767,9 +2794,9 @@ export function createGarden(canvas, opts = {}) {
         return g;
     }
     // Front-of-building attachment for the active holiday.
-    function holBuildingDecor(name, g, x, z, rot, front = fz, scale = 1) {
+    function holBuildingDecor(name, g, x, z, rot, front = fz, scale = 1, lift = 0) {
         const holder = new THREE.Group();
-        holder.position.set(x, TOP, z);
+        holder.position.set(x, TOP + lift, z);
         holder.rotation.y = rot;
         holder.scale.setScalar(scale);
         const fz = front / scale; // facade offset in holder-local units
@@ -2779,7 +2806,7 @@ export function createGarden(canvas, opts = {}) {
         } else if (name === "halloween") {
             holLightString(holder, -0.5, 1.1, fz, 0.5, 1.1, fz, 7, 0.18);
             const p = new THREE.Group();
-            p.position.set(0.42, 0, fz + 0.03);
+            p.position.set(0.42, -lift / scale, fz + 0.03); // ground prop stays grounded
             holPumpkin(p, 0.7);
             holder.add(p);
         } else if (name === "lunar") {
@@ -2792,7 +2819,10 @@ export function createGarden(canvas, opts = {}) {
             holHeart(holder, 0, 0.7, fz + 0.02, 0.9, PAL.holRed);
         } else if (name === "spring") {
             holBunting(holder, -fz + 0.03, 1.12, fz, fz + 0.03, 1.12, fz, [PAL.holPink, PAL.holGold, PAL.bldBlue, PAL.holWhite], 7);
-            holEgg(holder, 0.42, fz + 0.03, PAL.bldPink, 0.8);
+            const eggHolder = new THREE.Group();
+            eggHolder.position.y = -lift / scale; // ground prop stays grounded
+            holEgg(eggHolder, 0.42, fz + 0.03, PAL.bldPink, 0.8);
+            holder.add(eggHolder);
         }
         g.add(holder);
     }
@@ -3184,8 +3214,11 @@ export function createGarden(canvas, opts = {}) {
                 const [fw, fd] = footprintSize(it.code, it.rotation || 0);
                 const cx = worldX(it.col) - (fw % 2 === 0 ? SP / 2 : 0);
                 const cz = worldZ(it.row) - (fd % 2 === 0 ? SP / 2 : 0);
-                holBuildingDecor(name, holidayLayer, cx, cz, rot, fd / 2 + 0.03,
-                    Math.min(2.2, Math.max(1, fw / 2)));
+                const isCottage = it.code === "cottage";
+                holBuildingDecor(name, holidayLayer, cx, cz, rot,
+                    isCottage ? 0.72 : fd / 2 + 0.03,
+                    isCottage ? 1.45 : Math.min(2.2, Math.max(1, fw / 2)),
+                    isCottage ? 0.38 : 0); // two-floor facade: decor rides higher
                 attached++;
             } else {
                 const holder = new THREE.Group();
@@ -3721,6 +3754,19 @@ export function createGarden(canvas, opts = {}) {
                         set(spot.col, spot.row, { occupant: "structure", code: it.code, ref: it.id });
                 }
                 set(it.col, it.row, { occupant: "structure", code: it.code, ref: it.id });
+            } else if (it.code === "cottage") {
+                // 2x2 footprint. A cottage placed when it was 1x1 keeps its
+                // anchor and grows over the neighbouring cells, but never
+                // evicts what is already there (plant/item/surface wins,
+                // same grandfather rule as the roller coaster); moving it
+                // later requires four clear grass blocks.
+                for (const spot of footprintCells(it.code, it.col, it.row, it.rotation || 0)) {
+                    const existing = cells.get(cellKey(spot.col, spot.row));
+                    const isAnchor = spot.col === it.col && spot.row === it.row;
+                    if (isAnchor || (!existing?.occupant && !HARD.includes(existing?.surface)
+                        && !existing?.bridgeSurface && !existing?.crosswalk))
+                        set(spot.col, spot.row, { occupant: "structure", code: it.code, ref: it.id });
+                }
             } else if (isStructure(it.code) || isAttraction(it.code))
                 set(it.col, it.row, { surface: structureSurface(it.code), occupant: "structure", code: it.code });
             else if (isStation(it.code) || isTower(it.code) || isTerminal(it.code))
@@ -3894,7 +3940,7 @@ export function createGarden(canvas, opts = {}) {
         for (const [, p] of plantsModel) if (p.col != null) all.push([p.col, p.row]);
         for (const it of placedItems) {
             if (it.col == null) continue;
-            if (isBuilding(it.code) || isSquishy(it.code) || isDecor(it.code)) {
+            if (isBuilding(it.code) || isSquishy(it.code) || isDecor(it.code) || it.code === "cottage") {
                 for (const spot of footprintCells(it.code, it.col, it.row, it.rotation || 0))
                     all.push([spot.col, spot.row]);
             } else all.push([it.col, it.row]);
@@ -5640,7 +5686,7 @@ export function createGarden(canvas, opts = {}) {
         addItemGroup(it, g);
         if (isAttraction(it.code) || it.code === "windsock" || it.code === "seagull" || isMonorailStation(it.code))
             attractionModels.push({ group: g, code: it.code, phase: it.col * 0.7 + it.row * 0.4 });
-        if (it.code === "cottage") cottageSpot = new THREE.Vector3(x, TOP + 0.6, z);
+        if (it.code === "cottage") cottageSpot = new THREE.Vector3(x - SP / 2, TOP + 1.2, z - SP / 2);
         return g;
     }
     function removeItemGroup(id) {
@@ -6066,8 +6112,16 @@ export function createGarden(canvas, opts = {}) {
             return { ok: true };
         }
         if (kind === "structure") {
-            if (cell && (occupantBlocks(cell, kind) || isHardSurface(cell.surface)))
-                return { ok: false, reason: "That block is taken." };
+            // Whole footprint clear (cottage 2x2; pond/fountain stay 1x1).
+            // An animal home cell is allowed — it re-homes after the drop.
+            for (const spot of footprintCells(code, c, r, rotation)) {
+                const target = cells.get(cellKey(spot.col, spot.row));
+                if (target && ((target.occupant && target.occupant !== "animal")
+                    || isHardSurface(target.surface) || target.bridgeSurface || target.crosswalk))
+                    return { ok: false, reason: code === "cottage"
+                        ? "The cottage needs four clear grass blocks (2×2)."
+                        : "That block is taken." };
+            }
             return { ok: true };
         }
         if (kind === "attraction") {
@@ -6824,7 +6878,7 @@ export function createGarden(canvas, opts = {}) {
         if (cellHere?.occupant === "plant") return { kind: "plant", wordId: cellHere.ref };
         for (const it of placedItems) {
             const isInsideBuilding =
-                (isBuilding(it.code) || isSquishy(it.code) || isDecor(it.code) || it.code === "rollercoaster") &&
+                (isBuilding(it.code) || isSquishy(it.code) || isDecor(it.code) || it.code === "rollercoaster" || it.code === "cottage") &&
                 it.col != null &&
                 footprintCells(it.code, it.col, it.row, it.rotation || 0).some(
                     (spot) => spot.col === col && spot.row === row,
