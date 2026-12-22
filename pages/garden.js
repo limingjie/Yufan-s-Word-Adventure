@@ -18,7 +18,7 @@ import { getCurrentProfile } from "../js/auth.js";
 import { getRankInfo } from "../js/lib/growth.js";
 import { gardenStats } from "../js/lib/garden.js";
 import { srsLabel } from "../js/lib/srs.js";
-import { createGarden, isRotatableCode } from "../js/lib/garden3d.js?v=auto1";
+import { createGarden, isRotatableCode } from "../js/lib/garden3d.js?v=auto2";
 import { shopList, SHOP, isPlaceable } from "../js/lib/coins.js";
 import { runAfterActivity } from "../js/lib/awards.js";
 import { toast, celebrateEvents, actionToast } from "../js/lib/celebrate.js";
@@ -1252,13 +1252,17 @@ export async function render(container, visitId = null) {
         const kinds = plan.groups
             .map((g) => `${KIND_LABEL[g.kind] || g.kind} ×${g.count}`)
             .join(" · ");
+        const expansion = plan.expandedCells
+            ? ` ${plan.expandedCells.toLocaleString()} extra cell${plan.expandedCells === 1 ? "" : "s"} beside the current plant area ` +
+              `${plan.expandedCells === 1 ? "was" : "were"} needed (plants sharing a cell or sitting on a path/building).`
+            : "";
         const el = document.getElementById("autoArrangePanel");
         el.innerHTML = `
             <div class="auto-arrange-text">
                 <b>🌱 Auto-arrange preview</b>
                 <span>${plan.movedCount.toLocaleString()} of ${plan.total.toLocaleString()} plants move,
-                grouped by kind, low level → high level, in the largest empty grass areas.
-                Buildings, paths and items stay put. Drag to look around.</span>
+                grouped by kind, low level → high level, staying in the area plants already occupy.
+                Buildings, paths and items stay put.${esc(expansion)} Drag to look around.</span>
                 <span class="auto-arrange-kinds">${esc(kinds)}</span>
             </div>
             <button type="button" id="autoArrangeCancel" class="btn btn-secondary btn-sm">Cancel</button>

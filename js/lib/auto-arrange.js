@@ -1,28 +1,37 @@
-// Auto-arrange word plants: group by kind (species), then level, into the
-// largest empty grass regions first. Pure and deterministic so the layout
-// can be unit-tested without the 3D scene.
+// Auto-arrange word plants: group by kind (species), then level, inside
+// the area the plants already occupy. Pure and deterministic so the
+// layout can be unit-tested without the 3D scene.
 //
 // Inputs:
 //   plants  [{ wordId, kind, level, col, row, word? }]
 //   blocked iterable of "col:row" keys (or { col, row }) that plants must
 //           never occupy: buildings, surfaces, items, animals, vehicles.
-//   bounds  { minC, maxC, minR, maxR } candidate rectangle (the current
-//           field). It only grows, ring by ring, when the rectangle does
-//           not contain enough unblocked cells for every plant.
+//   bounds  { minC, maxC, minR, maxR } current field rectangle. It is only
+//           a search limit for the rare expansion below, never a source
+//           of candidate cells on its own.
 //
 // Method:
-//   1. Connected components (4-neighbour) of unblocked cells, largest
-//      first — small pockets stay empty for future building when the
-//      plants fit in the big regions.
-//   2. Cells inside a region are ordered as a boustrophedon (snake) scan,
-//      so consecutive plants are always neighbours and a level gradient
-//      reads along the snake.
-//   3. Kind groups are placed whole whenever they fit the rest of a
-//      region: if the next kind is too big for the remaining cells, a
+//   1. Candidate cells are exactly the cells plants occupy now, minus
+//      blocked cells (a plant grandfathered onto a building/surface
+//      cannot stay there). Empty grass elsewhere — however large — is
+//      never used, so the plant area keeps its overall shape and place.
+//   2. Only when duplicates (several plants sharing a cell), blocked
+//      original cells, or unpositioned plants leave fewer candidate
+//      cells than plants does the area grow, one cell at a time, by the
+//      smallest possible amount: each added cell touches the existing
+//      candidate area, preferring holes/notches (most candidate
+//      neighbours) so the shape stays compact. The plan reports how many
+//      cells were added and why.
+//   3. Candidate cells form connected patches (4-neighbour). Patches are
+//      taken in geographic order (topmost, then leftmost) and filled in
+//      boustrophedon (snake) order, so consecutive plants are neighbours
+//      and a level gradient reads along the snake.
+//   4. Kind groups are placed whole whenever they fit the rest of a
+//      patch: if the next kind is too big for the remaining cells, a
 //      later kind that fits is placed there instead of splitting the big
-//      kind. A kind is split across regions only when no whole group fits
-//      what is left (or the kind itself is bigger than a whole region).
-//   4. Inside a kind, plants sort by level ascending, then word, then id.
+//      kind. A kind is split across patches only when no whole group
+//      fits what is left (or the kind itself is bigger than a patch).
+//   5. Inside a kind, plants sort by level ascending, then word, then id.
 
 export const AUTO_ARRANGE_KIND_ORDER = [
     "tulip",
@@ -34,6 +43,11 @@ export const AUTO_ARRANGE_KIND_ORDER = [
 ];
 
 const keyOf = (col, row) => `${col}:${row}`;
+const parseKey = (key) => {
+    const [col, row] = key.split(":").map(Number);
+    return { col, row };
+};
+const NEIGHBOURS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
 function normalizeBlocked(blocked) {
     const out = new Set();
@@ -55,57 +69,132 @@ function deriveBounds(plants, blocked) {
     };
     for (const p of plants) if (p.col != null && p.row != null) see(p.col, p.row);
     for (const k of blocked) {
-        const [c, r] = k.split(":").map(Number);
-        if (Number.isFinite(c) && Number.isFinite(r)) see(c, r);
+        const { col, row } = parseKey(k);
+        if (Number.isFinite(col) && Number.isFinite(row)) see(col, row);
     }
     if (!Number.isFinite(minC)) return { minC: 0, maxC: 0, minR: 0, maxR: 0 };
     return { minC, maxC, minR, maxR };
 }
 
-function countAvailable(bounds, blocked) {
-    let n = 0;
-    for (let r = bounds.minR; r <= bounds.maxR; r++)
-        for (let c = bounds.minC; c <= bounds.maxC; c++)
-            if (!blocked.has(keyOf(c, r))) n++;
-    return n;
-}
+// Grow the candidate set by `deficit` cells, each touching the set so
+// far. Holes/notches (most candidate neighbours) fill first, then the
+// topmost/leftmost cell, so growth is minimal and deterministic. Cells
+// stay inside `rect` while any are available there; the rectangle only
+// grows ring by ring when the field itself has no room left. The
+// frontier is maintained incrementally so a large garden with a
+// three-digit shortfall still plans in milliseconds.
+function expandCandidates(candidates, blocked, rect, deficit) {
+    let expandedRings = 0;
+    let added = 0;
+    const inside = (c, r) =>
+        c >= rect.minC && c <= rect.maxC && r >= rect.minR && r <= rect.maxR;
+    // Frontier: unblocked, non-candidate cells touching the area, with
+    // their candidate-neighbour counts.
+    const frontier = new Map();
+    const touch = (col, row) => {
+        for (const [dc, dr] of NEIGHBOURS) {
+            const c = col + dc, r = row + dr, k = keyOf(c, r);
+            if (blocked.has(k) || candidates.has(k) || !inside(c, r)) continue;
+            frontier.set(k, (frontier.get(k) || 0) + 1);
+        }
+    };
+    const addCell = (key) => {
+        candidates.add(key);
+        frontier.delete(key);
+        const { col, row } = parseKey(key);
+        touch(col, row);
+        added++;
+    };
+    for (const k of candidates) {
+        const { col, row } = parseKey(k);
+        touch(col, row);
+    }
+    if (!candidates.size) {
+        // No area yet (no positioned plants): seed the rectangle centre,
+        // or the nearest unblocked cell to it, and grow out from there.
+        const cc = Math.round((rect.minC + rect.maxC) / 2);
+        const cr = Math.round((rect.minR + rect.maxR) / 2);
+        if (!blocked.has(keyOf(cc, cr))) frontier.set(keyOf(cc, cr), 1);
+    }
 
-// Connected components of unblocked cells, largest first (ties broken by
-// topmost, then leftmost cell, so the result never depends on hash order).
-function components(bounds, blocked) {
-    const seen = new Set();
-    const out = [];
-    for (let r = bounds.minR; r <= bounds.maxR; r++) {
-        for (let c = bounds.minC; c <= bounds.maxC; c++) {
-            const start = keyOf(c, r);
-            if (blocked.has(start) || seen.has(start)) continue;
-            const cells = [];
-            const stack = [[c, r]];
-            seen.add(start);
-            while (stack.length) {
-                const [cc, rr] = stack.pop();
-                cells.push({ col: cc, row: rr });
-                for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-                    const nc = cc + dc, nr = rr + dr;
-                    if (nc < bounds.minC || nc > bounds.maxC || nr < bounds.minR || nr > bounds.maxR)
-                        continue;
-                    const k = keyOf(nc, nr);
-                    if (blocked.has(k) || seen.has(k)) continue;
-                    seen.add(k);
-                    stack.push([nc, nr]);
+    while (added < deficit) {
+        if (!frontier.size) {
+            // Area boxed in by blocked cells: seed the nearest unblocked
+            // cell in the field instead; only grow the field (ring by
+            // ring) when it has no unblocked cell left at all.
+            let seed = null;
+            const anchor = candidates.size
+                ? parseKey(candidates.values().next().value)
+                : { col: Math.round((rect.minC + rect.maxC) / 2),
+                    row: Math.round((rect.minR + rect.maxR) / 2) };
+            for (let r = rect.minR; r <= rect.maxR; r++)
+                for (let c = rect.minC; c <= rect.maxC; c++) {
+                    const k = keyOf(c, r);
+                    if (blocked.has(k) || candidates.has(k)) continue;
+                    const dist = Math.abs(c - anchor.col) + Math.abs(r - anchor.row);
+                    if (!seed || dist < seed.dist ||
+                        (dist === seed.dist && (r < seed.row || (r === seed.row && c < seed.col))))
+                        seed = { key: k, col: c, row: r, dist };
+                }
+            if (seed) { addCell(seed.key); continue; }
+            rect = {
+                minC: rect.minC - 1, maxC: rect.maxC + 1,
+                minR: rect.minR - 1, maxR: rect.maxR + 1,
+            };
+            expandedRings++;
+            // The new ring may touch the area; add only ring cells to
+            // the frontier (older neighbours are already counted).
+            for (const k of candidates) {
+                const { col, row } = parseKey(k);
+                for (const [dc, dr] of NEIGHBOURS) {
+                    const c = col + dc, r = row + dr, nk = keyOf(c, r);
+                    const inRing = c === rect.minC || c === rect.maxC ||
+                        r === rect.minR || r === rect.maxR;
+                    if (!inRing || blocked.has(nk) || candidates.has(nk)) continue;
+                    frontier.set(nk, (frontier.get(nk) || 0) + 1);
                 }
             }
-            out.push(cells);
+            continue;
         }
+        let best = null;
+        for (const [k, neighbours] of frontier) {
+            const { col, row } = parseKey(k);
+            if (!best || neighbours > best.neighbours ||
+                (neighbours === best.neighbours &&
+                    (row < best.row || (row === best.row && col < best.col))))
+                best = { key: k, col, row, neighbours };
+        }
+        addCell(best.key);
     }
-    const anchor = (cells) =>
-        cells.reduce((a, cell) =>
-            cell.row < a.row || (cell.row === a.row && cell.col < a.col) ? cell : a);
-    out.sort((a, b) => {
-        if (b.length !== a.length) return b.length - a.length;
-        const aa = anchor(a), bb = anchor(b);
-        return aa.row - bb.row || aa.col - bb.col;
-    });
+    return { expandedCells: added, expandedRings, bounds: rect };
+}
+
+// Connected patches of candidate cells, geographic order (topmost, then
+// leftmost cell) so the result never depends on hash order and kind
+// order reads across the garden the way it already lies.
+function patches(candidates) {
+    const seen = new Set();
+    const out = [];
+    const sorted = [...candidates].map(parseKey)
+        .sort((a, b) => a.row - b.row || a.col - b.col);
+    for (const start of sorted) {
+        const startKey = keyOf(start.col, start.row);
+        if (seen.has(startKey)) continue;
+        const cells = [];
+        const stack = [start];
+        seen.add(startKey);
+        while (stack.length) {
+            const { col, row } = stack.pop();
+            cells.push({ col, row });
+            for (const [dc, dr] of NEIGHBOURS) {
+                const k = keyOf(col + dc, row + dr);
+                if (!candidates.has(k) || seen.has(k)) continue;
+                seen.add(k);
+                stack.push({ col: col + dc, row: row + dr });
+            }
+        }
+        out.push(cells);
+    }
     return out;
 }
 
@@ -133,15 +222,33 @@ export function planAutoArrange({ plants = [], blocked = [], bounds = null } = {
     const list = [...plants];
     let rect = bounds ? { ...bounds } : deriveBounds(list, blockedSet);
 
-    // Grow ring by ring only when the field cannot hold every plant
-    // (overlaps grandfathered onto buildings/surfaces, duplicate cells).
+    // The original area: cells plants occupy now. Blocked ones cannot be
+    // reused; duplicates collapse to one candidate cell.
+    const originalCounts = new Map();
+    let unpositioned = 0;
+    for (const p of list) {
+        if (p.col == null || p.row == null) { unpositioned++; continue; }
+        const k = keyOf(p.col, p.row);
+        originalCounts.set(k, (originalCounts.get(k) || 0) + 1);
+    }
+    const candidates = new Set();
+    let blockedOriginalCells = 0;
+    let blockedPlants = 0;
+    for (const [k, count] of originalCounts) {
+        if (blockedSet.has(k)) { blockedOriginalCells++; blockedPlants += count; }
+        else candidates.add(k);
+    }
+    const positioned = list.length - unpositioned;
+    const duplicatePlants = positioned - originalCounts.size;
+    const usableOriginalCells = candidates.size;
+
+    // Grow only by the shortfall duplicates/blocked/unpositioned cause.
+    const deficit = list.length - candidates.size;
+    let expandedCells = 0;
     let expandedRings = 0;
-    while (countAvailable(rect, blockedSet) < list.length) {
-        rect = {
-            minC: rect.minC - 1, maxC: rect.maxC + 1,
-            minR: rect.minR - 1, maxR: rect.maxR + 1,
-        };
-        expandedRings++;
+    if (deficit > 0) {
+        ({ expandedCells, expandedRings, bounds: rect } =
+            expandCandidates(candidates, blockedSet, rect, deficit));
     }
 
     const kindRank = (kind) => {
@@ -164,7 +271,7 @@ export function planAutoArrange({ plants = [], blocked = [], bounds = null } = {
                 String(a.wordId).localeCompare(String(b.wordId))),
         }));
 
-    const regions = components(rect, blockedSet);
+    const regions = patches(candidates);
     const positions = [];
     const queue = groups.map((g) => ({ kind: g.kind, members: [...g.members] }));
     let regionsUsed = 0;
@@ -222,7 +329,17 @@ export function planAutoArrange({ plants = [], blocked = [], bounds = null } = {
         })),
         regionsUsed,
         regionCount: regions.length,
-        availableCells: regions.reduce((n, r) => n + r.length, 0),
+        availableCells: candidates.size,
+        // Original-area accounting for the preview/report.
+        originalCells: originalCounts.size,
+        usableOriginalCells,
+        reusedCells: positions.filter((p) =>
+            originalCounts.has(keyOf(p.col, p.row)) && !blockedSet.has(keyOf(p.col, p.row))).length,
+        expandedCells,
+        duplicatePlants,
+        blockedOriginalCells,
+        blockedPlants,
+        unpositioned,
         expandedRings,
         bounds: rect,
     };

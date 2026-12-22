@@ -42,7 +42,7 @@ import { masteryEmoji } from "./srs.js";
 import { SHOP } from "./coins.js";
 import { creatureSound, vehicleSound, squishySound, placementSound } from "./audio.js";
 import { buildGrassCushion, buildGrassDecoration, buildSquishy, formatBunVariant, parseBunVariant } from "./squishies.js?v=bun1";
-import { planAutoArrange as planPlantAutoArrange } from "./auto-arrange.js?v=auto1";
+import { planAutoArrange as planPlantAutoArrange } from "./auto-arrange.js?v=auto2";
 
 const PHRASES = ["Great!", "Yay!", "Nice!", "Wow!", "Bloom! 🌸", "Keep going!", "Lovely!", "Hello! 👋", "So pretty!"];
 const STRUCTURE_CODES = ["pond", "fountain", "cottage"];
@@ -8535,8 +8535,10 @@ export function createGarden(canvas, opts = {}) {
     }
 
     // ── Auto-arrange word plants ───────────────────────────────────────────
-    // Plan only (no mutation): species/level grouping into the largest
-    // empty grass regions. Blocked = every non-plant cell: surfaces,
+    // Plan only (no mutation): species/level grouping inside the area
+    // the plants already occupy (minimal adjacent growth only when
+    // duplicates/blocked cells leave too few original cells).
+    // Blocked = every non-plant cell: surfaces,
     // buildings/structures/squishies/decor footprints (incl. grandfathered
     // cottage/coaster cells a plant currently overlaps), animals,
     // vehicles, crosswalks and bridge/monorail overlays.
