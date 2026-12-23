@@ -39,7 +39,31 @@ export function computeCoins({
 // placeable: true → the learner drags it from the tray onto a specific block and
 //   it remembers its position (col/grid_row/rotation in garden_items). Surface
 //   tiles (road/trail/sidewalk/rail/crossing/fence/runway) sit on a grass block; vehicles (car/bus/train/traincar/privatejet) ride a track/runway.
+import { FARM_CROPS, CARGO_PLANE_COST } from "./farm.js";
+
+// Farm seeds are generated from the farm catalog so the shop label always
+// matches the real crop: size tier, buy price, final footprint, grow days,
+// yield range and sell range all come from farm.js.
+const FARM_SHOP = Object.fromEntries(FARM_CROPS.map((c) => [`seed_${c.code}`, {
+    name: `${c.name} Seeds`,
+    icon: c.icon,
+    cost: c.buy,
+    cat: "farm",
+    placeable: true,
+    farmSeed: true,
+    cropCode: c.code,
+    bulkBuy: true,
+    footprint: [c.footprint, c.footprint],
+    desc: `${c.size[0].toUpperCase() + c.size.slice(1)} crop · starts 1×1, grows to ${c.footprint}×${c.footprint} · ready in ${c.growDays} days · grows ${c.yieldMin}–${c.yieldMax} to sell · each sells ${c.sellMin}–${c.sellMax} coins. Plant on empty grass; the whole ${c.footprint}×${c.footprint} space is reserved and it can't be moved or removed.`,
+}]));
+
 export const SHOP = {
+    ...FARM_SHOP,
+    cargoplane: {
+        name: "Cargo Plane", icon: "🛩️", cost: CARGO_PLANE_COST, cat: "farm", placeable: true,
+        oneOff: true, cargoPlane: true, footprint: [1, 1],
+        desc: "Your own cargo plane: sell harvest with NO rent (renting one costs half the sale). Carries up to 50 things per trip and rests on a runway in your airport when it is not flying.",
+    },
     // --- Decorations (sky critters) ---
     butterflies: { name: "Butterflies", icon: "🦋", cost: 15, layer: "sky", type: "decoration", cat: "decor" },
     bees: { name: "Bees", icon: "🐝", cost: 25, layer: "sky", type: "decoration", cat: "decor" },

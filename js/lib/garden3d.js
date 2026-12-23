@@ -35,6 +35,15 @@
 //   opts.onInvalidDrop(reason)              a drop was rejected (show a hint)
 //   opts.onItemPlaced(id, code)             a tray item was newly placed
 //                                           (drag drop or Place-now tap)
+//   opts.farmCrops [{ id, purchase_id, crop_code, col, grid_row,
+//                     planted_at, harvested_at }]  farm crops (not placed items)
+//   opts.onFarmCropClick(crop)              tap a farm crop (normal or Arrange)
+//   opts.onFarmPlant({ seedItemId, code, cropCode, col, row, crop })
+//                                           a seed was planted (optimistic crop
+//                                           already shown; page persists, then
+//                                           refreshFarmCrops / removeFarmCrop)
+// Controller also: addFarmCrop(crop), removeFarmCrop(id),
+// refreshFarmCrops(crops), flyCargoPlane({ owned }) -> Promise.
 
 import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.160.0/+esm";
 
@@ -43,6 +52,13 @@ import { SHOP } from "./coins.js";
 import { creatureSound, vehicleSound, squishySound, placementSound } from "./audio.js";
 import { buildGrassCushion, buildGrassDecoration, buildSquishy, formatBunVariant, parseBunVariant } from "./squishies.js?v=bun1";
 import { planAutoArrange as planPlantAutoArrange } from "./auto-arrange.js?v=auto2";
+import {
+    FARM_CROP_BY_CODE,
+    cropStage,
+    farmFootprintCells,
+    seedCodeForCrop,
+    cropCodeFromSeedCode,
+} from "./farm.js";
 
 const PHRASES = ["Great!", "Yay!", "Nice!", "Wow!", "Bloom! 🌸", "Keep going!", "Lovely!", "Hello! 👋", "So pretty!"];
 const STRUCTURE_CODES = ["pond", "fountain", "cottage"];
@@ -288,6 +304,8 @@ export function createGarden(canvas, opts = {}) {
         selectItem: opts.onSelectItem || (() => {}),
         invalidDrop: opts.onInvalidDrop || (() => {}),
         itemPlaced: opts.onItemPlaced || (() => {}),
+        farmCropClick: opts.onFarmCropClick || (() => {}),
+        farmPlant: opts.onFarmPlant || (() => {}),
         setCenterMode: opts.onSetCenterModeChange || (() => {}),
     };
     let isNight = !!opts.night;
@@ -1278,6 +1296,280 @@ export function createGarden(canvas, opts = {}) {
         g.userData.gear = gear;
         g.rotation.order = "YZX"; // yaw, then pitch (z), then roll/bank (x)
         g.scale.setScalar(1.5);
+        return g;
+    }
+
+    // ── Farm crops + cargo plane ────────────────────────────────────────────
+    // Crop definitions/stages/footprints come from farm.js; the scene only
+    // renders them. Shared unit geometries (bbox/bball/bcyl/bcone) plus a
+    // colour-keyed material cache keep every crop at <= ~24 meshes with no
+    // per-crop geometry/material allocation. Stage indices are normalised
+    // here: 0 seed, 1 sprout, 2 plant/tree, 3 fruiting, 4 ripe.
+    const farmMatCache = new Map();
+    function farmMat(color) {
+        const key = String(color);
+        if (!farmMatCache.has(key)) farmMatCache.set(key, flat(color));
+        return farmMatCache.get(key);
+    }
+    function farmSeedCode(cropCode) {
+        try { return seedCodeForCrop(cropCode) || `seed_${cropCode}`; }
+        catch { return `seed_${cropCode}`; }
+    }
+    function farmCropCodeOf(code) {
+        if (!code) return null;
+        if (SHOP[code]?.cropCode) return SHOP[code].cropCode;
+        try { return cropCodeFromSeedCode(code) || null; } catch { return null; }
+    }
+    function farmCropDef(cropOrCode) {
+        if (cropOrCode && typeof cropOrCode === "object") {
+            const code = cropOrCode.crop_code || cropOrCode.code || cropOrCode.id;
+            return FARM_CROP_BY_CODE?.[code] || cropOrCode;
+        }
+        return FARM_CROP_BY_CODE?.[cropOrCode] || { code: cropOrCode };
+    }
+    function normalizeCropStage(stage) {
+        const out = { index: 0, ripe: false, scaleCells: null };
+        if (stage == null) return out;
+        if (typeof stage === "object") {
+            out.ripe = !!stage.ripe;
+            if (Number.isFinite(stage.scaleCells)) out.scaleCells = stage.scaleCells;
+            const inner = normalizeCropStage(stage.stage);
+            out.index = inner.index;
+            if (out.ripe || (Number.isFinite(stage.progress) && stage.progress >= 1)) out.index = 4;
+            out.ripe = out.ripe || out.index >= 4;
+            return out;
+        }
+        if (typeof stage === "number" && Number.isFinite(stage)) {
+            out.index = Math.max(0, Math.min(4, Math.round(stage)));
+            out.ripe = out.index >= 4;
+            return out;
+        }
+        const name = String(stage).toLowerCase();
+        out.index =
+            /ripe|mature|ready|harvest/.test(name) ? 4
+            : /fruit|flower|bud/.test(name) ? 3
+            : /sprout|seedling|germin/.test(name) ? 1
+            : /seed|sown|planted/.test(name) ? 0
+            : 2; // growing / plant / young / vegetative / unknown label
+        out.ripe = out.index >= 4;
+        return out;
+    }
+    // Distinct form + fruit colour/shape per crop. farm.js definitions may
+    // carry form/kind/type and colour fields; the code table below is the
+    // fallback so every crop still reads differently in the garden.
+    const FARM_VISUALS = {
+        apple: ["tree", 0xe83a3a], orange: ["tree", 0xf28c28], lemon: ["tree", 0xf7d038],
+        peach: ["tree", 0xffa07a], pear: ["tree", 0xb7d94e], cherry: ["tree", 0xc2183a],
+        mango: ["tree", 0xffb03a], banana: ["tree", 0xf7d038], coconut: ["tree", 0x8a5a2b],
+        plum: ["tree", 0x7a3fa0], avocado: ["tree", 0x4d9b4d], fig: ["tree", 0x6b3a7a],
+        olive: ["tree", 0x7a9a3d], kiwi: ["vine", 0x8a6b3a], grape: ["vine", 0x7a3fa0],
+        strawberry: ["bush", 0xe83a5a], blueberry: ["bush", 0x3a5fc2], raspberry: ["bush", 0xd92b6b],
+        blackberry: ["bush", 0x3a2a4a], tomato: ["bush", 0xe83a3a], pepper: ["bush", 0xe85a2a],
+        eggplant: ["bush", 0x6b2a8a], cucumber: ["vine", 0x3da653], pea: ["vine", 0x6fc24e],
+        peas: ["vine", 0x6fc24e], bean: ["vine", 0x4d9b4d], beans: ["vine", 0x4d9b4d],
+        pumpkin: ["ground", 0xf07d1e], watermelon: ["ground", 0x2f9e4d], melon: ["ground", 0xf2d38a],
+        carrot: ["ground", 0xf07d1e], potato: ["ground", 0xc9a06b], onion: ["ground", 0xb06cc2],
+        garlic: ["ground", 0xf5ecd7], pineapple: ["ground", 0xf2b83a], corn: ["stalk", 0xf7c93a],
+        wheat: ["stalk", 0xe8c25a], rice: ["stalk", 0xe8d38a], sunflower: ["stalk", 0xffc93c],
+        cabbage: ["leafy", 0x7cc24a], lettuce: ["leafy", 0x9be15d], broccoli: ["leafy", 0x2f8a4d],
+        cauliflower: ["leafy", 0xf5f0dc], spinach: ["leafy", 0x2f9e6b], kale: ["leafy", 0x3a7a5a],
+        coffee: ["bush", 0xc2183a], cocoa: ["tree", 0xf07d1e], mushroom: ["ground", 0xe85a5a],
+    };
+    const FARM_CLUSTER = new Set(["cherry", "grape", "blueberry", "raspberry", "blackberry", "banana", "coffee", "pea", "peas"]);
+    const FARM_ELONGATED = new Set(["banana", "eggplant", "cucumber", "carrot", "corn", "wheat", "rice", "cocoa", "watermelon", "melon"]);
+    function cropVisual(def) {
+        const code = String(def?.code || def?.crop_code || def?.id || "").toLowerCase();
+        const known = FARM_VISUALS[code];
+        let form = String(def?.form || def?.kind || def?.type || def?.shape || def?.growthForm || "").toLowerCase();
+        if (/tree|orchard/.test(form)) form = "tree";
+        else if (/vine|climb/.test(form)) form = "vine";
+        else if (/bush|shrub|berry/.test(form)) form = "bush";
+        else if (/ground|root|melon|gourd/.test(form)) form = "ground";
+        else if (/stalk|tall|grain/.test(form)) form = "stalk";
+        else if (/leaf/.test(form)) form = "leafy";
+        else form = known?.[0] || "bush";
+        if (code === "corn" || code === "sunflower") form = "stalk";
+        const hash = [...code].reduce((sum, ch) => sum + ch.charCodeAt(0) * 31, 7);
+        const palette = [0xe83a5a, 0xf28c28, 0xf7c93a, 0x7a3fa0, 0x3a8fc2, 0xe85a8a];
+        return {
+            code,
+            form,
+            fruit: def?.fruitColor || def?.fruitColour || def?.color || def?.colour || known?.[1] || palette[hash % palette.length],
+            leaf: def?.leafColor || def?.leafColour || 0x35a84b,
+            leafDk: def?.leafDarkColor || 0x248a3d,
+            emoji: def?.emoji || def?.icon || SHOP[farmSeedCode(code)]?.icon || "✨",
+            cluster: FARM_CLUSTER.has(code) || /cluster|bunch/.test(String(def?.fruitShape || "")),
+            elongated: FARM_ELONGATED.has(code) || /long|elongat|pod|oval|ear/.test(String(def?.fruitShape || "")),
+        };
+    }
+    function buildFarmCrop(cropDef, stage) {
+        const def = farmCropDef(cropDef);
+        const vis = cropVisual(def);
+        const st = normalizeCropStage(stage);
+        const fpRaw = def?.footprint ?? SHOP[farmSeedCode(vis.code)]?.footprint ?? 1;
+        const fp = Array.isArray(fpRaw) ? fpRaw : [fpRaw, fpRaw]; // farm.js: side length
+        const [fw, fd] = [Math.max(1, fp[0] || 1), Math.max(1, fp[1] || 1)];
+        const g = new THREE.Group();
+        // Reserved soil patch over the whole final footprint (subtle), with
+        // furrows; it shows from planting so the reserved cells read clearly.
+        const soil = bbox(g, fw * 0.92, 0.07, fd * 0.92, 0, 0.035, 0, farmMat(0x9a6b43));
+        soil.receiveShadow = true;
+        const furrows = fw * fd > 1 ? 2 : 1;
+        for (let i = 0; i < furrows; i++)
+            bbox(g, fw * 0.8, 0.025, 0.09, 0, 0.075, (i - (furrows - 1) / 2) * fd * 0.34, farmMat(0x7d5433));
+        const leafMat = farmMat(vis.leaf), leafDkMat = farmMat(vis.leafDk);
+        const fruitMat = farmMat(vis.fruit);
+        if (st.index === 0) {
+            // Seed mound in the anchor cell, whatever the final footprint.
+            bball(g, 0.3, 0.13, 0.3, 0, 0.08, 0, farmMat(0x7d5433));
+            bball(g, 0.055, 0.04, 0.055, -0.08, 0.19, 0.05, PAL.cream);
+            bball(g, 0.055, 0.04, 0.055, 0.09, 0.19, -0.04, PAL.cream);
+            return g;
+        }
+        const inner = new THREE.Group();
+        g.add(inner);
+        // scaleCells (farm.js) is the plant's visual size in cells; without
+        // it, grow toward the smaller footprint dimension by stage.
+        const grown = Math.min(fw, fd) * [0.5, 0.62, 0.85, 0.95, 1][st.index];
+        // Unit plant is ~0.9 cells wide / up to ~1.4 tall, so 0.62x
+        // scaleCells keeps a ripe 4x4 tree grand without dwarfing the
+        // cottage; the soil patch still shows the full reserved area.
+        const s = Math.max(0.35, Math.min(2.5, (st.scaleCells || grown) * 0.62));
+        inner.scale.setScalar(s);
+        const fruitCount = st.index >= 4 ? 8 : st.index === 3 ? 4 : 0;
+        const fruitSize = st.index >= 4 ? 1 : 0.62;
+        const addFruit = (positions, r) => {
+            positions.slice(0, fruitCount).forEach(([x, y, z]) => {
+                if (vis.cluster) {
+                    for (const [dx, dy, dz] of [[0, 0, 0], [r * 0.9, -r * 0.7, r * 0.4], [-r * 0.8, -r * 0.8, -r * 0.3]])
+                        bball(inner, r * 0.72, r * 0.72, r * 0.72, x + dx, y + dy, z + dz, fruitMat);
+                } else if (vis.elongated) {
+                    const f = bball(inner, r * 0.62, r * 1.5, r * 0.62, x, y, z, fruitMat);
+                    f.rotation.z = 0.35;
+                } else bball(inner, r, r * 0.92, r, x, y, z, fruitMat);
+            });
+        };
+        let topY = 0.75;
+        if (st.index === 1) {
+            bcyl(inner, 0.035, 0.3, 0, 0.2, 0, leafDkMat, "y", false, true);
+            const l1 = bball(inner, 0.17, 0.05, 0.09, -0.13, 0.38, 0, leafMat); l1.rotation.z = 0.55;
+            const l2 = bball(inner, 0.17, 0.05, 0.09, 0.13, 0.42, 0, leafDkMat); l2.rotation.z = -0.55;
+            bball(inner, 0.07, 0.09, 0.07, 0, 0.42, 0, leafMat);
+            topY = 0.55;
+        } else if (vis.form === "tree") {
+            bcyl(inner, 0.09, 0.58, 0, 0.32, 0, PAL.trunk, "y", false, true);
+            tube(inner, 0, 0.5, 0, -0.24, 0.78, 0.08, 0.04, PAL.trunk);
+            tube(inner, 0, 0.55, 0, 0.25, 0.82, -0.06, 0.04, PAL.trunk);
+            bball(inner, 0.44, 0.4, 0.44, 0, 0.98, 0, leafMat);
+            bball(inner, 0.31, 0.28, 0.31, -0.3, 0.82, 0.12, leafDkMat);
+            bball(inner, 0.29, 0.27, 0.29, 0.31, 0.86, -0.1, leafMat);
+            addFruit([[-0.32, 0.88, 0.3], [0.3, 0.95, 0.28], [0, 1.14, 0.34], [-0.44, 1.04, 0],
+                [0.44, 1.06, -0.04], [-0.18, 0.76, -0.36], [0.24, 0.8, -0.34], [0.02, 0.9, 0.46]],
+                0.085 * fruitSize);
+            topY = 1.42;
+        } else if (vis.form === "ground") {
+            for (const [x, z, m] of [[-0.3, 0.18, leafMat], [0.3, 0.22, leafDkMat], [-0.24, -0.26, leafDkMat], [0.28, -0.24, leafMat]]) {
+                const leaf = bball(inner, 0.26, 0.09, 0.2, x, 0.14, z, m);
+                leaf.rotation.y = x * 2;
+            }
+            const big = st.index >= 4 ? 0.21 : 0.13;
+            const spots = [[-0.26, 0.2, 0.24], [0.3, 0.18, -0.1], [0.02, 0.17, 0.4]];
+            spots.slice(0, st.index >= 4 ? 3 : st.index === 3 ? 2 : 0).forEach(([x, y, z]) => {
+                if (vis.elongated) bball(inner, big * 1.35, big * 0.85, big * 0.9, x, y, z, fruitMat);
+                else bball(inner, big, big * 0.85, big, x, y, z, fruitMat);
+                bcyl(inner, 0.03, 0.1, x, y + big * 0.85, z, leafDkMat);
+            });
+            topY = 0.55;
+        } else if (vis.form === "stalk") {
+            bcyl(inner, 0.04, 0.95, 0, 0.52, 0, leafDkMat, "y", false, true);
+            for (const [x, y, rz] of [[-0.2, 0.42, 0.8], [0.2, 0.58, -0.8], [-0.18, 0.72, 0.7]]) {
+                const leaf = bball(inner, 0.24, 0.045, 0.08, x, y, 0, leafMat);
+                leaf.rotation.z = rz;
+            }
+            if (vis.code === "sunflower") {
+                if (st.index >= 3) {
+                    bcyl(inner, 0.17, 0.06, 0, 1.08, 0.05, farmMat(0x8a5a2b), "z");
+                    for (let i = 0; i < 6; i++) {
+                        const a = (i / 6) * Math.PI * 2;
+                        bball(inner, 0.09, 0.05, 0.03, Math.cos(a) * 0.22, 1.08 + Math.sin(a) * 0.22, 0.03, fruitMat);
+                    }
+                } else bball(inner, 0.13, 0.13, 0.13, 0, 1.04, 0, leafMat);
+            } else if (st.index >= 3) {
+                // Corn cob / wheat head: elongated grains up the stalk top.
+                const n = st.index >= 4 ? 5 : 3;
+                for (let i = 0; i < n; i++)
+                    bball(inner, 0.055, 0.13 * fruitSize + 0.04, 0.055,
+                        (i % 2 ? 0.09 : -0.09) * (i > 0 ? 1 : 0), 0.82 + i * 0.13, 0.06, fruitMat);
+            } else bball(inner, 0.11, 0.16, 0.11, 0, 1.02, 0, leafMat);
+            topY = 1.35;
+        } else if (vis.form === "leafy") {
+            for (let i = 0; i < 5; i++) {
+                const a = (i / 5) * Math.PI * 2;
+                const leaf = bball(inner, 0.24, 0.1, 0.17, Math.cos(a) * 0.24, 0.16, Math.sin(a) * 0.24,
+                    i % 2 ? leafDkMat : leafMat);
+                leaf.rotation.y = -a;
+            }
+            bball(inner, 0.24, 0.2, 0.24, 0, st.index >= 3 ? 0.3 : 0.24, 0,
+                st.index >= 3 ? fruitMat : leafMat);
+            topY = 0.62;
+        } else {
+            // Bush / vine: leafy mound on short stems, fruit dotted over it.
+            tube(inner, 0, 0.05, 0, -0.16, 0.34, 0.06, 0.032, leafDkMat);
+            tube(inner, 0, 0.05, 0, 0.17, 0.36, -0.05, 0.032, leafDkMat);
+            bball(inner, 0.38, 0.3, 0.38, 0, 0.48, 0, leafMat);
+            bball(inner, 0.27, 0.22, 0.27, -0.28, 0.38, 0.14, leafDkMat);
+            bball(inner, 0.26, 0.21, 0.26, 0.29, 0.4, -0.1, leafMat);
+            bball(inner, 0.24, 0.2, 0.24, 0.02, 0.68, 0.08, leafDkMat);
+            addFruit([[-0.3, 0.46, 0.3], [0.3, 0.5, 0.26], [0, 0.72, 0.3], [-0.42, 0.38, 0.02],
+                [0.43, 0.42, -0.02], [-0.16, 0.34, -0.34], [0.2, 0.36, -0.32], [0.04, 0.52, 0.42]],
+                0.075 * fruitSize);
+            topY = 0.95;
+        }
+        if (st.ripe) {
+            // Golden ring + bouncing emoji badge: "ready to harvest".
+            btorus(g, 0.44 * s, 0.035, 0, 0.1, 0, PAL.goldRing);
+            const badge = makeSprite(vis.emoji, 0.46);
+            badge.position.set(0, topY * s + 0.38, 0);
+            badge.userData.farmBadge = true;
+            g.add(badge);
+        }
+        return g;
+    }
+    // Big distinct cargo plane (not a private jet): bulbous fuselage, high
+    // wing, two big engines, rear cargo ramp with crates. Faces +x, gear
+    // bottoms on local y=0; parked heading follows the runway axis.
+    function buildCargoPlane() {
+        const g = new THREE.Group();
+        const bodyMat = farmMat(0xeef3f6), stripeMat = farmMat(0x0e8a7a);
+        const wingMat = farmMat(0xb9c9d6), crateMat = farmMat(0xf28c28);
+        bcyl(g, 0.21, 0.95, 0, 0.4, 0, bodyMat, "x", false, true); // fuselage
+        bball(g, 0.3, 0.21, 0.21, 0.5, 0.4, 0, bodyMat); // blunt nose
+        const tail = bball(g, 0.3, 0.18, 0.19, -0.52, 0.48, 0, bodyMat); // upswept rear
+        tail.rotation.z = -0.28;
+        bball(g, 0.11, 0.08, 0.14, 0.56, 0.52, 0, PAL.buildingDark); // cockpit
+        for (const sgn of [1, -1]) {
+            bbox(g, 0.9, 0.08, 0.02, -0.02, 0.36, 0.205 * sgn, stripeMat); // cheatline
+            bcyl(g, 0.09, 0.34, 0.08, 0.42, 0.42 * sgn, bodyMat, "x", false, true); // engine
+            bcyl(g, 0.072, 0.02, 0.26, 0.42, 0.42 * sgn, PAL.eyeDark, "x"); // intake
+            const winglet = bbox(g, 0.2, 0.16, 0.03, -0.08, 0.66, 0.8 * sgn, stripeMat);
+            winglet.rotation.x = 0.25 * sgn;
+        }
+        bbox(g, 0.46, 0.055, 1.62, -0.02, 0.6, 0, wingMat); // high wing
+        const fin = bbox(g, 0.36, 0.46, 0.05, -0.56, 0.78, 0, stripeMat);
+        fin.rotation.z = 0.3;
+        bbox(g, 0.3, 0.045, 0.78, -0.6, 0.62, 0, wingMat); // stabilizer
+        const ramp = bbox(g, 0.42, 0.04, 0.3, -0.78, 0.22, 0, wingMat); // rear ramp
+        ramp.rotation.z = 0.5;
+        bbox(g, 0.24, 0.24, 0.24, -0.62, 0.34, 0, crateMat); // crate in the hold
+        bbox(g, 0.17, 0.17, 0.17, -0.6, 0.55, 0.02, farmMat(0x3a8fc2));
+        bcyl(g, 0.02, 0.2, 0.48, 0.1, 0, PAL.pole);
+        bcyl(g, 0.065, 0.05, 0.48, 0.065, 0, PAL.tyre, "z");
+        for (const sz of [0.16, -0.16]) {
+            bcyl(g, 0.025, 0.24, -0.08, 0.12, sz, PAL.pole);
+            bcyl(g, 0.085, 0.06, -0.08, 0.085, sz, PAL.tyre, "z");
+        }
+        g.rotation.order = "YZX";
+        g.scale.setScalar(1.35);
         return g;
     }
     // ── Phase 2 buildings: chunky soft pastel (concept-art style) ─────────────
@@ -3570,6 +3862,30 @@ export function createGarden(canvas, opts = {}) {
     // col/grid_row in garden_items, so nothing jumps around between visits.
     const plantsModel = new Map(); // wordId → { col, row, level, due }
     let placedItems = (opts.placed || []).map((p) => ({ ...p })); // { id, code, col, row, rotation }
+    // Farm crops are NOT placed items: they never enter placedItems, the
+    // layout snapshot, or undo. They reserve their final footprint as
+    // occupant "farm" in computeCells from planting until harvest.
+    let farmCrops = (opts.farmCrops || []).filter(Boolean).map((c) => ({ ...c }));
+    const isCargoPlane = (code) => code === "cargoplane" || !!SHOP[code]?.cargoPlane;
+    const isFarmSeed = (code) => !!SHOP[code]?.farmSeed || !!farmCropCodeOf(code);
+    const farmCropCode = (crop) =>
+        crop?.crop_code || farmCropCodeOf(crop?.code) || crop?.code || null;
+    const farmCropRow = (crop) => crop?.grid_row ?? crop?.row;
+    const farmCropLive = (crop) =>
+        !!crop && !crop.harvested_at && crop.col != null && farmCropRow(crop) != null;
+    function farmCellsFor(cropCode, col, row) {
+        try {
+            const cells = farmFootprintCells(cropCode, col, row);
+            if (cells?.length) return cells;
+        } catch { /* fall through to the shop footprint */ }
+        return footprintCells(farmSeedCode(cropCode), col, row);
+    }
+    const farmCellsForCrop = (crop) => farmCellsFor(farmCropCode(crop), crop.col, farmCropRow(crop));
+    function farmStageFor(crop) {
+        try {
+            return cropStage(farmCropCode(crop), crop.planted_at, Date.now()) || { stage: "seed" };
+        } catch { return { stage: "seed" }; }
+    }
     const isStructure = (code) => STRUCTURE_CODES.includes(code);
     const isBuilding = (code) => BUILDING_CODES.has(code);
     const isSquishy = (code) => !!SHOP[code]?.squishy;
@@ -3779,12 +4095,26 @@ export function createGarden(canvas, opts = {}) {
             if (it === skipRef || it.id === skipRef) continue;
             if (it.col == null || it.row == null) continue;
             const info = SHOP[it.code];
-            if (info?.vehicle) set(it.col, it.row, { occupant: "vehicle", code: it.code, ref: it.id });
+            if (info?.vehicle && !isCargoPlane(it.code))
+                set(it.col, it.row, { occupant: "vehicle", code: it.code, ref: it.id });
         }
         for (const [wid, p] of plantsModel) {
             if (wid === skipRef) continue;
             if (p.col == null || p.row == null) continue;
             set(p.col, p.row, { occupant: "plant", ref: wid });
+        }
+        // Cargo plane: parked occupant on its runway cell (blocks other
+        // placement, selectable/movable in Arrange, never routed).
+        for (const it of placedItems) {
+            if (it === skipRef || it.id === skipRef) continue;
+            if (it.col == null || it.row == null || !isCargoPlane(it.code)) continue;
+            set(it.col, it.row, { occupant: "cargo", code: it.code, ref: it.id });
+        }
+        // Farm crops reserve the whole final footprint from day one.
+        for (const crop of farmCrops) {
+            if (!farmCropLive(crop)) continue;
+            for (const spot of farmCellsForCrop(crop))
+                set(spot.col, spot.row, { occupant: "farm", code: farmCropCode(crop), ref: crop.id });
         }
         return cells;
     }
@@ -3947,6 +4277,9 @@ export function createGarden(canvas, opts = {}) {
                     all.push([spot.col, spot.row]);
             } else all.push([it.col, it.row]);
         }
+        for (const crop of farmCrops)
+            if (farmCropLive(crop))
+                for (const spot of farmCellsForCrop(crop)) all.push([spot.col, spot.row]);
         if (!all.length) {
             B = { minC: 0, maxC: 0, minR: 0, maxR: 0 };
         } else {
@@ -4026,6 +4359,12 @@ export function createGarden(canvas, opts = {}) {
     scene.add(props);
     let holidayLayer = new THREE.Group(); // seasonal decor, rebuilt with layout
     scene.add(holidayLayer);
+    let farmLayer = new THREE.Group(); // farm crops (own layer: not placed items)
+    scene.add(farmLayer);
+    const farmGroups = new Map(); // crop id -> group in farmLayer
+    let farmBadges = []; // ripe badge sprites { sprite, baseY, phase }
+    let farmStageSig = ""; // stage signature, for the slow growth re-check
+    let cargoFlight = null; // sale animation state (see flyCargoPlane)
     let holidayAnim = []; // { obj, phase, kind: "bob"|"spin"|"twinkle", baseY }
     let plantSprites = []; // plant: { group, baseY, phase, wordId, due, pop?, dropEntry? } | drop: { sprite, baseY, phase, drop:true }
     let vehicleSprites = []; // { group, id, code, phase } — 3D voxel models
@@ -5581,6 +5920,16 @@ export function createGarden(canvas, opts = {}) {
     }
     function buildOneItem(it) {
         const info = SHOP[it.code];
+        if (isCargoPlane(it.code)) {
+            // Parked on its runway cell, heading along the runway axis
+            // (stored rotation is a manual offset from that heading).
+            const g = buildCargoPlane();
+            const axis = runwayInfo(it.col, it.row, currentCells).axis;
+            g.position.set(worldX(it.col), TOP + 0.14, worldZ(it.row));
+            g.rotation.y = (axis === "z" ? -Math.PI / 2 : 0) + Number(it.rotation || 0) * (Math.PI / 2);
+            addItemGroup(it, g);
+            return g;
+        }
         if (info?.vehicle) {
             reconcileVehicle(it);
             const g = buildVehicleModel(it);
@@ -5715,7 +6064,7 @@ export function createGarden(canvas, opts = {}) {
         const liveSquishyIds = new Set();
         for (const it of placedItems) {
             if (it.col == null) continue;
-            if (SHOP[it.code]?.vehicle) liveIds.add(it.id);
+            if (SHOP[it.code]?.vehicle && !isCargoPlane(it.code)) liveIds.add(it.id);
             if (isSquishy(it.code)) liveSquishyIds.add(it.id);
             if (isAnimal(it.code)) {
                 addWalker(it.code, it);
@@ -5738,6 +6087,7 @@ export function createGarden(canvas, opts = {}) {
         buildGround();
         buildPlants(true);
         buildItems();
+        buildFarmCrops();
         buildHoliday();
         if (!userChangedView) {
             dist = defaultViewDistance();
@@ -5817,7 +6167,7 @@ export function createGarden(canvas, opts = {}) {
         // vehicle itself already reconciled inside buildOneItem).
         if (plan.vehicleNetworks === null || plan.vehicleNetworks.length)
             for (const it of placedItems)
-                if (it !== changedItem && it.col != null && SHOP[it.code]?.vehicle &&
+                if (it !== changedItem && it.col != null && SHOP[it.code]?.vehicle && !isCargoPlane(it.code) &&
                     (plan.vehicleNetworks === null || plan.vehicleNetworks.includes(vehicleSurface(it.code))))
                     reconcileVehicle(it);
         // Holiday decor rebuilds only when its inputs changed: field bounds
@@ -5832,7 +6182,8 @@ export function createGarden(canvas, opts = {}) {
                 if (
                     it !== changedItem &&
                     it.col != null &&
-                    (isStation(it.code) || isTerminal(it.code) || it.code === "mountain")
+                    (isStation(it.code) || isTerminal(it.code) || it.code === "mountain" ||
+                        (isCargoPlane(it.code) && info?.surface === "runway"))
                 ) {
                     removeItemGroup(it.id);
                     const g = buildOneItem(it);
@@ -5844,6 +6195,203 @@ export function createGarden(canvas, opts = {}) {
         renderer.shadowMap.needsUpdate = true;
     }
 
+
+    // ── Farm crops: layer build, controller API, cargo sale flight ─────────
+    function buildFarmCrops() {
+        disposeGroup(farmLayer);
+        farmLayer = new THREE.Group();
+        scene.add(farmLayer);
+        farmGroups.clear();
+        farmBadges = [];
+        const sig = [];
+        for (const crop of farmCrops) {
+            if (!farmCropLive(crop)) continue;
+            const stage = farmStageFor(crop);
+            const st = normalizeCropStage(stage);
+            sig.push(`${crop.id}:${st.index}:${Math.round((stage.scaleCells || 0) * 4)}`);
+            const g = buildFarmCrop(farmCropDef(farmCropCode(crop)), stage);
+            const cells = farmCellsForCrop(crop);
+            const colsAt = cells.map((c) => c.col), rowsAt = cells.map((c) => c.row);
+            const centreCol = (Math.min(...colsAt) + Math.max(...colsAt)) / 2;
+            const centreRow = (Math.min(...rowsAt) + Math.max(...rowsAt)) / 2;
+            g.position.set(worldX(centreCol), TOP, worldZ(centreRow));
+            g.userData = { ...g.userData, farmCropId: crop.id, crop };
+            g.traverse((o) => {
+                if (o.isMesh && !o.material?.transparent) {
+                    o.castShadow = true;
+                    o.receiveShadow = true;
+                }
+                if (o.userData?.farmBadge)
+                    farmBadges.push({ sprite: o, baseY: o.position.y, phase: crop.col * 0.7 + farmCropRow(crop) * 1.3 });
+            });
+            farmLayer.add(g);
+            farmGroups.set(crop.id, g);
+        }
+        farmStageSig = sig.join("|");
+        renderer.shadowMap.needsUpdate = true;
+    }
+    // Re-sync cells/ground/holiday after the crop list changes: occupancy
+    // drives grass-decor + holiday avoidance, bounds may grow/shrink.
+    function refreshFarmScene() {
+        const prevB = { ...B };
+        computeBounds(true); // keep world origin: no camera jump
+        const boundsChanged =
+            prevB.minC !== B.minC || prevB.maxC !== B.maxC || prevB.minR !== B.minR || prevB.maxR !== B.maxR;
+        currentCells = computeCells();
+        const rehomed = rehomeBlockedAnimals(currentCells);
+        if (rehomed.length) {
+            for (const it of rehomed) {
+                const w = walkers.find((wk) => wk.isAnimal && wk.id === it.id);
+                if (w) { w.home = { c: it.col, r: it.row }; w.region = null; }
+            }
+            computeBounds(true);
+            currentCells = computeCells();
+        }
+        if (boundsChanged) applyQuality();
+        buildGround();
+        buildFarmCrops();
+        buildHoliday();
+        renderer.shadowMap.needsUpdate = true;
+    }
+    function addFarmCrop(crop) {
+        if (!crop) return null;
+        const copy = { ...crop };
+        const idx = farmCrops.findIndex((c) => String(c.id) === String(copy.id));
+        if (idx >= 0) farmCrops[idx] = copy;
+        else farmCrops.push(copy);
+        refreshFarmScene();
+        return copy;
+    }
+    function removeFarmCrop(id) {
+        const cropId = id && typeof id === "object" ? id.id : id;
+        const before = farmCrops.length;
+        farmCrops = farmCrops.filter((c) => String(c.id) !== String(cropId));
+        if (farmCrops.length === before) return false;
+        refreshFarmScene();
+        return true;
+    }
+    function refreshFarmCrops(crops) {
+        const byId = new Map();
+        for (const crop of crops || []) if (crop) byId.set(String(crop.id), { ...crop });
+        farmCrops = [...byId.values()];
+        refreshFarmScene();
+        return farmCrops.length;
+    }
+    // Sale flight: the owned plane (parked group hidden) or a rented
+    // temporary plane takes off from the runway (or field edge when there
+    // is no runway), climbs across the sky, and returns to its parking
+    // cell if owned / leaves for good if rented. Resolves when done.
+    // Runs in tick() even while Arrange/shop freeze ambient animation.
+    function flyCargoPlane(opts = {}) {
+        if (cargoFlight) return cargoFlight.promise;
+        const owned = !!opts?.owned;
+        const parked = owned
+            ? placedItems.find((it) => isCargoPlane(it.code) && it.col != null && it.row != null)
+            : null;
+        const parkedGroup = parked ? itemGroups.get(parked.id) : null;
+        let start, heading;
+        if (parked) {
+            start = new THREE.Vector3(worldX(parked.col), TOP + 0.14, worldZ(parked.row));
+            const axis = runwayInfo(parked.col, parked.row, currentCells).axis;
+            heading = axis === "z" ? { hx: 0, hz: 1 } : { hx: 1, hz: 0 };
+            const turn = ((Number(parked.rotation || 0) % 4) + 4) % 4;
+            for (let i = 0; i < turn; i++) heading = { hx: heading.hz, hz: -heading.hx };
+        } else {
+            // Rented (or owned but not placed): a runway cell with no
+            // occupant, nearest the field centre; else the west edge.
+            let best = null;
+            for (const [key, cell] of currentCells) {
+                if (cell.surface !== "runway" || cell.occupant) continue;
+                const [c, r] = key.split(":").map(Number);
+                const dist = Math.abs(c - (B.minC + B.maxC) / 2) + Math.abs(r - (B.minR + B.maxR) / 2);
+                if (!best || dist < best.dist) best = { c, r, dist };
+            }
+            if (best) {
+                const info = runwayInfo(best.c, best.r, currentCells);
+                const dir = info.index * 2 < info.len - 1 ? 1 : -1; // toward the far end
+                heading = info.axis === "z" ? { hx: 0, hz: dir } : { hx: dir, hz: 0 };
+                start = new THREE.Vector3(worldX(best.c), TOP + 0.14, worldZ(best.r));
+            } else {
+                heading = { hx: 1, hz: 0 };
+                start = new THREE.Vector3(
+                    worldX(B.minC - PAD) - 2, TOP + 3.2, worldZ((B.minR + B.maxR) / 2));
+            }
+        }
+        const h = new THREE.Vector3(heading.hx, 0, heading.hz);
+        const side = new THREE.Vector3(-heading.hz, 0, heading.hx);
+        const span = Math.max(cols, rows);
+        const cruiseY = TOP + 5.5 + Math.min(3, span * 0.08);
+        const centre = new THREE.Vector3(0, cruiseY, 0);
+        const at = (along, sideways, y) =>
+            start.clone().addScaledVector(h, along).addScaledVector(side, sideways).setY(y);
+        const points = owned
+            ? [
+                start.clone(),
+                at(2.4, 0, start.y + 0.25),
+                at(6, span * 0.08, cruiseY * 0.72),
+                centre.clone().addScaledVector(side, span * 0.3),
+                centre.clone().addScaledVector(h, -span * 0.34).addScaledVector(side, span * 0.18),
+                at(-7, span * 0.06, cruiseY * 0.6),
+                at(-2.6, 0, start.y + 0.8),
+                start.clone(),
+            ]
+            : [
+                start.clone(),
+                at(2.6, 0, start.y + 0.3),
+                at(6.5, span * 0.06, cruiseY * 0.75),
+                at(span * 0.7 + 8, span * 0.12, cruiseY),
+                at(span + 18, span * 0.16, cruiseY + 2),
+            ];
+        const group = buildCargoPlane();
+        group.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+        group.position.copy(start);
+        scene.add(group);
+        if (parkedGroup) parkedGroup.visible = false;
+        const duration = reducedMotion ? 900 : owned ? 4600 : 3400;
+        let resolveFlight;
+        const promise = new Promise((resolve) => { resolveFlight = resolve; });
+        cargoFlight = {
+            group,
+            parkedGroup,
+            owned,
+            curve: new THREE.CatmullRomCurve3(points, false, "catmullrom", 0.35),
+            startAt: performance.now(),
+            duration,
+            promise,
+            resolve: resolveFlight,
+            // Safety: resolve even if the tab is hidden / canvas offscreen
+            // and tick() never runs the animation to completion.
+            timer: setTimeout(() => finishCargoFlight(), duration + 1500),
+        };
+        renderer.shadowMap.needsUpdate = true;
+        return promise;
+    }
+    function finishCargoFlight() {
+        const flight = cargoFlight;
+        if (!flight) return;
+        cargoFlight = null;
+        clearTimeout(flight.timer);
+        disposeOne(flight.group);
+        if (flight.parkedGroup) flight.parkedGroup.visible = true;
+        renderer.shadowMap.needsUpdate = true;
+        flight.resolve();
+    }
+    function updateCargoFlight() {
+        const flight = cargoFlight;
+        if (!flight) return;
+        const t = (performance.now() - flight.startAt) / flight.duration;
+        if (t >= 1) { finishCargoFlight(); return; }
+        const u = t * t * (3 - 2 * t); // gentle roll-out / landing
+        const pos = flight.curve.getPointAt(u);
+        const tan = flight.curve.getTangentAt(u);
+        flight.group.position.copy(pos);
+        flight.group.rotation.set(
+            Math.sin(u * Math.PI * (flight.owned ? 2 : 1)) * 0.16,
+            Math.atan2(-tan.z, tan.x),
+            Math.max(-0.45, Math.min(0.45, Math.atan2(tan.y, Math.hypot(tan.x, tan.z)))),
+        );
+        renderer.shadowMap.needsUpdate = true;
+    }
     // ── Re-grow / water a plant (plants layer only, never a full rebuild) ────
     function growPlant(wordId, level) {
         const p = plantsModel.get(wordId);
@@ -5909,6 +6457,34 @@ export function createGarden(canvas, opts = {}) {
     function validPlacement(kind, c, r, skipRef, code = null, rotation = 0, cachedCells = null) {
         const cells = cachedCells || (skipRef == null ? currentCells : computeCells(skipRef));
         const cell = cells.get(cellKey(c, r));
+        if (kind === "farm") {
+            const cropCode = farmCropCodeOf(code) || code;
+            const spots = farmCellsFor(cropCode, c, r);
+            const side = Math.round(Math.sqrt(spots.length)) || 1;
+            for (const spot of spots) {
+                const target = cells.get(cellKey(spot.col, spot.row));
+                if (!target) continue;
+                if (
+                    target.occupant ||
+                    target.crosswalk ||
+                    target.bridgeSurface ||
+                    target.monorailSurface ||
+                    (target.surface && target.surface !== "grass")
+                )
+                    return {
+                        ok: false,
+                        reason: `That crop needs ${side}×${side} clear grass blocks to grow.`,
+                    };
+            }
+            return { ok: true };
+        }
+        if (kind === "cargo") {
+            if (cell?.surface !== "runway")
+                return { ok: false, reason: "The cargo plane rests on a runway block. Build a runway first." };
+            if (cell.occupant || cell.crosswalk || cell.bridgeSurface || cell.monorailSurface)
+                return { ok: false, reason: "That runway block already has something on it." };
+            return { ok: true };
+        }
         if (kind === "roundabout") {
             for (let dc = -1; dc <= 1; dc++) {
                 for (let dr = -1; dr <= 1; dr++) {
@@ -6174,6 +6750,8 @@ export function createGarden(canvas, opts = {}) {
     }
     function kindOf(code) {
         const info = SHOP[code];
+        if (isFarmSeed(code)) return "farm";
+        if (isCargoPlane(code)) return "cargo";
         if (code === "pedestrian") return "pedestrian";
         if (info?.animal) return "animal";
         if (isSquishy(code)) return "squishy";
@@ -6274,7 +6852,9 @@ export function createGarden(canvas, opts = {}) {
                     r = cur.r + dr;
                 if (c < minC || c > maxC || r < minR || r > maxR) continue;
                 const k = cellKey(c, r);
-                if (seen.has(k) || currentCells.get(k)?.surface === "fence") continue;
+                const cellAt = currentCells.get(k);
+                if (seen.has(k) || cellAt?.surface === "fence" ||
+                    cellAt?.occupant === "farm" || cellAt?.occupant === "cargo") continue;
                 seen.add(k);
                 q.push({ c, r });
             }
@@ -6833,10 +7413,22 @@ export function createGarden(canvas, opts = {}) {
             const tall = isBuilding(it.code) || isStructure(it.code) || isAttraction(it.code) ||
                 isStation(it.code) || isTower(it.code) || isTerminal(it.code);
             const height = tall ? 6 : isSquishy(it.code) || isDecor(it.code) ? 2.5 : 1.5;
-            const radius = Math.max(SHOP[it.code]?.vehicle ? 2.2 : 1.4, Math.max(fw, fd) / 2 + 0.9);
+            const radius = Math.max(
+                SHOP[it.code]?.vehicle || isCargoPlane(it.code) ? 2.2 : 1.4,
+                Math.max(fw, fd) / 2 + 0.9,
+            );
             if (nearRay(cx, baseY, cz, height, radius)) targets.push(obj);
         };
-        for (const o of [...ground.children, ...props.children]) {
+        for (const o of [...ground.children, ...props.children, ...farmLayer.children]) {
+            if (o.userData?.farmCropId) {
+                const cells = farmCellsForCrop(o.userData.crop);
+                const extent = Math.max(
+                    Math.max(...cells.map((c) => c.col)) - Math.min(...cells.map((c) => c.col)) + 1,
+                    Math.max(...cells.map((c) => c.row)) - Math.min(...cells.map((c) => c.row)) + 1,
+                );
+                if (nearRay(o.position.x, TOP, o.position.z, 3, extent / 2 + 0.9)) targets.push(o);
+                continue;
+            }
             if (!o.userData?.itemId) continue;
             const it = byId.get(o.userData.itemId);
             if (it && SHOP[it.code]?.vehicle) consider(o, it, o.position.x, o.position.y, o.position.z);
@@ -6853,7 +7445,9 @@ export function createGarden(canvas, opts = {}) {
         const hits = targets.length ? ray.intersectObjects(targets, true) : [];
         if (hits.length && (!plantHit || hits[0].distance <= plantHit.dist)) {
             let o = hits[0].object; // walk up to the tagged group
-            while (o && !(o.userData?.wordId || o.userData?.itemId)) o = o.parent;
+            while (o && !(o.userData?.wordId || o.userData?.itemId || o.userData?.farmCropId)) o = o.parent;
+            if (o?.userData?.farmCropId)
+                return { kind: "farm", farmCropId: o.userData.farmCropId, crop: o.userData.crop };
             if (o?.userData) return o.userData;
         }
         return plantHit ? { wordId: plantHit.wordId } : null;
@@ -6878,6 +7472,14 @@ export function createGarden(canvas, opts = {}) {
         );
         if (bridge) return { kind: "item", it: bridge };
         const cellHere = currentCells.get(cellKey(col, row));
+        if (cellHere?.occupant === "farm") {
+            const crop = farmCrops.find((c) => String(c.id) === String(cellHere.ref));
+            if (crop) return { kind: "farm", farmCropId: crop.id, crop };
+        }
+        if (cellHere?.occupant === "cargo") {
+            const it = placedItems.find((p) => String(p.id) === String(cellHere.ref));
+            if (it) return { kind: "item", it };
+        }
         if (cellHere?.occupant === "plant") return { kind: "plant", wordId: cellHere.ref };
         for (const it of placedItems) {
             const isInsideBuilding =
@@ -6888,7 +7490,7 @@ export function createGarden(canvas, opts = {}) {
                 );
             if (
                 ((it.col === col && it.row === row) || isInsideBuilding) &&
-                !SHOP[it.code]?.vehicle &&
+                (!SHOP[it.code]?.vehicle || isCargoPlane(it.code)) &&
                 !isAnimal(it.code)
             )
                 return { kind: "item", it };
@@ -6969,6 +7571,15 @@ export function createGarden(canvas, opts = {}) {
         const v = validPlacement(drag.kind, c.col, c.row, skip, code, rotation, drag.cachedCells);
         highlight.visible = true;
         highlight.material = v.ok ? okMat : badMat;
+        if (drag.kind === "farm") {
+            const spots = farmCellsFor(farmCropCodeOf(code) || code, c.col, c.row);
+            const minC = Math.min(...spots.map((p) => p.col)), maxC = Math.max(...spots.map((p) => p.col));
+            const minR = Math.min(...spots.map((p) => p.row)), maxR = Math.max(...spots.map((p) => p.row));
+            highlight.position.set(
+                worldX((minC + maxC) / 2), TOP + 0.08, worldZ((minR + maxR) / 2));
+            highlight.scale.set(maxC - minC + 1, 1, maxR - minR + 1);
+            return;
+        }
         const [width, depth] = footprintSize(code, rotation);
         highlight.position.set(x - (width % 2 === 0 ? SP / 2 : 0), TOP + 0.08, z - (depth % 2 === 0 ? SP / 2 : 0));
         highlight.scale.set(width, 1, depth);
@@ -6992,6 +7603,55 @@ export function createGarden(canvas, opts = {}) {
         if (!v.ok) {
             cb.invalidDrop(v.reason);
             return false;
+        }
+        if (d.kind === "farm" && d.mode === "new") {
+            const cropCode = farmCropCodeOf(d.code) || d.code;
+            const optimistic = {
+                id: `pending-${d.id}`,
+                purchase_id: d.id,
+                seed_item_id: d.id,
+                code: cropCode,
+                crop_code: cropCode,
+                col: d.cell.col,
+                row: d.cell.row,
+                grid_row: d.cell.row,
+                planted_at: new Date().toISOString(),
+                harvested_at: null,
+            };
+            farmCrops = [
+                ...farmCrops.filter((c) => String(c.id) !== String(optimistic.id)),
+                optimistic,
+            ];
+            refreshFarmScene();
+            placementSound();
+            if (!reducedMotion) {
+                const spots = farmCellsFor(cropCode, d.cell.col, d.cell.row);
+                const cx = worldX((Math.min(...spots.map((p) => p.col)) + Math.max(...spots.map((p) => p.col))) / 2);
+                const cz = worldZ((Math.min(...spots.map((p) => p.row)) + Math.max(...spots.map((p) => p.row))) / 2);
+                spawnParticles(cx, TOP + 0.7, cz, ["🌱", "✨", "💧"], 7, 0.8, 0.8, 0.85);
+            }
+            // Page persists the planting, then replaces the optimistic crop
+            // via refreshFarmCrops (or removeFarmCrop + tray restore on
+            // failure). Canonical object form, with every alias the page
+            // might read; a returned promise is only guarded against an
+            // unhandled rejection — the page owns success/failure.
+            try {
+                const result = cb.farmPlant({
+                    seedItemId: d.id,
+                    purchaseId: d.id,
+                    purchase_id: d.id,
+                    code: d.code,
+                    cropCode,
+                    crop_code: cropCode,
+                    col: d.cell.col,
+                    row: d.cell.row,
+                    grid_row: d.cell.row,
+                    crop: optimistic,
+                });
+                result?.catch?.(() => {});
+            } catch { /* page callback errors must not break the drop */ }
+            cb.itemPlaced(d.id, d.code); // tray chain to the next seed
+            return true;
         }
         if (d.kind === "plant" || d.wordId) {
             const p = plantsModel.get(d.wordId);
@@ -7451,7 +8111,8 @@ export function createGarden(canvas, opts = {}) {
         if (arrange && !layoutLocked && pointers.size === 1 && !drag && !pendingPlace) {
             const ent = entityAt(e.clientX, e.clientY);
             let grab = null;
-            if (ent?.wordId) grab = { kind: "plant", wordId: ent.wordId };
+            if (ent?.kind === "farm") grab = { kind: "farm", crop: ent.crop };
+            else if (ent?.wordId) grab = { kind: "plant", wordId: ent.wordId };
             else if (ent?.itemId) {
                 const it = placedItems.find((p) => p.id === ent.itemId);
                 if (it) grab = { kind: "item", it };
@@ -7583,12 +8244,24 @@ export function createGarden(canvas, opts = {}) {
                     pendingPlace = null;
                     if (!endDrag(true)) pendingPlace = armed;
                 }
-            } else if (arrange) {
-                selectedId = null;
-                cb.selectItem(null);
             } else {
                 const ent = entityAt(e.clientX, e.clientY);
-                if (ent?.wordId) {
+                let farmCrop = ent?.kind === "farm" ? ent.crop : null;
+                if (!farmCrop && !ent?.wordId && !ent?.itemId) {
+                    const cell = cellAt(e.clientX, e.clientY);
+                    const occ = cell ? occupantAt(cell.col, cell.row) : null;
+                    if (occ?.kind === "farm") farmCrop = occ.crop;
+                }
+                if (farmCrop) {
+                    if (arrange && selectedId) {
+                        selectedId = null;
+                        cb.selectItem(null);
+                    }
+                    cb.farmCropClick(farmCrop);
+                } else if (arrange) {
+                    selectedId = null;
+                    cb.selectItem(null);
+                } else if (ent?.wordId) {
                     const pe = plantEntries.get(ent.wordId);
                     if (pe) {
                         pe.pop = 1;
@@ -7737,7 +8410,7 @@ export function createGarden(canvas, opts = {}) {
         // pointer/drag, so orbiting and dragging stay full-rate).
         const frozen = arrange || shopOpen;
         const nowMs = performance.now();
-        if ((frozen || idle > 5) && pointers.size === 0 && !drag && nowMs - lastRenderAt < 33) return;
+        if ((frozen || idle > 5) && pointers.size === 0 && !drag && !cargoFlight && nowMs - lastRenderAt < 33) return;
         frameNo++;
         lastRenderAt = nowMs;
         const dt = Math.min(0.05, clock.getDelta());
@@ -7747,6 +8420,22 @@ export function createGarden(canvas, opts = {}) {
         if (!frozen) updateSquishies(dt, t);
         updateArrivals(dt);
         updateParticles(dt); // placement sparkles stay live while frozen
+        updateCargoFlight(); // sale flight stays live while frozen (Arrange/shop)
+        if (!frozen)
+            for (const badge of farmBadges)
+                badge.sprite.position.y = badge.baseY + Math.sin(t * 2.4 + badge.phase) * 0.06;
+        // Growth is day-scale: re-check stages rarely, rebuild only the
+        // farm layer if a crop crossed a stage while the garden stayed open.
+        if (frameNo % 1800 === 0 && farmCrops.length) {
+            const sig = farmCrops
+                .filter(farmCropLive)
+                .map((crop) => {
+                    const stage = farmStageFor(crop);
+                    return `${crop.id}:${normalizeCropStage(stage).index}:${Math.round((stage.scaleCells || 0) * 4)}`;
+                })
+                .join("|");
+            if (sig !== farmStageSig) buildFarmCrops();
+        }
 
         // Plants sway/bob in the vertex shader (swayUniform); JS only handles
         // due drops, golden sparkles and tap/grow pops.
@@ -8475,7 +9164,9 @@ export function createGarden(canvas, opts = {}) {
         if (thumbCache.has(cacheKey)) return thumbCache.get(cacheKey);
         let model = null;
         try {
-            if (isSquishy(code)) model = buildSquishy(THREE, code, variantPaint);
+            if (isFarmSeed(code)) model = buildFarmCrop(farmCropDef(farmCropCodeOf(code)), "ripe");
+            else if (isCargoPlane(code)) model = buildCargoPlane();
+            else if (isSquishy(code)) model = buildSquishy(THREE, code, variantPaint);
             else if (isDecor(code)) model = buildDecor(code);
             else if (isBuilding(code)) model = buildBuilding(code, code === "streetlabel" ? "YOUR STREET" : "", []);
             else if (isAttraction(code)) model = buildAttraction(code);
@@ -8559,6 +9250,9 @@ export function createGarden(canvas, opts = {}) {
                 for (const spot of footprintCells(it.code, it.col, it.row, it.rotation || 0))
                     blocked.add(cellKey(spot.col, spot.row));
         }
+        for (const crop of farmCrops)
+            if (farmCropLive(crop))
+                for (const spot of farmCellsForCrop(crop)) blocked.add(cellKey(spot.col, spot.row));
         const wordById = new Map(words.map((w) => [w.id, w.word || ""]));
         const plants = [...plantsModel.entries()]
             .filter(([, pl]) => pl.col != null && pl.row != null)
@@ -8612,6 +9306,9 @@ export function createGarden(canvas, opts = {}) {
     }
 
     // ── Layout snapshot / restore (Arrange undo/redo) ─────────────────────
+    // Farm crops are excluded from snapshots (planting/harvest are not
+    // undoable); applyLayoutSnapshot preserves their occupancy because
+    // computeCells always includes them.
     // Snapshot = placed items (position, rotation, paint/style metadata)
     // + plant positions. Tray (unplaced) items are page state, not scene
     // state. applyLayoutSnapshot rebuilds the scene from a snapshot
@@ -8659,12 +9356,14 @@ export function createGarden(canvas, opts = {}) {
         buildGround();
         buildPlants(true);
         buildItems();
+        buildFarmCrops();
         buildHoliday();
         renderer.shadowMap.needsUpdate = true;
         return true;
     }
 
     function dispose() {
+        finishCargoFlight();
         cancelSquishPress(false);
         cancelAnimationFrame(raf);
         ro.disconnect();
@@ -8725,5 +9424,9 @@ export function createGarden(canvas, opts = {}) {
         planAutoArrangePlants,
         applyPlantPositions,
         setLayoutLocked,
+        addFarmCrop,
+        removeFarmCrop,
+        refreshFarmCrops,
+        flyCargoPlane,
     };
 }

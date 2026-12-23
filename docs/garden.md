@@ -580,3 +580,31 @@ garden-derived numbers (plants/items, coins left) are masked 🔒 while a
 garden is private. Deploy order: run `sql/tmp_garden_public.sql` once
 (same DDL merged into `sql/SUPABASE_SETUP.sql`), then delete the tmp
 file; before it runs, every garden reads as private.
+
+## Farm: seeds, crops and the cargo plane
+
+- The shop's **🌱 Farm Seeds & Cargo** category sells 36 seed kinds
+  (12 small / 12 medium / 12 big, catalog in `js/lib/farm.js`). Small seeds
+  cost 2–4 coins and grow to 2×2 in 4 days (sell 2–7 each); medium 5–10 →
+  3×3 in 6 days (sell 7–15); big 10–20 → 4×4 in 9 days (sell 15–30).
+  A seed starts on 1×1 but its **whole final footprint is reserved at
+  planting** and must be completely empty grass — no surfaces, items,
+  word plants or other crops — so a growing crop can never overlap.
+- A planted crop **cannot be moved or removed**, and planting is not
+  undoable (Arrange history is cleared when a seed is planted). Growth is
+  by whole days: seed → sprout → plant/tree → fruiting → ripe; the model
+  grows from 1×1 to its final size over the same days. Yield (1–20 of the
+  same crop) and each item's sell price are deterministic (same hash in
+  JS and SQL), so the tray shows real prices before selling.
+- Tap a ripe crop → **Collect** → the harvest goes to the persistent
+  **🧺 Harvest tray** (`farm_harvest_items`). Tap the tray, choose up to
+  **50 things**, and **Sell by cargo plane**: renting a plane costs half
+  the sale price (rounded down); buying your own **Cargo Plane** (500
+  coins, rests on a runway) makes every trip free. The plane flies off
+  and (when owned) comes back. Sale income is a `farm_sales` ledger row
+  whose net feeds the derived coin balance — never a stored balance.
+- Planting / collecting / selling run through SQL RPCs
+  (`farm_plant_crop` / `farm_collect_crop` / `farm_sell_harvest`) with row
+  locks, so nothing can be collected or sold twice. Deploy order: run
+  `sql/tmp_farm_seeds_cargo.sql` in the Supabase SQL Editor once; until
+  then the farm reads as empty and planting explains the setup step.

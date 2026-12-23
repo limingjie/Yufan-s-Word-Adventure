@@ -4864,3 +4864,41 @@ a.leaderboard-badge-count:hover{background:#ffefc2;text-decoration:none}
 .auto-arrange-text{display:flex;flex-direction:column;gap:.15rem;font-size:.85rem;flex:1 1 260px;min-width:0}
 .auto-arrange-kinds{opacity:.75;font-size:.78rem}
 .auto-arrange-panel .btn{min-height:44px;border-radius:999px;white-space:nowrap}
+
+/* ── Farm: harvest tray, crop popup, shop seed labels ─────────────────── */
+.gt-badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 20px; height: 20px; padding: 0 5px; margin-left: 4px;
+    border-radius: 999px; background: #e8a13a; color: #fff;
+    font-size: 0.72rem; font-weight: 700; line-height: 1;
+}
+.shop-farm-line { font-size: 0.72rem; color: #4a7c59; line-height: 1.35; padding: 0 2px; }
+.farm-panel { max-width: 430px; }
+.farm-pop-head { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.4rem; }
+.farm-pop-head .modal-close { margin-left: auto; }
+.farm-pop-icon { font-size: 1.6rem; }
+.farm-chip {
+    background: #e6f4ea; color: #2e7d32; border-radius: 999px;
+    padding: 0.1rem 0.5rem; font-size: 0.72rem; font-weight: 700; text-transform: capitalize;
+}
+.farm-pop-line { margin: 0.25rem 0; font-size: 0.92rem; }
+.farm-pop-note { margin: 0.35rem 0 0.6rem; font-size: 0.82rem; color: #777; }
+.farm-row {
+    display: flex; align-items: center; gap: 0.6rem;
+    padding: 0.45rem 0; border-bottom: 1px solid rgba(0,0,0,0.07);
+}
+.farm-row-icon { font-size: 1.7rem; }
+.farm-row-name { flex: 1; font-size: 0.95rem; line-height: 1.3; }
+.farm-row-name small { color: #666; }
+.farm-qty { display: inline-flex; align-items: center; gap: 0.45rem; }
+.farm-qty b { min-width: 1.4rem; text-align: center; }
+.farm-step {
+    width: 44px; height: 44px; border-radius: 50%; border: 1px solid #cfe3d4;
+    background: #f2f8f3; font-size: 1.15rem; cursor: pointer; color: #2e7d32;
+}
+.farm-quote {
+    background: #f6fbf3; border: 1px solid #d9ecd2; border-radius: 12px;
+    padding: 0.55rem 0.7rem; font-size: 0.92rem; line-height: 1.45;
+}
+.farm-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
+.farm-actions .btn, .farm-pop .btn { min-height: 44px; }

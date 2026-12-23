@@ -221,3 +221,18 @@ INSERT only as self (`owner_id = auth.uid()`); UPDATE/DELETE own lists
 (parents may manage any). One-time setup: run `sql/tmp_custom_packs.sql`
 in the Supabase SQL Editor, then delete it (Decision 14); the same DDL
 is merged into `sql/SUPABASE_SETUP.sql`.
+
+## Farm tables (sql/tmp_farm_seeds_cargo.sql, setup section 11)
+
+- `farm_crops` — one row per planted seed; `purchase_id` is UNIQUE and
+  references the seed's `garden_items` row `ON DELETE RESTRICT` (the seed
+  purchase can never be refunded away from under a crop). Planted fields
+  are immutable (trigger); there is no client DELETE. RLS: owner + parent
+  read, plus visitors when the owner's garden is public.
+- `farm_harvest_items` — collected produce, `status` tray → sold, each
+  with its deterministic `sell_price`. Owner/parent read only; no client
+  writes (the collect/sell RPCs own every change).
+- `farm_sales` — one ledger row per cargo-plane trip (gross, rent, net,
+  plane_owned, item_count 1–50). Its `net` sum is added to derived earned
+  coins in `getUserCoins` and the leaderboard. Read: owner + parent +
+  public-garden owners.

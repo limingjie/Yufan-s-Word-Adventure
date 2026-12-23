@@ -786,3 +786,257 @@ DROP POLICY IF EXISTS "custom_packs_delete_own_or_parent" ON custom_word_packs;
 CREATE POLICY "custom_packs_delete_own_or_parent"
   ON custom_word_packs FOR DELETE TO authenticated
   USING (owner_id = auth.uid() OR public.is_parent());
+
+-- ============================================================================
+-- 11. Farm: seeds, growing crops, harvest tray and cargo-plane sales.
+-- (Same DDL as sql/tmp_farm_seeds_cargo.sql, kept in sync by tests.)
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.farm_crops (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    purchase_id uuid NOT NULL UNIQUE REFERENCES public.garden_items(id) ON DELETE RESTRICT,
+    crop_code text NOT NULL,
+    col integer NOT NULL,
+    grid_row integer NOT NULL,
+    planted_at timestamptz NOT NULL DEFAULT now(),
+    harvested_at timestamptz,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS farm_crops_user_idx ON public.farm_crops(user_id);
+
+CREATE TABLE IF NOT EXISTS public.farm_sales (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    gross integer NOT NULL CHECK (gross >= 0),
+    rent integer NOT NULL CHECK (rent >= 0 AND rent <= gross),
+    net integer NOT NULL CHECK (net = gross - rent),
+    plane_owned boolean NOT NULL DEFAULT false,
+    item_count integer NOT NULL CHECK (item_count >= 1 AND item_count <= 50),
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS farm_sales_user_idx ON public.farm_sales(user_id);
+
+CREATE TABLE IF NOT EXISTS public.farm_harvest_items (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    crop_code text NOT NULL,
+    source_crop_id uuid REFERENCES public.farm_crops(id) ON DELETE SET NULL,
+    sell_price integer NOT NULL CHECK (sell_price > 0),
+    status text NOT NULL DEFAULT 'tray' CHECK (status IN ('tray', 'sold')),
+    sale_id uuid REFERENCES public.farm_sales(id) ON DELETE SET NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    sold_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS farm_harvest_user_idx ON public.farm_harvest_items(user_id, status);
+
+ALTER TABLE public.farm_crops ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.farm_sales ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.farm_harvest_items ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON public.farm_crops, public.farm_sales, public.farm_harvest_items FROM PUBLIC, anon;
+GRANT SELECT, INSERT, UPDATE ON public.farm_crops TO authenticated;
+GRANT SELECT ON public.farm_sales, public.farm_harvest_items TO authenticated;
+
+-- Crops: read your own, a parent reads all, and a public garden's crops are
+-- visible to visitors (read-only scene). Writes are shaped here but the
+-- guard trigger below forces every real change through the RPCs.
+DROP POLICY IF EXISTS "farm_crops_select" ON public.farm_crops;
+CREATE POLICY "farm_crops_select" ON public.farm_crops FOR SELECT TO authenticated
+    USING (user_id = auth.uid() OR public.is_parent()
+        OR user_id IN (SELECT id FROM public.profiles WHERE garden_public = true AND role = 'learner'));
+DROP POLICY IF EXISTS "farm_crops_insert_own" ON public.farm_crops;
+CREATE POLICY "farm_crops_insert_own" ON public.farm_crops FOR INSERT TO authenticated
+    WITH CHECK (user_id = auth.uid());
+DROP POLICY IF EXISTS "farm_crops_update_own" ON public.farm_crops;
+CREATE POLICY "farm_crops_update_own" ON public.farm_crops FOR UPDATE TO authenticated
+    USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
+-- No DELETE policy: a planted crop can never be removed (and its seed
+-- purchase row is protected by ON DELETE RESTRICT).
+
+-- Harvest tray is private: only the owner (and a parent) can read it.
+-- No client writes at all; collect/sell RPCs own every change.
+DROP POLICY IF EXISTS "farm_harvest_select" ON public.farm_harvest_items;
+CREATE POLICY "farm_harvest_select" ON public.farm_harvest_items FOR SELECT TO authenticated
+    USING (user_id = auth.uid() OR public.is_parent());
+
+-- Sales ledger: owner + parent, plus public-garden owners (their coins-left
+-- is already public on the leaderboard, and it is computed from this sum).
+DROP POLICY IF EXISTS "farm_sales_select" ON public.farm_sales;
+CREATE POLICY "farm_sales_select" ON public.farm_sales FOR SELECT TO authenticated
+    USING (user_id = auth.uid() OR public.is_parent()
+        OR user_id IN (SELECT id FROM public.profiles WHERE garden_public = true AND role = 'learner'));
+
+-- Planted fields are immutable; harvested_at can be set exactly once; and
+-- authenticated clients may not write crops directly at all (the RPCs are
+-- SECURITY DEFINER and bypass this guard via the postgres owner role).
+CREATE OR REPLACE FUNCTION public.farm_crops_guard()
+RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    IF current_role = 'authenticated' THEN
+        RAISE EXCEPTION 'farm crops change only through the farm actions';
+    END IF;
+    IF TG_OP = 'UPDATE' THEN
+        IF NEW.purchase_id <> OLD.purchase_id OR NEW.crop_code <> OLD.crop_code
+           OR NEW.col <> OLD.col OR NEW.grid_row <> OLD.grid_row
+           OR NEW.planted_at <> OLD.planted_at OR NEW.user_id <> OLD.user_id THEN
+            RAISE EXCEPTION 'planted farm crop fields are immutable';
+        END IF;
+        IF OLD.harvested_at IS NOT NULL AND NEW.harvested_at IS DISTINCT FROM OLD.harvested_at THEN
+            RAISE EXCEPTION 'farm crop already harvested';
+        END IF;
+    END IF;
+    RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS farm_crops_guard ON public.farm_crops;
+CREATE TRIGGER farm_crops_guard BEFORE INSERT OR UPDATE ON public.farm_crops
+    FOR EACH ROW EXECUTE FUNCTION public.farm_crops_guard();
+
+-- FNV-1a 32-bit, identical to hash32 in js/lib/farm.js (operates on the
+-- ASCII key text, so JS charCodeAt and SQL ascii() agree).
+CREATE OR REPLACE FUNCTION public.farm_hash32(p_text text)
+RETURNS bigint LANGUAGE plpgsql IMMUTABLE AS $$
+DECLARE h bigint := 2166136261; i integer; b integer;
+BEGIN
+    FOR i IN 1 .. length(p_text) LOOP
+        b := ascii(substr(p_text, i, 1));
+        h := ((h # b) * 16777619) % 4294967296;
+    END LOOP;
+    RETURN h;
+END $$;
+
+-- The crop catalog, mirroring js/lib/farm.js exactly (tests assert this).
+CREATE OR REPLACE FUNCTION public.farm_crop_info(p_code text)
+RETURNS TABLE(footprint integer, grow_days integer, sell_min integer, sell_max integer, yield_min integer, yield_max integer)
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT * FROM (VALUES
+        ('carrot',2,4,2,7,1,6),('radish',2,4,2,6,1,8),('potato',2,4,3,7,2,8),
+        ('onion',2,4,3,6,2,9),('garlic',2,4,2,5,1,7),('beet',2,4,3,7,2,10),
+        ('lettuce',2,4,2,6,1,7),('cabbage',2,4,4,7,2,9),('spinach',2,4,3,5,1,8),
+        ('pea',2,4,4,7,3,12),('cucumber',2,4,4,7,3,12),('strawberry',2,4,4,7,4,14),
+        ('tomato',3,6,7,12,4,14),('pepper',3,6,8,13,4,14),('eggplant',3,6,8,13,3,12),
+        ('corn',3,6,7,11,3,10),('broccoli',3,6,8,12,2,8),('cauliflower',3,6,8,12,2,8),
+        ('zucchini',3,6,9,14,4,15),('bean',3,6,8,12,5,16),('melon',3,6,9,14,2,7),
+        ('grape',3,6,10,15,6,18),('sunflower',3,6,7,11,2,9),('blueberry',3,6,9,14,6,18),
+        ('pumpkin',4,9,16,26,2,8),('watermelon',4,9,18,28,2,7),('apple',4,9,20,30,6,18),
+        ('pear',4,9,19,29,6,18),('peach',4,9,20,30,5,16),('orange',4,9,20,30,6,18),
+        ('lemon',4,9,18,27,6,18),('cherry',4,9,20,30,8,20),('pineapple',4,9,16,25,2,8),
+        ('banana',4,9,18,28,5,16),('coconut',4,9,20,30,4,14),('avocado',4,9,20,30,4,15)
+    ) AS t(code, footprint, grow_days, sell_min, sell_max, yield_min, yield_max)
+    WHERE t.code = p_code;
+$$;
+
+-- Plant a purchased seed. The whole final footprint must be empty grass:
+-- no other growing crop's footprint, no word plant, no placed item anchor.
+CREATE OR REPLACE FUNCTION public.farm_plant_crop(purchase_id uuid, col integer, grid_row integer)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_user uuid := auth.uid();
+    v_item public.garden_items%ROWTYPE;
+    v_code text; v_info record; v_crop public.farm_crops%ROWTYPE;
+    c0 integer; r0 integer; c1 integer; r1 integer;
+BEGIN
+    IF v_user IS NULL THEN RAISE EXCEPTION 'not signed in'; END IF;
+    PERFORM pg_advisory_xact_lock(hashtext('farm:' || v_user::text));
+    SELECT * INTO v_item FROM public.garden_items WHERE id = purchase_id AND user_id = v_user;
+    IF NOT FOUND THEN RAISE EXCEPTION 'seed not found in your tray'; END IF;
+    IF v_item.item_code NOT LIKE 'seed\_%' THEN RAISE EXCEPTION 'that is not a seed'; END IF;
+    IF v_item.col IS NOT NULL THEN RAISE EXCEPTION 'seed was already placed'; END IF;
+    IF EXISTS (SELECT 1 FROM public.farm_crops WHERE purchase_id = v_item.id) THEN
+        RAISE EXCEPTION 'seed was already planted';
+    END IF;
+    v_code := substr(v_item.item_code, 6);
+    SELECT * INTO v_info FROM public.farm_crop_info(v_code);
+    IF NOT FOUND THEN RAISE EXCEPTION 'unknown crop'; END IF;
+    c0 := col - v_info.footprint / 2; r0 := grid_row - v_info.footprint / 2;
+    c1 := c0 + v_info.footprint - 1; r1 := r0 + v_info.footprint - 1;
+    IF EXISTS (
+        SELECT 1 FROM public.farm_crops fc, public.farm_crop_info(fc.crop_code) fi
+        WHERE fc.user_id = v_user AND fc.harvested_at IS NULL
+          AND fc.col - fi.footprint / 2 <= c1 AND c0 <= fc.col - fi.footprint / 2 + fi.footprint - 1
+          AND fc.grid_row - fi.footprint / 2 <= r1 AND r0 <= fc.grid_row - fi.footprint / 2 + fi.footprint - 1
+    ) THEN RAISE EXCEPTION 'another crop needs that space to grow'; END IF;
+    IF EXISTS (SELECT 1 FROM public.garden_plants gp WHERE gp.user_id = v_user
+               AND gp.col BETWEEN c0 AND c1 AND gp.grid_row BETWEEN r0 AND r1) THEN
+        RAISE EXCEPTION 'a word plant is growing there';
+    END IF;
+    IF EXISTS (SELECT 1 FROM public.garden_items gi WHERE gi.user_id = v_user AND gi.id <> v_item.id
+               AND gi.col BETWEEN c0 AND c1 AND gi.grid_row BETWEEN r0 AND r1) THEN
+        RAISE EXCEPTION 'something is already there';
+    END IF;
+    INSERT INTO public.farm_crops(user_id, purchase_id, crop_code, col, grid_row)
+    VALUES (v_user, v_item.id, v_code, col, grid_row) RETURNING * INTO v_crop;
+    RETURN to_jsonb(v_crop);
+END $$;
+
+-- Collect a ripe crop: deterministic yield, one harvest item per fruit,
+-- each with its own deterministic sell price. Row lock + harvested_at make
+-- a second collect impossible.
+CREATE OR REPLACE FUNCTION public.farm_collect_crop(crop_id uuid)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_user uuid := auth.uid();
+    v_crop public.farm_crops%ROWTYPE; v_info record;
+    v_yield integer; v_ids uuid[] := '{}'; v_items jsonb := '[]'::jsonb; i integer; v_id uuid; v_price integer;
+BEGIN
+    IF v_user IS NULL THEN RAISE EXCEPTION 'not signed in'; END IF;
+    PERFORM pg_advisory_xact_lock(hashtext('farm:' || v_user::text));
+    SELECT * INTO v_crop FROM public.farm_crops WHERE id = crop_id AND user_id = v_user FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'crop not found'; END IF;
+    IF v_crop.harvested_at IS NOT NULL THEN RAISE EXCEPTION 'already collected'; END IF;
+    SELECT * INTO v_info FROM public.farm_crop_info(v_crop.crop_code);
+    IF floor(extract(epoch FROM (now() - v_crop.planted_at)) / 86400) < v_info.grow_days THEN
+        RAISE EXCEPTION 'not ripe yet';
+    END IF;
+    v_yield := v_info.yield_min + (public.farm_hash32(v_crop.crop_code || ':' || v_crop.id::text || ':yield')
+               % (v_info.yield_max - v_info.yield_min + 1));
+    UPDATE public.farm_crops SET harvested_at = now() WHERE id = v_crop.id;
+    FOR i IN 1 .. v_yield LOOP
+        v_id := gen_random_uuid();
+        v_price := v_info.sell_min + (public.farm_hash32(v_crop.crop_code || ':' || v_id::text || ':sell')
+                   % (v_info.sell_max - v_info.sell_min + 1));
+        INSERT INTO public.farm_harvest_items(id, user_id, crop_code, source_crop_id, sell_price)
+        VALUES (v_id, v_user, v_crop.crop_code, v_crop.id, v_price);
+        v_ids := v_ids || v_id;
+        v_items := v_items || jsonb_build_object('id', v_id, 'crop_code', v_crop.crop_code, 'sell_price', v_price);
+    END LOOP;
+    RETURN jsonb_build_object('crop_id', v_crop.id, 'crop_code', v_crop.crop_code,
+                              'yield', v_yield, 'item_ids', to_jsonb(v_ids), 'items', v_items);
+END $$;
+
+-- Sell 1-50 tray items in one cargo-plane trip. Owning a cargo plane makes
+-- the trip free; renting costs half the gross (rounded down). FOR UPDATE +
+-- status check make double-selling impossible.
+CREATE OR REPLACE FUNCTION public.farm_sell_harvest(ids uuid[])
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_user uuid := auth.uid();
+    v_count integer; v_gross integer; v_owned boolean; v_rent integer; v_sale public.farm_sales%ROWTYPE;
+BEGIN
+    IF v_user IS NULL THEN RAISE EXCEPTION 'not signed in'; END IF;
+    PERFORM pg_advisory_xact_lock(hashtext('farm:' || v_user::text));
+    SELECT count(DISTINCT x) INTO v_count FROM unnest(ids) AS x;
+    IF v_count IS NULL OR v_count < 1 OR v_count > 50 THEN
+        RAISE EXCEPTION 'choose between 1 and 50 things to sell';
+    END IF;
+    PERFORM 1 FROM public.farm_harvest_items
+        WHERE id = ANY(ids) AND user_id = v_user AND status = 'tray' FOR UPDATE;
+    SELECT count(*), COALESCE(sum(sell_price), 0) INTO v_count, v_gross
+        FROM public.farm_harvest_items
+        WHERE id = ANY(ids) AND user_id = v_user AND status = 'tray';
+    IF v_count <> (SELECT count(DISTINCT x) FROM unnest(ids) AS x) THEN
+        RAISE EXCEPTION 'some of those were already sold';
+    END IF;
+    v_owned := EXISTS (SELECT 1 FROM public.garden_items WHERE user_id = v_user AND item_code = 'cargoplane');
+    v_rent := CASE WHEN v_owned THEN 0 ELSE v_gross / 2 END;
+    INSERT INTO public.farm_sales(user_id, gross, rent, net, plane_owned, item_count)
+    VALUES (v_user, v_gross, v_rent, v_gross - v_rent, v_owned, v_count) RETURNING * INTO v_sale;
+    UPDATE public.farm_harvest_items SET status = 'sold', sale_id = v_sale.id, sold_at = now()
+        WHERE id = ANY(ids) AND user_id = v_user AND status = 'tray';
+    RETURN to_jsonb(v_sale) || jsonb_build_object('item_ids', to_jsonb(ids));
+END $$;
+
+REVOKE ALL ON FUNCTION public.farm_crop_info(text), public.farm_hash32(text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.farm_plant_crop(uuid, integer, integer),
+    public.farm_collect_crop(uuid), public.farm_sell_harvest(uuid[]) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.farm_plant_crop(uuid, integer, integer),
+    public.farm_collect_crop(uuid), public.farm_sell_harvest(uuid[]) TO authenticated;

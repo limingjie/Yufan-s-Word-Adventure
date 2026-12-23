@@ -206,7 +206,7 @@ async function fetchVisibleSettings(ids, currentUserId, isParent) {
 async function fetchStats(userId, settings) {
     // Every history query is paginated. A plain select caps at 1,000 rows,
     // which silently truncates learners with thousands of words/tests.
-    const [words, tests, schedule, gardenItems, achievements, plantsCountRes] = await Promise.all([
+    const [words, tests, schedule, gardenItems, achievements, plantsCountRes, farmSalesRes] = await Promise.all([
         fetchAllRows(supabase.from('words')
             .select('id,created_at,deleted_at')
             .eq('user_id', userId)
@@ -233,6 +233,11 @@ async function fetchStats(userId, settings) {
         supabase.from('garden_plants')
             .select('word_id', { count: 'exact', head: true })
             .eq('user_id', userId),
+        // Farm sale income feeds the same derived coin balance as
+        // getUserCoins. The table only exists after
+        // sql/tmp_farm_seeds_cargo.sql runs; a missing table means no farm
+        // income yet, so its error is ignored below.
+        supabase.from('farm_sales').select('net').eq('user_id', userId),
     ]);
     if (plantsCountRes.error) throw plantsCountRes.error;
 
@@ -243,6 +248,9 @@ async function fetchStats(userId, settings) {
         gardenItems,
         achievements,
         gardenPlants: plantsCountRes.count || 0,
+        farmSalesNet: farmSalesRes?.error
+            ? 0
+            : (farmSalesRes?.data || []).reduce((sum, s) => sum + (s.net || 0), 0),
         settings,
     });
 }
@@ -254,6 +262,7 @@ export function summarizeStats({
     gardenItems = [],
     achievements = [],
     gardenPlants = 0,
+    farmSalesNet = 0,
     settings = DEFAULT_LEARNER_SETTINGS,
     now = new Date(),
 } = {}) {
@@ -289,7 +298,7 @@ export function summarizeStats({
         testsCorrect,
         badgeCount: achievements.length,
         parkedCars,
-        bonusCoins: bonus.extraCoins,
+        bonusCoins: bonus.extraCoins + (farmSalesNet || 0),
     });
     const seenOneOff = new Set();
     const spentCoins = gardenItems.reduce((sum, item) => {

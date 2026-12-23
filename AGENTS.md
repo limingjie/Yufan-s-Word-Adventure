@@ -91,3 +91,15 @@ relevant one before working on that area, and update it when a fact changes.
 `docs/archive/` holds the older, user-authored long-form docs (kept for reference;
 they may have drifted from the above and from the code — these `docs/*.md` and the
 code are the source of truth).
+## Farm (Decision: seeds & cargo plane)
+
+- 36 seed kinds in `js/lib/farm.js` (small 2–4 coins → 2×2 / 4 days /
+  sell 2–7; medium 5–10 → 3×3 / 6 days / 7–15; big 10–20 → 4×4 / 9 days /
+  15–30; yield 1–20, deterministic in JS + SQL). Planting reserves the
+  final footprint on empty grass only; a planted crop can never be moved
+  or removed and planting is not undoable.
+- Harvest is persistent (`farm_harvest_items`); selling up to 50 items
+  per cargo-plane trip writes a `farm_sales` ledger row whose net joins
+  derived earned coins. Rent = half the gross (floor); owning the plane
+  (500) is free. Plant/collect/sell only via the SQL RPCs — deploy
+  `sql/tmp_farm_seeds_cargo.sql` (setup section 11) before use.

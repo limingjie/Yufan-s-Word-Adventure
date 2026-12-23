@@ -13,6 +13,11 @@ import {
     placeGardenItem,
     removeGardenItem,
     getGardenVisitData,
+    getFarmCrops,
+    getHarvestItems,
+    plantFarmCrop,
+    collectFarmCrop,
+    sellHarvestItems,
 } from "../js/db.js";
 import { getCurrentProfile } from "../js/auth.js";
 import { getRankInfo } from "../js/lib/growth.js";
@@ -20,6 +25,7 @@ import { gardenStats } from "../js/lib/garden.js";
 import { srsLabel } from "../js/lib/srs.js";
 import { createGarden, isRotatableCode } from "../js/lib/garden3d.js?v=auto2";
 import { shopList, SHOP, isPlaceable } from "../js/lib/coins.js";
+import { FARM_CROP_BY_CODE, cropStage, saleQuote, MAX_CARGO_ITEMS } from "../js/lib/farm.js";
 import { runAfterActivity } from "../js/lib/awards.js";
 import { toast, celebrateEvents, actionToast } from "../js/lib/celebrate.js";
 import { showEarnHelp, showContextHelp, coinIcon } from "../js/lib/help.js";
@@ -44,6 +50,8 @@ export async function render(container, visitId = null) {
     let visitProfile = null;
     let viewerIsParent = false;
     let words, dueRows, sunData, coins, items, plantRows;
+    let farmCrops = [];
+    let harvestItems = [];
     if (readOnly) {
         const [visit, me] = await Promise.all([getGardenVisitData(visitId), getCurrentProfile()]);
         if (!visit.canVisit) {
@@ -67,14 +75,17 @@ export async function render(container, visitId = null) {
         coins = { balance: 0 };
         items = visit.items;
         plantRows = visit.plantRows;
+        farmCrops = visit.farmCrops || [];
     } else {
-        [words, dueRows, sunData, coins, items, plantRows] = await Promise.all([
+        [words, dueRows, sunData, coins, items, plantRows, farmCrops, harvestItems] = await Promise.all([
             getWordsWithSRS(),
             getWordsForReviewToday(),
             getUserSunlight(),
             getUserCoins(),
             getGardenItems(),
             getGardenPlants(),
+            getFarmCrops(),
+            getHarvestItems(),
         ]);
     }
     const ownerName = visitProfile?.display_name || "Learner";
@@ -129,8 +140,16 @@ export async function render(container, visitId = null) {
             coating: i.coating || null,
             custom_label: i.custom_label || null,
         }));
+    // A planted seed's purchase row stays in garden_items forever (it is
+    // the farm crop's receipt, protected from refund). It is NOT tray stock:
+    // hide consumed seeds everywhere and count only unplanted seeds as owned.
+    const consumedSeedIds = new Set(farmCrops.map((c) => c.purchase_id));
+    farmCrops.forEach((c) => {
+        const code = `seed_${c.crop_code}`;
+        if (itemCounts.has(code)) itemCounts.set(code, Math.max(0, itemCounts.get(code) - 1));
+    });
     let unplaced = items
-        .filter((i) => isPlaceable(i.item_code) && i.col == null)
+        .filter((i) => isPlaceable(i.item_code) && i.col == null && !consumedSeedIds.has(i.id))
         .map((i) => ({ id: i.id, code: i.item_code, paint: i.paint || null }));
     // Free-roaming decorations only (sky critters / gnome) still passed by code.
     const decorCodes = items.filter((i) => !isGround(i.item_code)).map((i) => i.item_code);
@@ -190,7 +209,8 @@ export async function render(container, visitId = null) {
                     ${readOnly ? "" : `<button id="climateBtn" class="btn btn-secondary btn-sm gt-icon-btn" title="Sky & weather" aria-label="Sky and weather controls" aria-haspopup="dialog" aria-expanded="false">${skyState.icon}</button>`}
                     <span style="flex:1"></span>
                     ${readOnly ? "" : `<span class="gt-coin" title="Coins"><span class="gt-coin-dot" aria-hidden="true"></span><b id="coinWallet">${balance}</b></span>
-                    <button id="shopBtn" class="btn btn-secondary btn-sm gt-icon-btn" aria-label="Shop">🛒<span class="gt-label"> Shop</span></button>`}
+                    <button id="shopBtn" class="btn btn-secondary btn-sm gt-icon-btn" aria-label="Shop">🛒<span class="gt-label"> Shop</span></button>
+                    <button id="harvestBtn" class="btn btn-secondary btn-sm gt-icon-btn" aria-label="Harvest tray" title="Harvest tray — sell what you grew">🧺<span class="gt-label"> Harvest</span><span id="harvestBadge" class="gt-badge" style="display:none"></span></button>`}
                     <button id="musicBtn" class="btn btn-secondary btn-sm gt-icon-btn" title="Sound controls" aria-haspopup="dialog" aria-expanded="false">${audioIcon()}</button>
                     ${readOnly ? "" : `<button id="helpBtn" class="help-btn" title="How to earn">?</button>`}
                 </div>
@@ -270,6 +290,7 @@ export async function render(container, visitId = null) {
             <div id="arrangeTray" class="garden-tray" style="display:none"></div>
             <div id="itemPanel" class="garden-itempanel" style="display:none"></div>
             <div id="autoArrangePanel" class="garden-itempanel auto-arrange-panel" style="display:none" role="dialog" aria-label="Auto-arrange plants preview"></div>
+            <div id="farmPanel" class="garden-itempanel farm-panel" style="display:none" role="dialog" aria-label="Farm"></div>
         </div>`;
 
     // ── 3D scene ────────────────────────────────────────────────────────────
@@ -325,6 +346,9 @@ export async function render(container, visitId = null) {
             onSelectItem: (id) => { if (!readOnly) showItemPanel(id); },
             onInvalidDrop: (reason) => toast(reason),
             onItemPlaced: (id, code) => handleItemPlaced(id, code),
+            farmCrops,
+            onFarmCropClick: (crop) => showCropPopup(crop),
+            onFarmPlant: (payload) => handleFarmPlant(payload),
             onSetCenterModeChange: (active) => setNavCenterActive(active),
         });
         bindGardenNav();
@@ -332,6 +356,179 @@ export async function render(container, visitId = null) {
         suppressHistory = readOnly;
         syncHistoryButtons();
     }
+
+
+    // ── Farm: crops, harvest tray, cargo-plane sales ──────────────────────
+    const farmPanel = () => document.getElementById("farmPanel");
+    const ripeCount = () => farmCrops.filter((c) => !c.harvested_at && cropStage(c, c.planted_at).ripe).length;
+    function refreshHarvestBadge() {
+        const badge = document.getElementById("harvestBadge");
+        if (!badge) return;
+        const n = harvestItems.length;
+        const ripe = ripeCount();
+        badge.style.display = n || ripe ? "" : "none";
+        badge.textContent = ripe ? `${n || ""} 🌟`.trim() : String(n);
+        badge.title = ripe ? `${ripe} crop(s) ready to collect` : `${n} thing(s) in your harvest tray`;
+    }
+    refreshHarvestBadge();
+
+    function showCropPopup(crop) {
+        if (!crop) return;
+        const def = FARM_CROP_BY_CODE[crop.crop_code];
+        if (!def) return;
+        const st = cropStage(def, crop.planted_at);
+        const panelEl = farmPanel();
+        const stageLabel = { seed: "🌰 Seed", sprout: "🌱 Sprout", plant: "🌿 Growing plant", fruiting: "🌼 Making fruit", ripe: "🌟 Ripe — ready to collect!" }[st.stage];
+        panelEl.innerHTML = `
+            <div class="farm-pop">
+                <div class="farm-pop-head"><span class="farm-pop-icon">${def.icon}</span>
+                    <strong>${esc(def.name)}</strong><span class="farm-chip">${esc(def.size)}</span>
+                    <button class="modal-close" id="farmPopClose" aria-label="Close">✕</button></div>
+                <p class="farm-pop-line">${stageLabel}${st.ripe ? "" : ` · ${st.daysLeft} day${st.daysLeft === 1 ? "" : "s"} to go`}</p>
+                <p class="farm-pop-line">Grows to ${def.footprint}×${def.footprint} · will grow ${def.yieldMin}–${def.yieldMax} ${esc(def.name.toLowerCase())} · each sells ${def.sellMin}–${def.sellMax} coins</p>
+                <p class="farm-pop-note">A planted crop can't be moved or removed — its space is saved while it grows.</p>
+                ${!readOnly && st.ripe ? `<button class="btn btn-primary" id="farmCollectBtn">🧺 Collect the ${esc(def.name.toLowerCase())}</button>` : ""}
+            </div>`;
+        panelEl.style.display = "block";
+        panelEl.querySelector("#farmPopClose").addEventListener("click", () => { panelEl.style.display = "none"; });
+        panelEl.querySelector("#farmCollectBtn")?.addEventListener("click", async (e) => {
+            e.target.disabled = true;
+            try {
+                const res = await collectFarmCrop(crop.id);
+                crop.harvested_at = new Date().toISOString();
+                controller?.removeFarmCrop(crop.id);
+                harvestItems = await getHarvestItems();
+                refreshHarvestBadge();
+                panelEl.style.display = "none";
+                toast(`🧺 You collected ${res?.yield ?? "?"} ${def.icon} ${def.name}! They are in your harvest tray — sell them with the cargo plane.`, 4200);
+            } catch (err) {
+                toast(err.message || "Could not collect that yet.");
+                e.target.disabled = false;
+            }
+        });
+    }
+
+    // Scene already planted the crop optimistically + fired itemPlaced (tray
+    // chain). Persist through the RPC; planting is NOT undoable, so history
+    // is cleared and the baseline reset on success.
+    async function handleFarmPlant(payload) {
+        const { seedItemId, purchaseId, crop } = payload || {};
+        const pid = purchaseId || seedItemId || crop?.purchase_id;
+        try {
+            const saved = await plantFarmCrop(pid, payload.col, payload.row);
+            const serverCrop = saved && saved.id ? saved : { ...crop, id: crop?.id, purchase_id: pid };
+            farmCrops = farmCrops.filter((c) => c.id !== crop?.id && c.purchase_id !== pid);
+            farmCrops.push(serverCrop);
+            consumedSeedIds.add(pid);
+            unplaced = unplaced.filter((u) => u.id !== pid);
+            controller?.refreshFarmCrops(farmCrops);
+            undoStack = []; redoStack = [];
+            if (controller) historyBaseline = controller.getLayoutSnapshot();
+            suppressHistory = readOnly;
+            syncHistoryButtons();
+            refreshHarvestBadge();
+            const def = FARM_CROP_BY_CODE[serverCrop.crop_code];
+            toast(`🌱 Planted ${def ? def.name : "seeds"}! It grows a little every day — ready in ${def ? def.growDays : "?"} days. It can't be moved now.`, 4200);
+        } catch (err) {
+            if (crop?.id) controller?.removeFarmCrop(crop.id);
+            farmCrops = farmCrops.filter((c) => c.id !== crop?.id);
+            toast(`Could not plant there: ${err.message || "try another empty grass space."}`);
+        }
+        if (arrangeOn) renderTray();
+    }
+
+    let harvestSel = new Map(); // crop_code -> selected count
+    let selling = false;
+    function openHarvestPanel() {
+        const panelEl = farmPanel();
+        const planeOwned = owned.has("cargoplane");
+        const groups = new Map();
+        for (const it of harvestItems) {
+            const g = groups.get(it.crop_code) || [];
+            g.push(it); groups.set(it.crop_code, g);
+        }
+        for (const [code, g] of groups) {
+            if (!harvestSel.has(code)) harvestSel.set(code, Math.min(g.length, MAX_CARGO_ITEMS));
+            harvestSel.set(code, Math.min(harvestSel.get(code), g.length));
+        }
+        const selectedItems = () => {
+            const out = [];
+            for (const [code, g] of groups) out.push(...g.slice(0, harvestSel.get(code) || 0));
+            return out.slice(0, MAX_CARGO_ITEMS);
+        };
+        const draw = () => {
+            const sel = selectedItems();
+            const quote = saleQuote(sel, planeOwned);
+            const rows = [...groups.entries()].map(([code, g]) => {
+                const def = FARM_CROP_BY_CODE[code];
+                const n = Math.min(harvestSel.get(code) || 0, g.length);
+                const prices = g.slice(0, n).reduce((sum, i) => sum + i.sell_price, 0);
+                return `<div class="farm-row">
+                    <span class="farm-row-icon">${def?.icon || "🧺"}</span>
+                    <span class="farm-row-name">${esc(def?.name || code)} <span class="farm-chip">${esc(def?.size || "")}</span><br>
+                    <small>${g.length} in tray · sells ${def?.sellMin}–${def?.sellMax} each${n ? ` · picked value ${coinIcon()} ${prices}` : ""}</small></span>
+                    <span class="farm-qty">
+                        <button class="farm-step" data-code="${code}" data-d="-1" aria-label="Fewer">−</button>
+                        <b>${n}</b>
+                        <button class="farm-step" data-code="${code}" data-d="1" aria-label="More">+</button>
+                    </span></div>`;
+            }).join("");
+            panelEl.innerHTML = `
+                <div class="farm-pop">
+                    <div class="farm-pop-head"><span class="farm-pop-icon">🧺</span><strong>Harvest Tray</strong>
+                        <button class="modal-close" id="farmTrayClose" aria-label="Close">✕</button></div>
+                    ${harvestItems.length ? rows : `<p class="farm-pop-line">Nothing to sell yet. Plant seeds, wait for them to ripen, then tap a ripe crop to collect it.</p>`}
+                    ${harvestItems.length ? `
+                    <p class="farm-pop-line">${planeOwned
+                        ? "🛩️ Your cargo plane flies free — you keep every coin!"
+                        : "🛩️ No cargo plane yet: renting one costs half the sale price."}</p>
+                    <p class="farm-quote">Sell <b>${quote.count}</b> thing${quote.count === 1 ? "" : "s"} (max ${MAX_CARGO_ITEMS} per trip)<br>
+                        Sale price ${coinIcon()} ${quote.gross}${quote.rent ? ` · plane rent −${coinIcon()} ${quote.rent}` : ""} · <b>You get ${coinIcon()} ${quote.net}</b></p>
+                    <div class="farm-actions">
+                        <button class="btn btn-primary" id="farmSellBtn" ${quote.count ? "" : "disabled"}>🛩️ Sell by cargo plane</button>
+                        ${planeOwned ? "" : `<button class="btn btn-secondary" id="farmBuyPlaneBtn">Buy my own plane · ${coinIcon()} 500</button>`}
+                    </div>` : ""}
+                </div>`;
+            panelEl.querySelector("#farmTrayClose").addEventListener("click", () => { panelEl.style.display = "none"; });
+            panelEl.querySelectorAll(".farm-step").forEach((b) => b.addEventListener("click", () => {
+                const code = b.dataset.code;
+                const totalOthers = [...groups.entries()].filter(([c2]) => c2 !== code)
+                    .reduce((sum, [c2, g2]) => sum + Math.min(harvestSel.get(c2) || 0, g2.length), 0);
+                const cap = Math.min(groups.get(code).length, MAX_CARGO_ITEMS - totalOthers);
+                harvestSel.set(code, Math.max(0, Math.min(cap, (harvestSel.get(code) || 0) + Number(b.dataset.d))));
+                draw();
+            }));
+            panelEl.querySelector("#farmBuyPlaneBtn")?.addEventListener("click", () => {
+                panelEl.style.display = "none";
+                shopCat = "farm";
+                const drawerEl = document.getElementById("shopDrawer");
+                if (drawerEl && drawerEl.style.display === "none") document.getElementById("shopBtn")?.click();
+                else renderShop();
+            });
+            panelEl.querySelector("#farmSellBtn")?.addEventListener("click", async (e) => {
+                if (selling) return;
+                selling = true; e.target.disabled = true;
+                try {
+                    const ids = selectedItems().map((i) => i.id);
+                    const sale = await sellHarvestItems(ids);
+                    balance += sale.net || 0;
+                    const walletEl = document.getElementById("coinWallet"); if (walletEl) walletEl.textContent = balance;
+                    harvestItems = await getHarvestItems();
+                    harvestSel = new Map();
+                    refreshHarvestBadge();
+                    panelEl.style.display = "none";
+                    controller?.flyCargoPlane({ owned: planeOwned });
+                    toast(`🛩️ Sold! Sale ${coinIcon()} ${sale.gross}${sale.rent ? `, plane rent ${coinIcon()} ${sale.rent}` : ""} — you got ${coinIcon()} ${sale.net}.`, 4600);
+                } catch (err) {
+                    toast(err.message || "The sale did not go through — your harvest is still in the tray.");
+                    e.target.disabled = false;
+                } finally { selling = false; }
+            });
+        };
+        draw();
+        panelEl.style.display = "block";
+    }
+    if (!readOnly) document.getElementById("harvestBtn")?.addEventListener("click", openHarvestPanel);
 
     function setNavCenterActive(active) {
         const btn = document.getElementById("gardenNavTarget");
@@ -1398,7 +1595,7 @@ export async function render(container, visitId = null) {
         tray.innerHTML = `
             <div class="tray-hint">${
                 pendingPlace
-                    ? `<span class="tray-hint-place">👆 Tap a square to place ${SHOP[pendingPlace.code].icon} ${esc(SHOP[pendingPlace.code].name)}</span>${armedCount > 1 ? ` · ×${armedCount} in tray` : ""}<button type="button" class="tray-cancel" id="trayCancelPlace">✕ Cancel</button>`
+                    ? `<span class="tray-hint-place">👆 ${SHOP[pendingPlace.code].farmSeed ? "Tap an empty grass square to plant" : "Tap a square to place"} ${SHOP[pendingPlace.code].icon} ${esc(SHOP[pendingPlace.code].name)}${SHOP[pendingPlace.code].farmSeed ? " — its whole grown-up space must be empty grass, and it can't be moved after planting" : ""}</span>${armedCount > 1 ? ` · ×${armedCount} in tray` : ""}<button type="button" class="tray-cancel" id="trayCancelPlace">✕ Cancel</button>`
                     : unplaced.length
                       ? "Drag onto a block. Tap a building to rotate (↻ or R) or remove it."
                       : "Buy roads, animals, a pond, vehicles or squishies in the 🛒 Shop, then drag them here."
@@ -1561,6 +1758,7 @@ export async function render(container, visitId = null) {
     // Shop renders as a grid of card "blocks", grouped by category (scales better
     // than rows as the catalog grows).
     const CATS = [
+        ["farm", "🌱 Farm Seeds & Cargo"],
         ["paths", "🛣️ Paths & Infrastructure"],
         ["transit", "🚗 Vehicles & Transit"],
         ["attractions", "🎡 Playground & Rides"],
@@ -1628,6 +1826,7 @@ export async function render(container, visitId = null) {
                     <span class="shop-price-pill">${coinIcon()} ${it.cost}</span>
                 </div>
                 <div class="shop-name" title="${esc(it.name)}${it.desc ? ` — ${esc(it.desc)}` : ""}">${esc(it.name)}${tag}${bunPicker}</div>
+                ${it.farmSeed && FARM_CROP_BY_CODE[it.cropCode] ? `<div class="shop-farm-line">${esc(FARM_CROP_BY_CODE[it.cropCode].size)} · grows to ${it.footprint[0]}×${it.footprint[1]} · ${FARM_CROP_BY_CODE[it.cropCode].growDays} days · grows ${FARM_CROP_BY_CODE[it.cropCode].yieldMin}–${FARM_CROP_BY_CODE[it.cropCode].yieldMax} · sells ${FARM_CROP_BY_CODE[it.cropCode].sellMin}–${FARM_CROP_BY_CODE[it.cropCode].sellMax} each</div>` : ""}
                 ${btn}
             </div>`;
     }
@@ -1745,12 +1944,14 @@ export async function render(container, visitId = null) {
                 actionToast({
                     icon: SHOP[code].icon,
                     title: "Added to tray",
-                    sub: quantity > 1
-                        ? `${label} ×${quantity} — place the first one now, the rest stay in your tray.`
-                        : `${label} ×1 — ready to place in your garden.`,
+                    sub: info.farmSeed
+                        ? `${label} — plant on empty grass. The full grown-up space is saved for it, and a planted crop can't be moved or removed.`
+                        : quantity > 1
+                          ? `${label} ×${quantity} — place the first one now, the rest stay in your tray.`
+                          : `${label} ×1 — ready to place in your garden.`,
                     actions: [
                         {
-                            label: "Place now →",
+                            label: info.farmSeed ? "🌱 Plant now →" : "Place now →",
                             primary: true,
                             onClick: () => {
                                 closeShop();

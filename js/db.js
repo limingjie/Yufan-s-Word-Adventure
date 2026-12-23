@@ -788,12 +788,13 @@ export async function getUserCoins() {
     const user = await getCurrentUser();
     if (!user) return { earned: 0, spent: 0, balance: 0 };
 
-    const [wordsRes, testCounts, badgeRes, itemsRes, bonus] = await Promise.all([
+    const [wordsRes, testCounts, badgeRes, itemsRes, bonus, farmSalesNet] = await Promise.all([
         supabase.from("words").select("id", { count: "exact", head: true }).eq("user_id", user.id),
         getTestCountsForUser(user.id),
         supabase.from("achievements").select("id", { count: "exact", head: true }).eq("user_id", user.id),
         getAllGardenItemRows(user.id, "item_code, col, grid_row"),
         getBonusEarningForUser(user.id),
+        getFarmSalesNetForUser(user.id),
     ]);
 
     const wordsAdded = wordsRes.count || 0;
@@ -809,7 +810,7 @@ export async function getUserCoins() {
         .filter((r) => r.item_code === "car" && r.col != null && r.grid_row != null)
         .filter((r) => parkingCells.has(`${r.col}:${r.grid_row}`)).length;
 
-    const earned = computeCoins({ wordsAdded, testsTaken, testsCorrect, badgeCount, parkedCars, bonusCoins: bonus.extraCoins });
+    const earned = computeCoins({ wordsAdded, testsTaken, testsCorrect, badgeCount, parkedCars, bonusCoins: bonus.extraCoins + farmSalesNet });
     const seenOneOff = new Set();
     const spent = (Array.isArray(itemsRes.data) ? itemsRes.data : []).reduce((s, r) => {
         if (isOneOffItem(r.item_code)) {
@@ -818,7 +819,80 @@ export async function getUserCoins() {
         }
         return s + itemCost(r.item_code);
     }, 0);
-    return { earned, spent, balance: earned - spent, bonus };
+    return { earned, spent, balance: earned - spent, bonus, farmSalesNet };
+}
+
+
+// ── Farm (seeds, crops, harvest tray, cargo-plane sales) ────────────────────
+// Tables/RPCs come from sql/tmp_farm_seeds_cargo.sql (merged into
+// SUPABASE_SETUP.sql). Until that SQL runs, reads degrade to empty and the
+// RPC wrappers throw a friendly "not available yet" error. Coins stay
+// derived: a sale's net is income in the ledger (farm_sales), never a stored
+// balance; planting/collecting/selling are server RPCs so a crop cannot be
+// collected twice or an item sold twice.
+const FARM_MISSING = /farm_|does not exist|schema cache|42P01|PGRST20/i;
+function farmUnavailable(err) {
+    return new Error("The farm is not available yet — ask a parent to run the farm setup (sql/tmp_farm_seeds_cargo.sql) first." + (err?.message ? "" : ""));
+}
+
+export async function getFarmSalesNetForUser(userId) {
+    if (!userId) return 0;
+    const { data, error } = await supabase.from("farm_sales").select("net").eq("user_id", userId);
+    if (error) return 0; // table missing pre-SQL: no farm income yet
+    return (data || []).reduce((sum, r) => sum + (r.net || 0), 0);
+}
+
+export async function getFarmCrops(userId) {
+    if (!userId) {
+        const user = await getCurrentUser();
+        if (!user) return [];
+        userId = user.id;
+    }
+    const { data, error } = await supabase
+        .from("farm_crops")
+        .select("id, user_id, purchase_id, crop_code, col, grid_row, planted_at, harvested_at, created_at")
+        .eq("user_id", userId)
+        .order("planted_at", { ascending: true });
+    if (error) {
+        if (FARM_MISSING.test(error.message || "")) return [];
+        throw error;
+    }
+    return data || [];
+}
+
+// Tray (unsold) harvest items only, oldest first.
+export async function getHarvestItems() {
+    const user = await getCurrentUser();
+    if (!user) return [];
+    const { data, error } = await supabase
+        .from("farm_harvest_items")
+        .select("id, user_id, crop_code, source_crop_id, sell_price, status, created_at")
+        .eq("user_id", user.id)
+        .eq("status", "tray")
+        .order("created_at", { ascending: true });
+    if (error) {
+        if (FARM_MISSING.test(error.message || "")) return [];
+        throw error;
+    }
+    return data || [];
+}
+
+export async function plantFarmCrop(purchaseId, col, row) {
+    const { data, error } = await supabase.rpc("farm_plant_crop", { purchase_id: purchaseId, col, grid_row: row });
+    if (error) throw FARM_MISSING.test(error.message || "") ? farmUnavailable(error) : error;
+    return data;
+}
+
+export async function collectFarmCrop(cropId) {
+    const { data, error } = await supabase.rpc("farm_collect_crop", { crop_id: cropId });
+    if (error) throw FARM_MISSING.test(error.message || "") ? farmUnavailable(error) : error;
+    return data;
+}
+
+export async function sellHarvestItems(ids) {
+    const { data, error } = await supabase.rpc("farm_sell_harvest", { ids });
+    if (error) throw FARM_MISSING.test(error.message || "") ? farmUnavailable(error) : error;
+    return data;
 }
 
 export async function getGardenItems(userId) {
@@ -879,7 +953,7 @@ export async function getGardenPlants(userId) {
  */
 export async function getGardenVisitData(ownerId) {
     const user = await getCurrentUser();
-    if (!user || !ownerId) return { profile: null, canVisit: false, words: [], items: [], plantRows: [], sun: 0 };
+    if (!user || !ownerId) return { profile: null, canVisit: false, words: [], items: [], plantRows: [], sun: 0, farmCrops: [] };
 
     const cols = "id, role, display_name, avatar_color, avatar_emoji, is_public, garden_public";
     let { data: profile, error } = await supabase
@@ -894,7 +968,7 @@ export async function getGardenVisitData(ownerId) {
     }
     if (error) throw error;
     if (!profile || profile.role !== "learner")
-        return { profile: null, canVisit: false, words: [], items: [], plantRows: [], sun: 0 };
+        return { profile: null, canVisit: false, words: [], items: [], plantRows: [], sun: 0, farmCrops: [] };
 
     const isSelf = profile.id === user.id;
     let isParentViewer = false;
@@ -905,15 +979,16 @@ export async function getGardenVisitData(ownerId) {
     }
     const canVisit = isSelf || isParentViewer || profile.garden_public === true;
     if (!canVisit)
-        return { profile, canVisit: false, words: [], items: [], plantRows: [], sun: 0 };
+        return { profile, canVisit: false, words: [], items: [], plantRows: [], sun: 0, farmCrops: [] };
 
-    const [words, items, plantRows, stats] = await Promise.all([
+    const [words, items, plantRows, stats, farmCrops] = await Promise.all([
         getWordsWithSRS(ownerId),
         getGardenItems(ownerId),
         getGardenPlants(ownerId),
         calculateUserStats(ownerId),
+        getFarmCrops(ownerId),
     ]);
-    return { profile, canVisit: true, words, items, plantRows, sun: stats?.totalSun || 0 };
+    return { profile, canVisit: true, words, items, plantRows, sun: stats?.totalSun || 0, farmCrops };
 }
 
 /** Upsert one plant's block position. */
