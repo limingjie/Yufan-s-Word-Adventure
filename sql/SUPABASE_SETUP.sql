@@ -905,8 +905,11 @@ BEGIN
 END $$;
 
 -- The crop catalog, mirroring js/lib/farm.js exactly (tests assert this).
+-- code is the first returned column, matching the VALUES rows below;
+-- DROP first because CREATE OR REPLACE cannot change a return type.
+DROP FUNCTION IF EXISTS public.farm_crop_info(text);
 CREATE OR REPLACE FUNCTION public.farm_crop_info(p_code text)
-RETURNS TABLE(footprint integer, grow_days integer, sell_min integer, sell_max integer, yield_min integer, yield_max integer)
+RETURNS TABLE(code text, footprint integer, grow_days integer, sell_min integer, sell_max integer, yield_min integer, yield_max integer)
 LANGUAGE sql IMMUTABLE AS $$
     SELECT * FROM (VALUES
         ('carrot',2,4,2,7,1,6),('radish',2,4,2,6,1,8),('potato',2,4,3,7,2,8),
@@ -927,27 +930,30 @@ $$;
 
 -- Plant a purchased seed. The whole final footprint must be empty grass:
 -- no other growing crop's footprint, no word plant, no placed item anchor.
+-- Parameter names match the client RPC call, so every column reference
+-- below is table-qualified (purchase_id/col/grid_row are also columns).
 CREATE OR REPLACE FUNCTION public.farm_plant_crop(purchase_id uuid, col integer, grid_row integer)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
     v_user uuid := auth.uid();
     v_item public.garden_items%ROWTYPE;
     v_code text; v_info record; v_crop public.farm_crops%ROWTYPE;
+    v_col integer := col; v_row integer := grid_row;
     c0 integer; r0 integer; c1 integer; r1 integer;
 BEGIN
     IF v_user IS NULL THEN RAISE EXCEPTION 'not signed in'; END IF;
     PERFORM pg_advisory_xact_lock(hashtext('farm:' || v_user::text));
-    SELECT * INTO v_item FROM public.garden_items WHERE id = purchase_id AND user_id = v_user;
+    SELECT * INTO v_item FROM public.garden_items gi WHERE gi.id = purchase_id AND gi.user_id = v_user;
     IF NOT FOUND THEN RAISE EXCEPTION 'seed not found in your tray'; END IF;
     IF v_item.item_code NOT LIKE 'seed\_%' THEN RAISE EXCEPTION 'that is not a seed'; END IF;
     IF v_item.col IS NOT NULL THEN RAISE EXCEPTION 'seed was already placed'; END IF;
-    IF EXISTS (SELECT 1 FROM public.farm_crops WHERE purchase_id = v_item.id) THEN
+    IF EXISTS (SELECT 1 FROM public.farm_crops fc WHERE fc.purchase_id = v_item.id) THEN
         RAISE EXCEPTION 'seed was already planted';
     END IF;
     v_code := substr(v_item.item_code, 6);
     SELECT * INTO v_info FROM public.farm_crop_info(v_code);
     IF NOT FOUND THEN RAISE EXCEPTION 'unknown crop'; END IF;
-    c0 := col - v_info.footprint / 2; r0 := grid_row - v_info.footprint / 2;
+    c0 := v_col - v_info.footprint / 2; r0 := v_row - v_info.footprint / 2;
     c1 := c0 + v_info.footprint - 1; r1 := r0 + v_info.footprint - 1;
     IF EXISTS (
         SELECT 1 FROM public.farm_crops fc, public.farm_crop_info(fc.crop_code) fi
@@ -964,7 +970,7 @@ BEGIN
         RAISE EXCEPTION 'something is already there';
     END IF;
     INSERT INTO public.farm_crops(user_id, purchase_id, crop_code, col, grid_row)
-    VALUES (v_user, v_item.id, v_code, col, grid_row) RETURNING * INTO v_crop;
+    VALUES (v_user, v_item.id, v_code, v_col, v_row) RETURNING * INTO v_crop;
     RETURN to_jsonb(v_crop);
 END $$;
 
