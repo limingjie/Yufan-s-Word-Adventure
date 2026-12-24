@@ -523,8 +523,10 @@ export async function render(container, visitId = null) {
                         ${planeOwned ? "" : `<button class="btn btn-secondary" id="farmBuyPlaneBtn">Buy my own plane · ${coinIcon()} 500</button>`}
                     </div>` : ""}
                     ${catchHtml}
+                    <div class="farm-close-row"><button class="btn btn-secondary" id="farmTrayCloseBottom">Close</button></div>
                 </div>`;
             panelEl.querySelector("#farmTrayClose").addEventListener("click", () => { panelEl.style.display = "none"; });
+            panelEl.querySelector("#farmTrayCloseBottom")?.addEventListener("click", () => { panelEl.style.display = "none"; });
             panelEl.querySelectorAll(".farm-step").forEach((b) => b.addEventListener("click", () => {
                 const code = b.dataset.code;
                 const totalOthers = [...groups.entries()].filter(([c2]) => c2 !== code)

@@ -4873,7 +4873,28 @@ a.leaderboard-badge-count:hover{background:#ffefc2;text-decoration:none}
     font-size: 0.72rem; font-weight: 700; line-height: 1;
 }
 .shop-farm-line { font-size: 0.72rem; color: #4a7c59; line-height: 1.35; padding: 0 2px; }
-.farm-panel { max-width: 430px; }
+.farm-panel {
+    max-width: 430px;
+    /* The tray can hold dozens of rows: cap the panel at the viewport and
+       scroll inside it, or the head (and its Close button) grows off the
+       top of the screen and the panel can never be closed. */
+    max-height: calc(100dvh - 8rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+.farm-panel .farm-pop { flex: 1 1 auto; min-width: 0; width: 100%; }
+/* Keep the title + Close stuck to the top while the tray scrolls. */
+.farm-panel .farm-pop > .farm-pop-head:first-child {
+    position: sticky;
+    top: -0.5rem;
+    z-index: 2;
+    background: rgba(255, 250, 240, 0.97);
+    padding-top: 0.5rem;
+}
+.garden-fs[data-night="1"] .farm-panel .farm-pop > .farm-pop-head:first-child {
+    background: var(--chrome-night-bg, rgba(20, 33, 61, 0.97));
+}
+.farm-close-row { display: flex; justify-content: center; margin-top: 0.7rem; }
 .farm-pop-head { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.4rem; }
 .farm-pop-head .modal-close { margin-left: auto; }
 .farm-pop-icon { font-size: 1.6rem; }
