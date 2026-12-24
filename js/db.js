@@ -8,7 +8,7 @@ import { getCurrentUser } from "./auth.js";
 import { nextLevel, nextReviewDate, intervalDays, selectReviewQueue, sortPrioritizedWords } from "./lib/srs.js?v=p0"; // cache-bust: new exports selectReviewQueue/sortPrioritizedWords
 import { computeSunlight } from "./lib/growth.js";
 import { computeCoins, itemCost, isOneOffItem } from "./lib/coins.js";
-import { CAST_COST } from "./lib/fishing.js";
+import { CAST_COST, FISHING_DAILY_SECONDS } from "./lib/fishing.js";
 import { computeBonusEarning, BONUS_EFFECTIVE_DATE } from "./lib/bonus.js";
 import { firstAttemptRetention, weeklyRetention, retentionWindowStart } from "./lib/questions.js";
 import { cleanExample, sanitizeChinese } from "./lib/sense.js";
@@ -952,6 +952,48 @@ export async function castFishingNet(col, row) {
     const { data, error } = await supabase.rpc("fishing_cast", { p_col: col, p_grid_row: row });
     if (error) throw FISHING_MISSING.test(error.message || "") ? fishingUnavailable(error) : error;
     return data;
+}
+
+// ── Fishing daily time limit (5 minutes, after all missions) ─────────────
+// Fishing unlocks only when every daily mission is done (checked in the
+// garden page, like Tiny Lander's page-level unlock) and is capped at
+// FISHING_DAILY_SECONDS per day. The timer is server-authoritative: the
+// fishing_heartbeat RPC accrues elapsed time (max +15s per call, date
+// computed server-side in America/Vancouver) only while the client
+// reports the fishing panel open, and fishing_cast refuses once the
+// day's seconds are used up.
+const FISHING_TIME_MISSING = /fishing_time|fishing_heartbeat|does not exist|schema cache|42P01|PGRST20/i;
+function fishingTimeUnavailable(err) {
+    return new Error("Fishing is not available yet — ask a parent to run the fishing limit setup (sql/tmp_fishing_limit.sql) first.");
+}
+
+/** Today's fishing time state for the current learner (read-only). */
+export async function getFishingTime() {
+    const user = await getCurrentUser();
+    if (!user) return { play_date: null, seconds_used: 0, secondsLeft: FISHING_DAILY_SECONDS, available: false };
+    const { data, error } = await supabase
+        .from("fishing_time")
+        .select("play_date, seconds_used")
+        .eq("user_id", user.id)
+        .maybeSingle();
+    if (error) return { play_date: null, seconds_used: 0, secondsLeft: FISHING_DAILY_SECONDS, available: false };
+    const today = localYMD(new Date());
+    const used = data && data.play_date === today
+        ? Math.max(0, Math.min(FISHING_DAILY_SECONDS, Number(data.seconds_used) || 0))
+        : 0;
+    return {
+        play_date: data?.play_date ?? null,
+        seconds_used: used,
+        secondsLeft: FISHING_DAILY_SECONDS - used,
+        available: true,
+    };
+}
+
+/** Accrue fishing time server-side; returns seconds of fishing left today. */
+export async function fishingHeartbeat(playing) {
+    const { data, error } = await supabase.rpc("fishing_heartbeat", { p_playing: !!playing });
+    if (error) throw FISHING_TIME_MISSING.test(error.message || "") ? fishingTimeUnavailable(error) : error;
+    return Math.max(0, Math.min(FISHING_DAILY_SECONDS, Number(data) || 0));
 }
 
 export async function keepCatch(castId, keepIds) {

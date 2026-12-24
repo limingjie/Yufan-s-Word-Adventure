@@ -9,6 +9,17 @@
 // farm_hash32 in SQL) so the SQL cast RPC produces exactly the catch the
 // tests here describe. Generation itself happens server-side (fishing_cast).
 export const CAST_COST = 50;
+// Fishing is a reward activity (Mingjie, 2026-12-24): it unlocks only
+// once ALL of today's missions are done, and the learner gets
+// FISHING_DAILY_SECONDS of fishing per day. Time accrues server-side
+// (fishing_heartbeat RPC) only while the fishing panel is open, and
+// fishing_cast refuses a cast once the day's seconds are used up.
+export const FISHING_DAILY_SECONDS = 300; // 5 minutes
+export const FISHING_DAILY_MINUTES = FISHING_DAILY_SECONDS / 60;
+export function formatFishingTime(totalSeconds) {
+    const s = Math.max(0, Math.min(FISHING_DAILY_SECONDS, Math.floor(Number(totalSeconds) || 0)));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
 export const UNDERSIZED_CRAB_MM = 115;
 export const FINE_PER_UNDERSIZED_CRAB = 200;
 export const CRAB_CHANCE_PERCENT = 35; // each animal: 35% crab, 65% fish

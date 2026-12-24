@@ -22,6 +22,10 @@ import {
     castFishingNet,
     keepCatch,
     sellCatchItems,
+    getDailyProgress,
+    getLearnerSettings,
+    getFishingTime,
+    fishingHeartbeat,
 } from "../js/db.js";
 import { getCurrentProfile } from "../js/auth.js";
 import { getRankInfo } from "../js/lib/growth.js";
@@ -30,7 +34,8 @@ import { srsLabel } from "../js/lib/srs.js";
 import { createGarden, isRotatableCode } from "../js/lib/garden3d.js?v=auto2";
 import { shopList, SHOP, isPlaceable } from "../js/lib/coins.js";
 import { FARM_CROP_BY_CODE, cropStage, saleQuote, MAX_CARGO_ITEMS } from "../js/lib/farm.js";
-import { CAST_COST, UNDERSIZED_CRAB_MM, FINE_PER_UNDERSIZED_CRAB, catchLabel, trayLabel, catchPictureSvg, isUndersizedCrab, fineForKept } from "../js/lib/fishing.js";
+import { CAST_COST, UNDERSIZED_CRAB_MM, FINE_PER_UNDERSIZED_CRAB, catchLabel, trayLabel, catchPictureSvg, isUndersizedCrab, fineForKept, FISHING_DAILY_SECONDS, FISHING_DAILY_MINUTES, formatFishingTime } from "../js/lib/fishing.js";
+import { buildMissions, allMissionsDone } from "../js/lib/missions.js";
 import { runAfterActivity } from "../js/lib/awards.js";
 import { toast, celebrateEvents, actionToast } from "../js/lib/celebrate.js";
 import { showEarnHelp, showContextHelp, coinIcon } from "../js/lib/help.js";
@@ -610,8 +615,131 @@ export async function render(container, visitId = null) {
 
     let netPlaced = false;
     let pendingSort = null; // an unsorted cast survives closing the panel
-    function openFishPanel() {
+
+    // ── Fishing gate: all missions done + 5 minutes per day ─────────────
+    // Fishing is a reward (like Tiny Lander): it unlocks only once every
+    // daily mission is complete, and the learner gets
+    // FISHING_DAILY_SECONDS of fishing per day. Time counts only while
+    // this panel is open and is accrued server-side by the
+    // fishing_heartbeat RPC (fishing_cast also refuses once the day is
+    // used up, so the limit does not rest on this page alone).
+    let fishSecondsLeft = FISHING_DAILY_SECONDS;
+    let fishTimer = null; // 1s interval while the panel is open
+    let fishHeartbeatTicks = 0;
+    async function refreshFishGate() {
+        const [settings, time] = await Promise.all([getLearnerSettings(), getFishingTime()]);
+        const daily = await getDailyProgress(null, settings);
+        const missions = buildMissions(daily, settings);
+        fishSecondsLeft = time.secondsLeft;
+        return {
+            allDone: allMissionsDone(missions),
+            remaining: missions.filter((m) => !m.done),
+        };
+    }
+    function paintFishCountdown() {
+        const el = document.getElementById("fishTimeLeft");
+        if (el) el.textContent = formatFishingTime(fishSecondsLeft);
+    }
+    function stopFishTimer() {
+        if (!fishTimer) return;
+        clearInterval(fishTimer);
+        fishTimer = null;
+        // Final heartbeat with playing=false: banks the last seconds and
+        // clears the accrual anchor, so closed-panel time never counts.
+        fishingHeartbeat(false).then((left) => { fishSecondsLeft = left; }).catch(() => {});
+    }
+    function expireFishTime() {
+        fishSecondsLeft = 0;
+        stopFishTimer();
+        if (pendingSort) {
+            // A cast already paid for can always be sorted — but no new
+            // casts until tomorrow.
+            toast("⏱️ Your 5 minutes of fishing are up for today — finish sorting this catch, and fishing opens again tomorrow after your missions.", 4600);
+            paintFishCountdown();
+            return;
+        }
         const panelEl = fishPanel();
+        if (panelEl && panelEl.style.display !== "none") drawFishTimeUp(panelEl);
+    }
+    function startFishTimer() {
+        stopFishTimer();
+        fishHeartbeatTicks = 0;
+        // Anchor the server timer right away, then heartbeat every ~5s;
+        // the visible countdown ticks locally each second and re-syncs
+        // to the server value on every heartbeat.
+        fishingHeartbeat(true).then((left) => { fishSecondsLeft = left; paintFishCountdown(); }).catch(() => {});
+        fishTimer = setInterval(() => {
+            if (fishSecondsLeft > 0) fishSecondsLeft -= 1;
+            paintFishCountdown();
+            fishHeartbeatTicks += 1;
+            if (fishHeartbeatTicks % 5 === 0) {
+                fishingHeartbeat(true)
+                    .then((left) => { fishSecondsLeft = left; paintFishCountdown(); if (left <= 0) expireFishTime(); })
+                    .catch(() => {});
+            }
+            if (fishSecondsLeft <= 0) expireFishTime();
+        }, 1000);
+    }
+    function closeFishPanel() {
+        stopFishTimer();
+        const panelEl = fishPanel();
+        if (panelEl) panelEl.style.display = "none";
+    }
+    function drawFishTimeUp(panelEl) {
+        panelEl.innerHTML = `
+            <div class="farm-pop">
+                <div class="farm-pop-head"><span class="farm-pop-icon">🎣</span><strong>Fishing</strong>
+                    <button class="modal-close" id="fishClose" aria-label="Close">✕</button></div>
+                <p class="farm-pop-line">⏱️ Your <b>${FISHING_DAILY_MINUTES} minutes</b> of fishing for today are used up. Fishing opens again tomorrow — after you finish all your missions.</p>
+                <p class="farm-pop-line">Your kept catch is still in the Harvest tray whenever you want to sell it.</p>
+            </div>`;
+        panelEl.querySelector("#fishClose").addEventListener("click", closeFishPanel);
+    }
+    async function openFishPanel() {
+        const panelEl = fishPanel();
+        panelEl.style.display = "block";
+        panelEl.innerHTML = `
+            <div class="farm-pop">
+                <div class="farm-pop-head"><span class="farm-pop-icon">🎣</span><strong>Fishing</strong>
+                    <button class="modal-close" id="fishClose" aria-label="Close">✕</button></div>
+                <p class="farm-pop-line">Checking today's missions…</p>
+            </div>`;
+        panelEl.querySelector("#fishClose").addEventListener("click", closeFishPanel);
+        let gate;
+        try {
+            gate = await refreshFishGate();
+        } catch (err) {
+            panelEl.innerHTML = `
+                <div class="farm-pop">
+                    <div class="farm-pop-head"><span class="farm-pop-icon">🎣</span><strong>Fishing</strong>
+                        <button class="modal-close" id="fishClose" aria-label="Close">✕</button></div>
+                    <p class="farm-pop-line">Fishing could not be checked just now — please try again in a moment.</p>
+                </div>`;
+            panelEl.querySelector("#fishClose").addEventListener("click", closeFishPanel);
+            return;
+        }
+        if (!gate.allDone) {
+            stopFishTimer();
+            const rows = gate.remaining.map((m) => `
+                <div class="farm-row"><span class="farm-row-name"><b>${m.icon} ${esc(m.title)}</b>
+                <br><small>${m.locked ? `Add ${m.unlockTarget} words first` : `${m.current} / ${m.target}`}</small></span></div>`).join("");
+            panelEl.innerHTML = `
+                <div class="farm-pop">
+                    <div class="farm-pop-head"><span class="farm-pop-icon">🔒</span><strong>Fishing is locked</strong>
+                        <button class="modal-close" id="fishClose" aria-label="Close">✕</button></div>
+                    <p class="farm-pop-line">Fishing is a reward: finish <b>all of today's missions</b> first, then you get <b>${FISHING_DAILY_MINUTES} minutes</b> of fishing today.</p>
+                    ${rows}
+                    <div class="farm-actions">
+                        <a class="btn btn-primary" href="#/learner/home">← Back to Missions</a>
+                    </div>
+                </div>`;
+            panelEl.querySelector("#fishClose").addEventListener("click", closeFishPanel);
+            return;
+        }
+        if (fishSecondsLeft <= 0 && !pendingSort) {
+            drawFishTimeUp(panelEl);
+            return;
+        }
         const oceans = oceanCells();
         const drawStart = () => {
             panelEl.innerHTML = `
@@ -622,6 +750,7 @@ export async function render(container, visitId = null) {
                     <p class="farm-pop-line">Put your net on an ocean block, then haul it up to see what you caught. Each cast costs ${coinIcon()} <b>${CAST_COST}</b> and brings up 1–5 sea animals from around Victoria.</p>
                     <p class="farm-pop-line">🦀 Crabs under ${UNDERSIZED_CRAB_MM} mm must go back — keeping one costs a ${coinIcon()} ${FINE_PER_UNDERSIZED_CRAB} fine!</p>
                     <p class="farm-pop-line">You have ${coinIcon()} <b>${balance}</b> · ocean blocks: <b>${oceans.length}</b></p>
+                    <p class="farm-pop-line">⏱️ Fishing time left today: <b id="fishTimeLeft">${formatFishingTime(fishSecondsLeft)}</b> of ${formatFishingTime(FISHING_DAILY_SECONDS)}</p>
                     <div class="farm-actions">
                         ${netPlaced
                             ? `<button class="btn btn-primary" id="fishHaulBtn">⬆️ Haul up the net · ${coinIcon()} ${CAST_COST}</button>`
@@ -629,7 +758,7 @@ export async function render(container, visitId = null) {
                     </div>`
                     : `<p class="farm-pop-line">You need ocean blocks to fish. Add some <b>Ocean</b> tiles from the Shop (Waterfront) first, then come back and cast your net.</p>`}
                 </div>`;
-            panelEl.querySelector("#fishClose").addEventListener("click", () => { panelEl.style.display = "none"; });
+            panelEl.querySelector("#fishClose").addEventListener("click", closeFishPanel);
             panelEl.querySelector("#fishPlaceBtn")?.addEventListener("click", () => { netPlaced = true; drawStart(); });
             panelEl.querySelector("#fishHaulBtn")?.addEventListener("click", async (e) => {
                 e.target.disabled = true;
@@ -672,6 +801,7 @@ export async function render(container, visitId = null) {
                         <div class="farm-pop-head"><span class="farm-pop-icon">🕸️</span><strong>Your net came up!</strong>
                             <button class="modal-close" id="fishClose" aria-label="Close">✕</button></div>
                         <p class="farm-pop-line">You caught <b>${caught.length}</b> animal${caught.length === 1 ? "" : "s"}. Tap one, then throw it back if you don't want it — you can throw anything. Crabs under ${UNDERSIZED_CRAB_MM} mm <b>must</b> go back.</p>
+                        <p class="farm-pop-line">⏱️ Fishing time left today: <b id="fishTimeLeft">${formatFishingTime(fishSecondsLeft)}</b></p>
                         ${rows}
                         ${fine ? `<p class="farm-quote">⚠️ You are keeping <b>${fine / FINE_PER_UNDERSIZED_CRAB}</b> undersized crab(s). The fine is ${coinIcon()} <b>${fine}</b> when they go in the tray.</p>` : ""}
                         <div class="farm-actions">
@@ -679,7 +809,7 @@ export async function render(container, visitId = null) {
                             <button class="btn btn-primary" id="fishKeepBtn">🧺 Go in the tray (${kept.length})</button>
                         </div>
                     </div>`;
-                panelEl.querySelector("#fishClose").addEventListener("click", () => { panelEl.style.display = "none"; });
+                panelEl.querySelector("#fishClose").addEventListener("click", closeFishPanel);
                 panelEl.querySelectorAll(".fish-row").forEach((row) => row.addEventListener("click", () => { selectedId = row.dataset.fishId; draw(); }));
                 panelEl.querySelector("#fishThrowBtn")?.addEventListener("click", () => { if (selectedId) thrown.add(selectedId); selectedId = null; draw(); });
                 panelEl.querySelector("#fishKeepBtn")?.addEventListener("click", async (e) => {
@@ -691,7 +821,7 @@ export async function render(container, visitId = null) {
                         if (out?.fine) setBalance(balance - out.fine);
                         catchItems = await getCatchItems();
                         refreshFishBadge();
-                        panelEl.style.display = "none";
+                        closeFishPanel();
                         toast(out?.fine
                             ? `🧺 In the tray! But the undersized crab fine was ${coinIcon()} ${out.fine}. Next time throw the little ones back!`
                             : `🧺 ${keepIds.length} animal(s) in your tray — sell them from the Harvest tray with the cargo plane.`, 4600);
@@ -703,6 +833,7 @@ export async function render(container, visitId = null) {
             };
             draw();
         };
+        if (fishSecondsLeft > 0) startFishTimer();
         if (pendingSort) drawSort(pendingSort);
         else drawStart();
         panelEl.style.display = "block";

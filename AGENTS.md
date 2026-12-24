@@ -93,7 +93,14 @@ they may have drifted from the above and from the code — these `docs/*.md` and
 code are the source of truth).
 ## Fishing & Seaplane (Decision: ocean nets & Harbour Air)
 
-- Fishing lives in `js/lib/fishing.js` + SQL section 12. A cast costs
+- Fishing lives in `js/lib/fishing.js` + SQL section 12. It is a reward
+  activity (2026-12-24): the garden fishing panel unlocks only once all
+  of today's missions are done (`allMissionsDone`, client-checked like
+  Tiny Lander's unlock), and fishing is capped at 5 minutes per day
+  (300 s, accrued server-side by `fishing_heartbeat` into `fishing_time`
+  only while the panel is open; `fishing_cast` refuses once the day is
+  used up; a paid cast can always be sorted, and tray sales are not
+  time-gated). Deploy `sql/tmp_fishing_limit.sql` before use. A cast costs
   50 coins, needs an ocean block, and hauls 1–5 real Victoria sea animals
   (65% fish / 35% crab; fish classes 50/25/23/2, crab bands
   25/50/23/2 by carapace mm). A crab under 115 mm may not be kept —

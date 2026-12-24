@@ -1184,6 +1184,14 @@ DECLARE
 BEGIN
     IF v_user IS NULL THEN RAISE EXCEPTION 'not signed in'; END IF;
     PERFORM pg_advisory_xact_lock(hashtext('fishing:' || v_user::text));
+    -- Daily 5-minute fishing limit (see fishing_time / fishing_heartbeat
+    -- below): once today's 300 seconds are used, no new cast goes out.
+    IF EXISTS (SELECT 1 FROM public.fishing_time ft
+               WHERE ft.user_id = v_user
+                 AND ft.play_date = (now() AT TIME ZONE 'America/Vancouver')::date
+                 AND ft.seconds_used >= 300) THEN
+        RAISE EXCEPTION 'Your 5 minutes of fishing for today are up — fishing opens again tomorrow, after your missions.';
+    END IF;
     IF NOT EXISTS (SELECT 1 FROM public.garden_items gi
                    WHERE gi.user_id = v_user AND gi.item_code = 'ocean'
                      AND gi.col = p_col AND gi.grid_row = p_grid_row) THEN
@@ -1312,3 +1320,101 @@ REVOKE ALL ON FUNCTION public.fishing_cast(integer, integer),
     public.fishing_keep_catch(uuid, uuid[]), public.fishing_sell_catch(uuid[]) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.fishing_cast(integer, integer),
     public.fishing_keep_catch(uuid, uuid[]), public.fishing_sell_catch(uuid[]) TO authenticated;
+
+-- ── Fishing daily time limit: 5 minutes, only after all missions ──────
+-- (Same DDL as sql/tmp_fishing_limit.sql.) Fishing is a reward activity:
+-- the garden page unlocks it only when every daily mission is done
+-- (client-checked, like Tiny Lander's unlock), and this table + RPC cap
+-- the actual fishing at 300 seconds per day. The date is computed
+-- server-side in America/Vancouver — the client never supplies it — and
+-- time accrues only while the client heartbeats with p_playing = true
+-- (the fishing panel is open), at most +15 seconds per call. A final
+-- p_playing = false heartbeat banks the last seconds and clears the
+-- accrual anchor so closed-panel time is never charged. fishing_cast
+-- (above) refuses a new cast once the day's 300 seconds are used up.
+CREATE TABLE IF NOT EXISTS public.fishing_time (
+    user_id uuid PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+    play_date date DEFAULT NULL,
+    seconds_used int NOT NULL DEFAULT 0 CHECK (seconds_used BETWEEN 0 AND 300),
+    last_heartbeat_at timestamptz DEFAULT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.fishing_time ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "fishing_time_select_own" ON public.fishing_time;
+CREATE POLICY "fishing_time_select_own"
+  ON public.fishing_time FOR SELECT
+  USING (user_id = auth.uid());
+
+DROP POLICY IF EXISTS "fishing_time_parent_select_learners" ON public.fishing_time;
+CREATE POLICY "fishing_time_parent_select_learners"
+  ON public.fishing_time FOR SELECT
+  USING (
+    public.is_parent()
+    AND EXISTS (SELECT 1 FROM public.profiles WHERE id = user_id AND role = 'learner')
+  );
+
+-- No direct INSERT / UPDATE / DELETE policies: all writes go through the
+-- SECURITY DEFINER heartbeat below so the timer cannot be forged.
+
+CREATE OR REPLACE FUNCTION public.fishing_heartbeat(p_playing boolean)
+RETURNS int
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_uid     uuid := auth.uid();
+  v_now     timestamptz := now();
+  v_date    date := (now() AT TIME ZONE 'America/Vancouver')::date;
+  v_row     record;
+  v_elapsed int;
+  v_used    int;
+  v_next_hb timestamptz;
+BEGIN
+  IF v_uid IS NULL OR NOT EXISTS (
+    SELECT 1 FROM public.profiles WHERE id = v_uid AND role = 'learner'
+  ) THEN
+    RAISE EXCEPTION 'Only authenticated learners can fish';
+  END IF;
+
+  INSERT INTO public.fishing_time (user_id, play_date, seconds_used, last_heartbeat_at, updated_at)
+  VALUES (v_uid, v_date, 0, CASE WHEN p_playing THEN v_now ELSE NULL END, v_now)
+  ON CONFLICT (user_id) DO NOTHING;
+
+  SELECT play_date, seconds_used, last_heartbeat_at
+  INTO v_row
+  FROM public.fishing_time
+  WHERE user_id = v_uid
+  FOR UPDATE;
+
+  IF v_row.play_date IS DISTINCT FROM v_date THEN
+    v_used := 0;
+    v_next_hb := CASE WHEN p_playing THEN v_now ELSE NULL END;
+  ELSE
+    v_elapsed := CASE
+      WHEN v_row.last_heartbeat_at IS NULL THEN 0
+      ELSE GREATEST(0, LEAST(15, FLOOR(EXTRACT(EPOCH FROM (v_now - v_row.last_heartbeat_at)))::int))
+    END;
+    v_used := LEAST(300, COALESCE(v_row.seconds_used, 0) + v_elapsed);
+    v_next_hb := CASE
+      WHEN NOT p_playing THEN NULL
+      WHEN v_row.last_heartbeat_at IS NULL OR v_elapsed >= 15 THEN v_now
+      ELSE v_row.last_heartbeat_at + make_interval(secs => v_elapsed)
+    END;
+  END IF;
+
+  UPDATE public.fishing_time
+  SET play_date = v_date,
+      seconds_used = v_used,
+      last_heartbeat_at = v_next_hb,
+      updated_at = v_now
+  WHERE user_id = v_uid;
+
+  RETURN GREATEST(0, 300 - v_used);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.fishing_heartbeat(boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.fishing_heartbeat(boolean) TO authenticated;
