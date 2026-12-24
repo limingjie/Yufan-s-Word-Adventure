@@ -4902,3 +4902,10 @@ a.leaderboard-badge-count:hover{background:#ffefc2;text-decoration:none}
 }
 .farm-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
 .farm-actions .btn, .farm-pop .btn { min-height: 44px; }
+
+/* ── Fishing: catch sorting rows + tray pictures ──────────────────────── */
+.fish-row { cursor: pointer; border-radius: 10px; padding-left: 0.4rem; padding-right: 0.4rem; }
+.fish-row.fish-selected { background: #eaf4fb; outline: 2px solid #4a90d9; }
+.fish-row.fish-thrown { opacity: 0.45; }
+.fish-pic { display: inline-flex; flex: none; width: 44px; height: 44px; align-items: center; justify-content: center; }
+.fish-warn { background: #fdecea; color: #b3261e; text-transform: none; }

@@ -8,6 +8,7 @@ import { getCurrentUser } from "./auth.js";
 import { nextLevel, nextReviewDate, intervalDays, selectReviewQueue, sortPrioritizedWords } from "./lib/srs.js?v=p0"; // cache-bust: new exports selectReviewQueue/sortPrioritizedWords
 import { computeSunlight } from "./lib/growth.js";
 import { computeCoins, itemCost, isOneOffItem } from "./lib/coins.js";
+import { CAST_COST } from "./lib/fishing.js";
 import { computeBonusEarning, BONUS_EFFECTIVE_DATE } from "./lib/bonus.js";
 import { firstAttemptRetention, weeklyRetention, retentionWindowStart } from "./lib/questions.js";
 import { cleanExample, sanitizeChinese } from "./lib/sense.js";
@@ -788,13 +789,15 @@ export async function getUserCoins() {
     const user = await getCurrentUser();
     if (!user) return { earned: 0, spent: 0, balance: 0 };
 
-    const [wordsRes, testCounts, badgeRes, itemsRes, bonus, farmSalesNet] = await Promise.all([
+    const [wordsRes, testCounts, badgeRes, itemsRes, bonus, farmSalesNet, fishingSalesNet, fishingSpend] = await Promise.all([
         supabase.from("words").select("id", { count: "exact", head: true }).eq("user_id", user.id),
         getTestCountsForUser(user.id),
         supabase.from("achievements").select("id", { count: "exact", head: true }).eq("user_id", user.id),
         getAllGardenItemRows(user.id, "item_code, col, grid_row"),
         getBonusEarningForUser(user.id),
         getFarmSalesNetForUser(user.id),
+        getFishingSalesNetForUser(user.id),
+        getFishingSpendForUser(user.id),
     ]);
 
     const wordsAdded = wordsRes.count || 0;
@@ -810,7 +813,7 @@ export async function getUserCoins() {
         .filter((r) => r.item_code === "car" && r.col != null && r.grid_row != null)
         .filter((r) => parkingCells.has(`${r.col}:${r.grid_row}`)).length;
 
-    const earned = computeCoins({ wordsAdded, testsTaken, testsCorrect, badgeCount, parkedCars, bonusCoins: bonus.extraCoins + farmSalesNet });
+    const earned = computeCoins({ wordsAdded, testsTaken, testsCorrect, badgeCount, parkedCars, bonusCoins: bonus.extraCoins + farmSalesNet + fishingSalesNet });
     const seenOneOff = new Set();
     const spent = (Array.isArray(itemsRes.data) ? itemsRes.data : []).reduce((s, r) => {
         if (isOneOffItem(r.item_code)) {
@@ -818,8 +821,8 @@ export async function getUserCoins() {
             seenOneOff.add(r.item_code);
         }
         return s + itemCost(r.item_code);
-    }, 0);
-    return { earned, spent, balance: earned - spent, bonus, farmSalesNet };
+    }, 0) + fishingSpend;
+    return { earned, spent, balance: earned - spent, bonus, farmSalesNet, fishingSalesNet, fishingSpend };
 }
 
 
@@ -892,6 +895,74 @@ export async function collectFarmCrop(cropId) {
 export async function sellHarvestItems(ids) {
     const { data, error } = await supabase.rpc("farm_sell_harvest", { ids });
     if (error) throw FARM_MISSING.test(error.message || "") ? farmUnavailable(error) : error;
+    return data;
+}
+
+// ── Fishing (ocean nets, catch sorting, fines, catch sales) ────────────────
+// Tables/RPCs come from sql/tmp_fishing.sql (merged into SUPABASE_SETUP.sql
+// section 12). Coins stay derived: casting writes a fishing_casts ledger
+// row (50-coin cost, plus any undersized-crab fine at sorting time) and a
+// sale writes a fishing_sales ledger row; getUserCoins folds both in.
+// Generation/keeping/selling are server RPCs, so a catch cannot be kept
+// twice, an undersized fine cannot be dodged by editing the client, and
+// nothing can be sold twice. Affordability is checked here first (the same
+// pattern as buyGardenItemsNow) so the refusal message is friendly.
+const FISHING_MISSING = /fishing_|does not exist|schema cache|42P01|PGRST20/i;
+function fishingUnavailable(err) {
+    return new Error("Fishing is not available yet — ask a parent to run the fishing setup (sql/tmp_fishing.sql) first.");
+}
+
+export async function getFishingSalesNetForUser(userId) {
+    if (!userId) return 0;
+    const { data, error } = await supabase.from("fishing_sales").select("net").eq("user_id", userId);
+    if (error) return 0; // table missing pre-SQL: no fishing income yet
+    return (data || []).reduce((sum, r) => sum + (r.net || 0), 0);
+}
+
+export async function getFishingSpendForUser(userId) {
+    if (!userId) return 0;
+    const { data, error } = await supabase.from("fishing_casts").select("cost, fine").eq("user_id", userId);
+    if (error) return 0; // table missing pre-SQL: no casts yet
+    return (data || []).reduce((sum, r) => sum + (r.cost || 0) + (r.fine || 0), 0);
+}
+
+// Tray (kept, unsold) catch items only, oldest first. Every animal is its
+// own row — the tray lists them one by one.
+export async function getCatchItems() {
+    const user = await getCurrentUser();
+    if (!user) return [];
+    const { data, error } = await supabase
+        .from("fishing_catch_items")
+        .select("id, user_id, cast_id, kind, species_code, species_name, size_cm, size_mm, size_class, sell_price, status, created_at")
+        .eq("user_id", user.id)
+        .eq("status", "tray")
+        .order("created_at", { ascending: true });
+    if (error) {
+        if (FISHING_MISSING.test(error.message || "")) return [];
+        throw error;
+    }
+    return data || [];
+}
+
+export async function castFishingNet(col, row) {
+    const { balance } = await getUserCoins();
+    if (balance < CAST_COST) {
+        throw new Error(`You need ${CAST_COST} coins to cast the net — you have ${balance}. Earn more coins first!`);
+    }
+    const { data, error } = await supabase.rpc("fishing_cast", { p_col: col, p_grid_row: row });
+    if (error) throw FISHING_MISSING.test(error.message || "") ? fishingUnavailable(error) : error;
+    return data;
+}
+
+export async function keepCatch(castId, keepIds) {
+    const { data, error } = await supabase.rpc("fishing_keep_catch", { p_cast_id: castId, keep_ids: keepIds });
+    if (error) throw FISHING_MISSING.test(error.message || "") ? fishingUnavailable(error) : error;
+    return data;
+}
+
+export async function sellCatchItems(ids) {
+    const { data, error } = await supabase.rpc("fishing_sell_catch", { ids });
+    if (error) throw FISHING_MISSING.test(error.message || "") ? fishingUnavailable(error) : error;
     return data;
 }
 

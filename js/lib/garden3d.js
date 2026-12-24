@@ -59,6 +59,7 @@ import {
     seedCodeForCrop,
     cropCodeFromSeedCode,
 } from "./farm.js";
+import { findOceanRun } from "./fishing.js";
 
 const PHRASES = ["Great!", "Yay!", "Nice!", "Wow!", "Bloom! 🌸", "Keep going!", "Lovely!", "Hello! 👋", "So pretty!"];
 const STRUCTURE_CODES = ["pond", "fountain", "cottage"];
@@ -1570,6 +1571,53 @@ export function createGarden(canvas, opts = {}) {
         }
         g.rotation.order = "YZX";
         g.scale.setScalar(1.35);
+        return g;
+    }
+    // Harbour Air seaplane: blue fuselage on two floats, high wing, and a
+    // HARBOUR AIR sign on both sides. Faces +x, floats rest on local y=0.
+    // It only appears when the garden has a straight run of 10+ ocean
+    // blocks (see syncSeaplane / findOceanRun in fishing.js).
+    function harbourAirSignTexture() {
+        const cv = document.createElement("canvas");
+        cv.width = 512; cv.height = 96;
+        const ctx = cv.getContext("2d");
+        ctx.fillStyle = "#0b6fb8";
+        ctx.fillRect(0, 0, cv.width, cv.height);
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 56px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("HARBOUR AIR", 256, 52, 480);
+        const tex = new THREE.CanvasTexture(cv);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        return tex;
+    }
+    function buildSeaplane() {
+        const g = new THREE.Group();
+        const blue = farmMat(0x0b6fb8), blueDk = farmMat(0x085a94), white = farmMat(0xf4f8fb);
+        bcyl(g, 0.19, 0.92, 0, 0.52, 0, blue, "x", false, true); // fuselage
+        bball(g, 0.28, 0.19, 0.19, 0.48, 0.52, 0, blue); // nose
+        bball(g, 0.1, 0.07, 0.13, 0.54, 0.62, 0, PAL.buildingDark); // cockpit
+        bbox(g, 0.44, 0.05, 1.5, -0.02, 0.74, 0, white); // high wing
+        const fin = bbox(g, 0.32, 0.4, 0.05, -0.52, 0.86, 0, blueDk);
+        fin.rotation.z = 0.28;
+        bbox(g, 0.28, 0.04, 0.7, -0.56, 0.72, 0, white); // stabilizer
+        bcyl(g, 0.085, 0.3, 0.1, 0.55, 0, PAL.eyeDark, "x"); // propeller hub
+        for (const sgn of [1, -1]) {
+            // Twin floats on struts — it lands on water, not wheels.
+            bcyl(g, 0.07, 0.85, 0, 0.07, 0.24 * sgn, blueDk, "x", false, true);
+            bbox(g, 0.05, 0.3, 0.05, 0.18, 0.3, 0.24 * sgn, PAL.pole);
+            bbox(g, 0.05, 0.3, 0.05, -0.22, 0.3, 0.24 * sgn, PAL.pole);
+            // HARBOUR AIR sign along the fuselage side.
+            const sign = new THREE.Mesh(unitPlaneGeo, new THREE.MeshStandardMaterial({ map: harbourAirSignTexture(), roughness: 1 }));
+            sign.scale.set(0.72, 0.135, 1);
+            sign.position.set(-0.02, 0.56, 0.196 * sgn);
+            if (sgn < 0) sign.rotation.y = Math.PI;
+            sign.userData.sharedGeometry = true;
+            g.add(sign);
+        }
+        g.rotation.order = "YZX";
+        g.scale.setScalar(1.3);
         return g;
     }
     // ── Phase 2 buildings: chunky soft pastel (concept-art style) ─────────────
@@ -4365,6 +4413,7 @@ export function createGarden(canvas, opts = {}) {
     let farmBadges = []; // ripe badge sprites { sprite, baseY, phase }
     let farmStageSig = ""; // stage signature, for the slow growth re-check
     let cargoFlight = null; // sale animation state (see flyCargoPlane)
+    let seaplane = null; // { group, run, key } — Harbour Air, ocean-run only
     let holidayAnim = []; // { obj, phase, kind: "bob"|"spin"|"twinkle", baseY }
     let plantSprites = []; // plant: { group, baseY, phase, wordId, due, pop?, dropEntry? } | drop: { sprite, baseY, phase, drop:true }
     let vehicleSprites = []; // { group, id, code, phase } — 3D voxel models
@@ -6088,6 +6137,7 @@ export function createGarden(canvas, opts = {}) {
         buildPlants(true);
         buildItems();
         buildFarmCrops();
+        syncSeaplane();
         buildHoliday();
         if (!userChangedView) {
             dist = defaultViewDistance();
@@ -6191,10 +6241,53 @@ export function createGarden(canvas, opts = {}) {
                 }
         // Night glow: only freshly built groups can be out of sync.
         for (const g of rebuiltGroups) updateNightGlow(g);
+        if (groundAffecting) syncSeaplane();
         if (arrange) parkMoversForArrange();
         renderer.shadowMap.needsUpdate = true;
     }
 
+
+    // ── Seaplane: Harbour Air visits only gardens with a 10+ ocean run ────
+    function syncSeaplane() {
+        const ocean = [];
+        for (const [key, cell] of currentCells) {
+            if (cell.surface !== "ocean") continue;
+            const [c, r] = key.split(":").map(Number);
+            ocean.push({ col: c, row: r });
+        }
+        const run = findOceanRun(ocean);
+        const key = run ? `${run.axis}:${run.start.col},${run.start.row}:${run.length}` : "";
+        if (seaplane && seaplane.key === key) return;
+        if (seaplane) { disposeOne(seaplane.group); seaplane = null; }
+        if (!run) return;
+        const group = buildSeaplane();
+        group.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+        scene.add(group);
+        seaplane = { group, run, key };
+        updateSeaplane(0);
+    }
+    function updateSeaplane(t) {
+        if (!seaplane) return;
+        const { group, run } = seaplane;
+        const horiz = run.axis === "x";
+        const sx = worldX(run.start.col), sz = worldZ(run.start.row);
+        const ex = worldX(run.end.col), ez = worldZ(run.end.row);
+        const hx = horiz ? 1 : 0, hz = horiz ? 0 : 1;
+        const waterY = TOP + 0.03;
+        const CYCLE = 32, ph = t % CYCLE;
+        // Timeline: 0-6 approach+land, 6-10 taxi, 10-17 rest on the water,
+        // 17-22 takeoff, 22-32 away (hidden).
+        let along, y, visible = true;
+        const runLen = Math.hypot(ex - sx, ez - sz);
+        if (ph < 6) { const u = ph / 6; along = -5 + u * 6; y = waterY + (1 - u) * 2.4; }
+        else if (ph < 10) { const u = (ph - 6) / 4; along = 1 + u * runLen * 0.45; y = waterY; }
+        else if (ph < 17) { along = 1 + runLen * 0.45; y = waterY + Math.sin(t * 1.7) * 0.03; }
+        else if (ph < 22) { const u = (ph - 17) / 5; along = 1 + runLen * 0.45 + u * (runLen * 0.55 + 7); y = waterY + u * u * 3.2; }
+        else { visible = false; along = 0; y = waterY; }
+        group.visible = visible;
+        group.position.set(sx + hx * along, y, sz + hz * along);
+        group.rotation.set(0, Math.atan2(-hz, hx), 0);
+    }
 
     // ── Farm crops: layer build, controller API, cargo sale flight ─────────
     function buildFarmCrops() {
@@ -8421,6 +8514,7 @@ export function createGarden(canvas, opts = {}) {
         updateArrivals(dt);
         updateParticles(dt); // placement sparkles stay live while frozen
         updateCargoFlight(); // sale flight stays live while frozen (Arrange/shop)
+        if (!frozen) updateSeaplane(t);
         if (!frozen)
             for (const badge of farmBadges)
                 badge.sprite.position.y = badge.baseY + Math.sin(t * 2.4 + badge.phase) * 0.06;
@@ -9357,6 +9451,7 @@ export function createGarden(canvas, opts = {}) {
         buildPlants(true);
         buildItems();
         buildFarmCrops();
+        syncSeaplane();
         buildHoliday();
         renderer.shadowMap.needsUpdate = true;
         return true;
@@ -9364,6 +9459,7 @@ export function createGarden(canvas, opts = {}) {
 
     function dispose() {
         finishCargoFlight();
+        if (seaplane) { disposeOne(seaplane.group); seaplane = null; }
         cancelSquishPress(false);
         cancelAnimationFrame(raf);
         ro.disconnect();

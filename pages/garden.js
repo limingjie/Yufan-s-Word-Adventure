@@ -18,6 +18,10 @@ import {
     plantFarmCrop,
     collectFarmCrop,
     sellHarvestItems,
+    getCatchItems,
+    castFishingNet,
+    keepCatch,
+    sellCatchItems,
 } from "../js/db.js";
 import { getCurrentProfile } from "../js/auth.js";
 import { getRankInfo } from "../js/lib/growth.js";
@@ -26,6 +30,7 @@ import { srsLabel } from "../js/lib/srs.js";
 import { createGarden, isRotatableCode } from "../js/lib/garden3d.js?v=auto2";
 import { shopList, SHOP, isPlaceable } from "../js/lib/coins.js";
 import { FARM_CROP_BY_CODE, cropStage, saleQuote, MAX_CARGO_ITEMS } from "../js/lib/farm.js";
+import { CAST_COST, UNDERSIZED_CRAB_MM, FINE_PER_UNDERSIZED_CRAB, catchLabel, trayLabel, catchPictureSvg, isUndersizedCrab, fineForKept } from "../js/lib/fishing.js";
 import { runAfterActivity } from "../js/lib/awards.js";
 import { toast, celebrateEvents, actionToast } from "../js/lib/celebrate.js";
 import { showEarnHelp, showContextHelp, coinIcon } from "../js/lib/help.js";
@@ -52,6 +57,7 @@ export async function render(container, visitId = null) {
     let words, dueRows, sunData, coins, items, plantRows;
     let farmCrops = [];
     let harvestItems = [];
+    let catchItems = [];
     if (readOnly) {
         const [visit, me] = await Promise.all([getGardenVisitData(visitId), getCurrentProfile()]);
         if (!visit.canVisit) {
@@ -77,7 +83,7 @@ export async function render(container, visitId = null) {
         plantRows = visit.plantRows;
         farmCrops = visit.farmCrops || [];
     } else {
-        [words, dueRows, sunData, coins, items, plantRows, farmCrops, harvestItems] = await Promise.all([
+        [words, dueRows, sunData, coins, items, plantRows, farmCrops, harvestItems, catchItems] = await Promise.all([
             getWordsWithSRS(),
             getWordsForReviewToday(),
             getUserSunlight(),
@@ -86,6 +92,7 @@ export async function render(container, visitId = null) {
             getGardenPlants(),
             getFarmCrops(),
             getHarvestItems(),
+            getCatchItems(),
         ]);
     }
     const ownerName = visitProfile?.display_name || "Learner";
@@ -210,7 +217,8 @@ export async function render(container, visitId = null) {
                     <span style="flex:1"></span>
                     ${readOnly ? "" : `<span class="gt-coin" title="Coins"><span class="gt-coin-dot" aria-hidden="true"></span><b id="coinWallet">${balance}</b></span>
                     <button id="shopBtn" class="btn btn-secondary btn-sm gt-icon-btn" aria-label="Shop">🛒<span class="gt-label"> Shop</span></button>
-                    <button id="harvestBtn" class="btn btn-secondary btn-sm gt-icon-btn" aria-label="Harvest tray" title="Harvest tray — sell what you grew">🧺<span class="gt-label"> Harvest</span><span id="harvestBadge" class="gt-badge" style="display:none"></span></button>`}
+                    <button id="harvestBtn" class="btn btn-secondary btn-sm gt-icon-btn" aria-label="Harvest tray" title="Harvest tray — sell what you grew">🧺<span class="gt-label"> Harvest</span><span id="harvestBadge" class="gt-badge" style="display:none"></span></button>
+                    <button id="fishBtn" class="btn btn-secondary btn-sm gt-icon-btn" aria-label="Fishing" title="Fishing — cast a net on your ocean">🎣<span class="gt-label"> Fishing</span><span id="fishBadge" class="gt-badge" style="display:none"></span></button>`}
                     <button id="musicBtn" class="btn btn-secondary btn-sm gt-icon-btn" title="Sound controls" aria-haspopup="dialog" aria-expanded="false">${audioIcon()}</button>
                     ${readOnly ? "" : `<button id="helpBtn" class="help-btn" title="How to earn">?</button>`}
                 </div>
@@ -291,6 +299,7 @@ export async function render(container, visitId = null) {
             <div id="itemPanel" class="garden-itempanel" style="display:none"></div>
             <div id="autoArrangePanel" class="garden-itempanel auto-arrange-panel" style="display:none" role="dialog" aria-label="Auto-arrange plants preview"></div>
             <div id="farmPanel" class="garden-itempanel farm-panel" style="display:none" role="dialog" aria-label="Farm"></div>
+            <div id="fishPanel" class="garden-itempanel farm-panel" style="display:none" role="dialog" aria-label="Fishing"></div>
         </div>`;
 
     // ── 3D scene ────────────────────────────────────────────────────────────
@@ -438,6 +447,8 @@ export async function render(container, visitId = null) {
     }
 
     let harvestSel = new Map(); // crop_code -> selected count
+    let catchSel = new Set(); // catch item ids picked for the next trip
+    let catchSelInit = false;
     let selling = false;
     function openHarvestPanel() {
         const panelEl = farmPanel();
@@ -459,6 +470,29 @@ export async function render(container, visitId = null) {
         const draw = () => {
             const sel = selectedItems();
             const quote = saleQuote(sel, planeOwned);
+            // Catch section: every animal is its own row (picture + label +
+            // its own price), sold in its own cargo-plane trip, same rules.
+            for (const it of catchItems) if (!catchSelInit) catchSel.add(it.id);
+            catchSelInit = true;
+            for (const id of [...catchSel]) if (!catchItems.some((i) => i.id === id)) catchSel.delete(id);
+            const catchSelItems = catchItems.filter((i) => catchSel.has(i.id)).slice(0, MAX_CARGO_ITEMS);
+            const catchQuote = saleQuote(catchSelItems, planeOwned);
+            const catchHtml = catchItems.length ? `
+                <div class="farm-pop-head" style="margin-top:0.7rem"><span class="farm-pop-icon">🎣</span><strong>Catch Tray</strong></div>
+                ${catchItems.map((it) => `
+                <div class="farm-row fish-row${catchSel.has(it.id) ? " fish-selected" : ""}" data-catch-id="${it.id}">
+                    <span class="fish-pic">${catchPictureSvg(it, 44)}</span>
+                    <span class="farm-row-name"><b>${esc(trayLabel(it))}</b><br>
+                    <small>sells for ${coinIcon()} ${it.sell_price}${catchSel.has(it.id) ? " · picked for this trip" : ""}</small></span>
+                </div>`).join("")}
+                <p class="farm-pop-line">${planeOwned
+                    ? "🛩️ Your cargo plane flies free — you keep every coin!"
+                    : "🛩️ No cargo plane yet: renting one costs half the sale price."}</p>
+                <p class="farm-quote">Sell <b>${catchQuote.count}</b> animal${catchQuote.count === 1 ? "" : "s"} (max ${MAX_CARGO_ITEMS} per trip)<br>
+                    Sale price ${coinIcon()} ${catchQuote.gross}${catchQuote.rent ? ` · plane rent −${coinIcon()} ${catchQuote.rent}` : ""} · <b>You get ${coinIcon()} ${catchQuote.net}</b></p>
+                <div class="farm-actions">
+                    <button class="btn btn-primary" id="catchSellBtn" ${catchQuote.count ? "" : "disabled"}>🛩️ Sell catch by cargo plane</button>
+                </div>` : "";
             const rows = [...groups.entries()].map(([code, g]) => {
                 const def = FARM_CROP_BY_CODE[code];
                 const n = Math.min(harvestSel.get(code) || 0, g.length);
@@ -477,7 +511,7 @@ export async function render(container, visitId = null) {
                 <div class="farm-pop">
                     <div class="farm-pop-head"><span class="farm-pop-icon">🧺</span><strong>Harvest Tray</strong>
                         <button class="modal-close" id="farmTrayClose" aria-label="Close">✕</button></div>
-                    ${harvestItems.length ? rows : `<p class="farm-pop-line">Nothing to sell yet. Plant seeds, wait for them to ripen, then tap a ripe crop to collect it.</p>`}
+                    ${harvestItems.length ? rows : catchItems.length ? "" : `<p class="farm-pop-line">Nothing to sell yet. Plant seeds, wait for them to ripen, then tap a ripe crop to collect it.</p>`}
                     ${harvestItems.length ? `
                     <p class="farm-pop-line">${planeOwned
                         ? "🛩️ Your cargo plane flies free — you keep every coin!"
@@ -488,6 +522,7 @@ export async function render(container, visitId = null) {
                         <button class="btn btn-primary" id="farmSellBtn" ${quote.count ? "" : "disabled"}>🛩️ Sell by cargo plane</button>
                         ${planeOwned ? "" : `<button class="btn btn-secondary" id="farmBuyPlaneBtn">Buy my own plane · ${coinIcon()} 500</button>`}
                     </div>` : ""}
+                    ${catchHtml}
                 </div>`;
             panelEl.querySelector("#farmTrayClose").addEventListener("click", () => { panelEl.style.display = "none"; });
             panelEl.querySelectorAll(".farm-step").forEach((b) => b.addEventListener("click", () => {
@@ -524,11 +559,153 @@ export async function render(container, visitId = null) {
                     e.target.disabled = false;
                 } finally { selling = false; }
             });
+            panelEl.querySelectorAll("[data-catch-id]").forEach((row) => row.addEventListener("click", () => {
+                const id = row.dataset.catchId;
+                if (catchSel.has(id)) catchSel.delete(id); else catchSel.add(id);
+                draw();
+            }));
+            panelEl.querySelector("#catchSellBtn")?.addEventListener("click", async (e) => {
+                if (selling) return;
+                selling = true; e.target.disabled = true;
+                try {
+                    const ids = catchSelItems.map((i) => i.id);
+                    const sale = await sellCatchItems(ids);
+                    setBalance(balance + (sale.net || 0));
+                    catchItems = await getCatchItems();
+                    catchSel = new Set(); catchSelInit = false;
+                    refreshFishBadge();
+                    panelEl.style.display = "none";
+                    controller?.flyCargoPlane({ owned: planeOwned });
+                    toast(`🛩️ Sold your catch! Sale ${coinIcon()} ${sale.gross}${sale.rent ? `, plane rent ${coinIcon()} ${sale.rent}` : ""} — you got ${coinIcon()} ${sale.net}.`, 4600);
+                } catch (err) {
+                    toast(err.message || "The sale did not go through — your catch is still in the tray.");
+                    e.target.disabled = false;
+                } finally { selling = false; }
+            });
         };
         draw();
         panelEl.style.display = "block";
     }
     if (!readOnly) document.getElementById("harvestBtn")?.addEventListener("click", openHarvestPanel);
+
+    // ── Fishing: cast a net on the ocean, sort the catch, sell from tray ──
+    const fishPanel = () => document.getElementById("fishPanel");
+    const oceanCells = () => items.filter((i) => i.item_code === "ocean" && i.col != null)
+        .map((i) => ({ col: i.col, row: i.grid_row }));
+    function refreshFishBadge() {
+        const badge = document.getElementById("fishBadge");
+        if (!badge) return;
+        badge.style.display = catchItems.length ? "" : "none";
+        badge.textContent = String(catchItems.length);
+        badge.title = `${catchItems.length} animal(s) in your catch tray`;
+    }
+    refreshFishBadge();
+    function setBalance(next) {
+        balance = next;
+        const walletEl = document.getElementById("coinWallet");
+        if (walletEl) walletEl.textContent = balance;
+    }
+
+    let netPlaced = false;
+    let pendingSort = null; // an unsorted cast survives closing the panel
+    function openFishPanel() {
+        const panelEl = fishPanel();
+        const oceans = oceanCells();
+        const drawStart = () => {
+            panelEl.innerHTML = `
+                <div class="farm-pop">
+                    <div class="farm-pop-head"><span class="farm-pop-icon">🎣</span><strong>Fishing</strong>
+                        <button class="modal-close" id="fishClose" aria-label="Close">✕</button></div>
+                    ${oceans.length ? `
+                    <p class="farm-pop-line">Put your net on an ocean block, then haul it up to see what you caught. Each cast costs ${coinIcon()} <b>${CAST_COST}</b> and brings up 1–5 sea animals from around Victoria.</p>
+                    <p class="farm-pop-line">🦀 Crabs under ${UNDERSIZED_CRAB_MM} mm must go back — keeping one costs a ${coinIcon()} ${FINE_PER_UNDERSIZED_CRAB} fine!</p>
+                    <p class="farm-pop-line">You have ${coinIcon()} <b>${balance}</b> · ocean blocks: <b>${oceans.length}</b></p>
+                    <div class="farm-actions">
+                        ${netPlaced
+                            ? `<button class="btn btn-primary" id="fishHaulBtn">⬆️ Haul up the net · ${coinIcon()} ${CAST_COST}</button>`
+                            : `<button class="btn btn-primary" id="fishPlaceBtn">🕸️ Put the net in the ocean</button>`}
+                    </div>`
+                    : `<p class="farm-pop-line">You need ocean blocks to fish. Add some <b>Ocean</b> tiles from the Shop (Waterfront) first, then come back and cast your net.</p>`}
+                </div>`;
+            panelEl.querySelector("#fishClose").addEventListener("click", () => { panelEl.style.display = "none"; });
+            panelEl.querySelector("#fishPlaceBtn")?.addEventListener("click", () => { netPlaced = true; drawStart(); });
+            panelEl.querySelector("#fishHaulBtn")?.addEventListener("click", async (e) => {
+                e.target.disabled = true;
+                try {
+                    // The net goes on the ocean block nearest the garden centre.
+                    const midC = oceans.reduce((s, o) => s + o.col, 0) / oceans.length;
+                    const midR = oceans.reduce((s, o) => s + o.row, 0) / oceans.length;
+                    const cell = oceans.reduce((best, o) =>
+                        (Math.abs(o.col - midC) + Math.abs(o.row - midR)) < (Math.abs(best.col - midC) + Math.abs(best.row - midR)) ? o : best, oceans[0]);
+                    const res = await castFishingNet(cell.col, cell.row);
+                    netPlaced = false;
+                    pendingSort = res;
+                    setBalance(balance - CAST_COST);
+                    drawSort(res);
+                } catch (err) {
+                    toast(err.message || "The net did not come up — try again.");
+                    e.target.disabled = false;
+                }
+            });
+        };
+        const drawSort = (res) => {
+            const caught = res?.items || [];
+            const thrown = new Set();
+            let selectedId = null;
+            const draw = () => {
+                const kept = caught.filter((it) => !thrown.has(it.id));
+                const fine = fineForKept(kept);
+                const rows = caught.map((it) => {
+                    const gone = thrown.has(it.id);
+                    const under = isUndersizedCrab(it);
+                    return `<div class="farm-row fish-row${gone ? " fish-thrown" : ""}${selectedId === it.id ? " fish-selected" : ""}" data-fish-id="${it.id}">
+                        <span class="fish-pic">${catchPictureSvg(it, 44)}</span>
+                        <span class="farm-row-name"><b>${esc(catchLabel(it))}</b>
+                        ${under ? `<span class="farm-chip fish-warn">too small — must throw back!</span>` : ""}
+                        <br><small>${gone ? "back in the ocean 🌊" : `sells for ${coinIcon()} ${it.sell_price}`}</small></span>
+                    </div>`;
+                }).join("");
+                panelEl.innerHTML = `
+                    <div class="farm-pop">
+                        <div class="farm-pop-head"><span class="farm-pop-icon">🕸️</span><strong>Your net came up!</strong>
+                            <button class="modal-close" id="fishClose" aria-label="Close">✕</button></div>
+                        <p class="farm-pop-line">You caught <b>${caught.length}</b> animal${caught.length === 1 ? "" : "s"}. Tap one, then throw it back if you don't want it — you can throw anything. Crabs under ${UNDERSIZED_CRAB_MM} mm <b>must</b> go back.</p>
+                        ${rows}
+                        ${fine ? `<p class="farm-quote">⚠️ You are keeping <b>${fine / FINE_PER_UNDERSIZED_CRAB}</b> undersized crab(s). The fine is ${coinIcon()} <b>${fine}</b> when they go in the tray.</p>` : ""}
+                        <div class="farm-actions">
+                            <button class="btn btn-secondary" id="fishThrowBtn" ${selectedId && !thrown.has(selectedId) ? "" : "disabled"}>🌊 Throw back</button>
+                            <button class="btn btn-primary" id="fishKeepBtn">🧺 Go in the tray (${kept.length})</button>
+                        </div>
+                    </div>`;
+                panelEl.querySelector("#fishClose").addEventListener("click", () => { panelEl.style.display = "none"; });
+                panelEl.querySelectorAll(".fish-row").forEach((row) => row.addEventListener("click", () => { selectedId = row.dataset.fishId; draw(); }));
+                panelEl.querySelector("#fishThrowBtn")?.addEventListener("click", () => { if (selectedId) thrown.add(selectedId); selectedId = null; draw(); });
+                panelEl.querySelector("#fishKeepBtn")?.addEventListener("click", async (e) => {
+                    e.target.disabled = true;
+                    try {
+                        const keepIds = kept.map((it) => it.id);
+                        const out = await keepCatch(res.cast_id, keepIds);
+                        pendingSort = null;
+                        if (out?.fine) setBalance(balance - out.fine);
+                        catchItems = await getCatchItems();
+                        refreshFishBadge();
+                        panelEl.style.display = "none";
+                        toast(out?.fine
+                            ? `🧺 In the tray! But the undersized crab fine was ${coinIcon()} ${out.fine}. Next time throw the little ones back!`
+                            : `🧺 ${keepIds.length} animal(s) in your tray — sell them from the Harvest tray with the cargo plane.`, 4600);
+                    } catch (err) {
+                        toast(err.message || "Could not sort that catch — try again.");
+                        e.target.disabled = false;
+                    }
+                });
+            };
+            draw();
+        };
+        if (pendingSort) drawSort(pendingSort);
+        else drawStart();
+        panelEl.style.display = "block";
+    }
+    if (!readOnly) document.getElementById("fishBtn")?.addEventListener("click", openFishPanel);
 
     function setNavCenterActive(active) {
         const btn = document.getElementById("gardenNavTarget");

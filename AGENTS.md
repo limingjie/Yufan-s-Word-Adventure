@@ -91,6 +91,24 @@ relevant one before working on that area, and update it when a fact changes.
 `docs/archive/` holds the older, user-authored long-form docs (kept for reference;
 they may have drifted from the above and from the code — these `docs/*.md` and the
 code are the source of truth).
+## Fishing & Seaplane (Decision: ocean nets & Harbour Air)
+
+- Fishing lives in `js/lib/fishing.js` + SQL section 12. A cast costs
+  50 coins, needs an ocean block, and hauls 1–5 real Victoria sea animals
+  (65% fish / 35% crab; fish classes 50/25/23/2, crab bands
+  25/50/23/2 by carapace mm). A crab under 115 mm may not be kept —
+  keeping one fines 200 coins each at sorting. Catch generation,
+  keeping and selling run only through the `fishing_cast` /
+  `fishing_keep_catch` / `fishing_sell_catch` RPCs; costs, fines and
+  sale nets are ledger rows (`fishing_casts` / `fishing_sales`) folded
+  into derived coins, never a stored balance. Kept catch sells from
+  the tray by cargo plane under the farm sale rules (max 50, rent
+  half, owned plane free). Deploy `sql/tmp_fishing.sql` (setup
+  section 12) before use; it reuses `farm_hash32` from section 11.
+- The Harbour Air seaplane is scene-only: it appears only when the
+  ocean forms a straight run of at least 10 blocks (`findOceanRun`),
+  lands, rests and takes off on a loop. Blue, floats, HARBOUR AIR sign.
+
 ## Farm (Decision: seeds & cargo plane)
 
 - 36 seed kinds in `js/lib/farm.js` (small 2–4 coins → 2×2 / 4 days /

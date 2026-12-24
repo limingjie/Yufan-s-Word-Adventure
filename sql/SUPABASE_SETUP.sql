@@ -1046,3 +1046,269 @@ REVOKE ALL ON FUNCTION public.farm_plant_crop(uuid, integer, integer),
     public.farm_collect_crop(uuid), public.farm_sell_harvest(uuid[]) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.farm_plant_crop(uuid, integer, integer),
     public.farm_collect_crop(uuid), public.farm_sell_harvest(uuid[]) TO authenticated;
+
+-- ============================================================================
+-- 12. Fishing: ocean nets, catch sorting, fines and catch sales; seaplane
+-- needs no schema (it is scene-only, from ocean tiles in garden_items).
+-- (Same DDL as sql/tmp_fishing.sql, kept in sync by tests.)
+-- Coins stay derived: a cast writes a fishing_casts ledger row (cost 50,
+-- plus a 200-per-undersized-crab fine recorded at sorting time) and a sale
+-- writes a fishing_sales ledger row whose net joins derived earned coins.
+-- Generation, keeping and selling run only through the RPCs below.
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS public.fishing_casts (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    col integer NOT NULL,
+    grid_row integer NOT NULL,
+    cost integer NOT NULL DEFAULT 50 CHECK (cost = 50),
+    fine integer NOT NULL DEFAULT 0 CHECK (fine >= 0),
+    status text NOT NULL DEFAULT 'sorting' CHECK (status IN ('sorting', 'kept')),
+    created_at timestamptz NOT NULL DEFAULT now(),
+    sorted_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS fishing_casts_user_idx ON public.fishing_casts(user_id);
+
+CREATE TABLE IF NOT EXISTS public.fishing_sales (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    gross integer NOT NULL CHECK (gross >= 0),
+    rent integer NOT NULL CHECK (rent >= 0 AND rent <= gross),
+    net integer NOT NULL CHECK (net = gross - rent),
+    plane_owned boolean NOT NULL DEFAULT false,
+    item_count integer NOT NULL CHECK (item_count >= 1 AND item_count <= 50),
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS fishing_sales_user_idx ON public.fishing_sales(user_id);
+
+CREATE TABLE IF NOT EXISTS public.fishing_catch_items (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+    cast_id uuid NOT NULL REFERENCES public.fishing_casts(id) ON DELETE CASCADE,
+    kind text NOT NULL CHECK (kind IN ('fish', 'crab')),
+    species_code text NOT NULL,
+    species_name text NOT NULL,
+    size_cm integer,
+    size_mm integer,
+    size_class text NOT NULL,
+    sell_price integer NOT NULL CHECK (sell_price >= 0),
+    status text NOT NULL DEFAULT 'sorting' CHECK (status IN ('sorting', 'tray', 'thrown', 'sold')),
+    sale_id uuid REFERENCES public.fishing_sales(id) ON DELETE SET NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    sold_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS fishing_catch_user_idx ON public.fishing_catch_items(user_id, status);
+
+ALTER TABLE public.fishing_casts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.fishing_sales ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.fishing_catch_items ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON public.fishing_casts, public.fishing_sales, public.fishing_catch_items FROM PUBLIC, anon;
+GRANT SELECT ON public.fishing_casts, public.fishing_sales, public.fishing_catch_items TO authenticated;
+
+-- All fishing tables are private: owner + parent reads only, and no client
+-- writes at all; the RPCs own every change.
+DROP POLICY IF EXISTS "fishing_casts_select" ON public.fishing_casts;
+CREATE POLICY "fishing_casts_select" ON public.fishing_casts FOR SELECT TO authenticated
+    USING (user_id = auth.uid() OR public.is_parent());
+DROP POLICY IF EXISTS "fishing_sales_select" ON public.fishing_sales;
+CREATE POLICY "fishing_sales_select" ON public.fishing_sales FOR SELECT TO authenticated
+    USING (user_id = auth.uid() OR public.is_parent());
+DROP POLICY IF EXISTS "fishing_catch_select" ON public.fishing_catch_items;
+CREATE POLICY "fishing_catch_select" ON public.fishing_catch_items FOR SELECT TO authenticated
+    USING (user_id = auth.uid() OR public.is_parent());
+
+-- Species catalog, mirroring js/lib/fishing.js exactly (tests assert this).
+-- Fish sizes are total length cm; crab sizes are carapace width mm.
+DROP FUNCTION IF EXISTS public.fishing_species_info(text);
+CREATE OR REPLACE FUNCTION public.fishing_species_info(p_kind text)
+RETURNS TABLE(code text, name text, kind text, min_size integer, max_size integer, ord integer)
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT * FROM (VALUES
+        ('copper_rockfish','Copper Rockfish','fish',25,66,0),
+        ('lingcod','Lingcod','fish',40,152,1),
+        ('chinook_salmon','Chinook Salmon','fish',60,147,2),
+        ('coho_salmon','Coho Salmon','fish',45,98,3),
+        ('pink_salmon','Pink Salmon','fish',40,76,4),
+        ('pacific_halibut','Pacific Halibut','fish',60,240,5),
+        ('kelp_greenling','Kelp Greenling','fish',25,53,6),
+        ('pile_perch','Pile Perch','fish',20,44,7),
+        ('starry_flounder','Starry Flounder','fish',30,91,8),
+        ('cabezon','Cabezon','fish',30,99,9),
+        ('pacific_cod','Pacific Cod','fish',40,119,10),
+        ('spiny_dogfish','Spiny Dogfish','fish',60,160,11),
+        ('red_rock_crab','Red Rock Crab','crab',80,200,0),
+        ('dungeness_crab','Dungeness Crab','crab',90,230,1),
+        ('graceful_crab','Graceful Crab','crab',60,115,2)
+    ) AS t(code, name, kind, min_size, max_size, ord)
+    WHERE t.kind = p_kind;
+$$;
+
+-- Fish price bands (spec): small 10-20, medium 20-30, large 30-50,
+-- extra-large 50..1000 scaling with closeness to the species maximum.
+CREATE OR REPLACE FUNCTION public.fishing_fish_price(p_class text, p_frac numeric, p_key text)
+RETURNS integer LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+    IF p_class = 'small' THEN RETURN 10 + (public.farm_hash32(p_key || ':price') % 11); END IF;
+    IF p_class = 'medium' THEN RETURN 20 + (public.farm_hash32(p_key || ':price') % 11); END IF;
+    IF p_class = 'large' THEN RETURN 30 + (public.farm_hash32(p_key || ':price') % 21); END IF;
+    RETURN 50 + floor(950 * power(least(1, greatest(0, (p_frac - 0.85) / 0.15)), 2))::integer;
+END $$;
+
+-- Crab price by carapace mm (spec): under 115 cannot be sold (0),
+-- 115-130 -> 10-30, 131-160 -> 30-60, 161+ -> 50..1000 at species max.
+CREATE OR REPLACE FUNCTION public.fishing_crab_price(p_mm integer, p_max integer, p_key text)
+RETURNS integer LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+    IF p_mm < 115 THEN RETURN 0; END IF;
+    IF p_mm <= 130 THEN RETURN 10 + (public.farm_hash32(p_key || ':price') % 21); END IF;
+    IF p_mm <= 160 THEN RETURN 30 + (public.farm_hash32(p_key || ':price') % 31); END IF;
+    IF p_max <= 161 THEN RETURN 1000; END IF;
+    RETURN 50 + floor(950 * power(least(1, (p_mm - 161)::numeric / (p_max - 161)), 2))::integer;
+END $$;
+
+-- Cast a net onto an ocean block: costs 50 coins (ledger row), generates
+-- 1-5 animals server-side with the spec probabilities (fish class rolls
+-- 50/25/23/2, crab band rolls 25/50/23/2, 35% crab / 65% fish), each sized
+-- inside its species' realistic range. The net cell must be an ocean tile
+-- the player placed (garden_items item_code 'ocean').
+CREATE OR REPLACE FUNCTION public.fishing_cast(p_col integer, p_grid_row integer)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_user uuid := auth.uid();
+    v_cast_id uuid := gen_random_uuid();
+    v_key text; v_count integer; i integer;
+    v_kind text; v_sp record; v_roll integer; v_class text;
+    v_frac numeric; v_sub numeric; v_size integer; v_lo integer; v_hi integer; v_price integer;
+    v_items jsonb := '[]'::jsonb; v_id uuid;
+BEGIN
+    IF v_user IS NULL THEN RAISE EXCEPTION 'not signed in'; END IF;
+    PERFORM pg_advisory_xact_lock(hashtext('fishing:' || v_user::text));
+    IF NOT EXISTS (SELECT 1 FROM public.garden_items gi
+                   WHERE gi.user_id = v_user AND gi.item_code = 'ocean'
+                     AND gi.col = p_col AND gi.grid_row = p_grid_row) THEN
+        RAISE EXCEPTION 'put the net on an ocean block';
+    END IF;
+    INSERT INTO public.fishing_casts(id, user_id, col, grid_row, cost)
+    VALUES (v_cast_id, v_user, p_col, p_grid_row, 50);
+    v_key := v_cast_id::text;
+    v_count := 1 + (public.farm_hash32(v_key || ':count') % 5);
+    FOR i IN 0 .. v_count - 1 LOOP
+        v_kind := CASE WHEN (public.farm_hash32(v_key || ':' || i || ':kind') % 100) < 35 THEN 'crab' ELSE 'fish' END;
+        v_roll := public.farm_hash32(v_key || ':' || i || ':class') % 100;
+        IF v_kind = 'crab' THEN
+            -- Band first, then a species that can reach it (mirrors JS).
+            IF v_roll < 25 THEN v_lo := 0; v_hi := 114;
+            ELSIF v_roll < 75 THEN v_lo := 115; v_hi := 130;
+            ELSIF v_roll < 98 THEN v_lo := 131; v_hi := 160;
+            ELSE v_lo := 161; v_hi := 100000;
+            END IF;
+            SELECT * INTO v_sp FROM public.fishing_species_info('crab') sp
+                WHERE sp.max_size >= v_lo AND sp.min_size <= v_hi
+                ORDER BY ord OFFSET (public.farm_hash32(v_key || ':' || i || ':species')
+                    % (SELECT count(*) FROM public.fishing_species_info('crab') sp2
+                       WHERE sp2.max_size >= v_lo AND sp2.min_size <= v_hi)) LIMIT 1;
+        ELSE
+            SELECT * INTO v_sp FROM public.fishing_species_info(v_kind)
+                ORDER BY ord OFFSET (public.farm_hash32(v_key || ':' || i || ':species')
+                    % (SELECT count(*) FROM public.fishing_species_info(v_kind))) LIMIT 1;
+        END IF;
+        IF v_kind = 'fish' THEN
+            IF v_roll < 50 THEN v_class := 'small'; v_frac := 0 + (public.farm_hash32(v_key || ':' || i || ':size') % 1000) / 1000.0 * 0.35;
+            ELSIF v_roll < 75 THEN v_class := 'medium'; v_frac := 0.35 + (public.farm_hash32(v_key || ':' || i || ':size') % 1000) / 1000.0 * 0.25;
+            ELSIF v_roll < 98 THEN v_class := 'large'; v_frac := 0.6 + (public.farm_hash32(v_key || ':' || i || ':size') % 1000) / 1000.0 * 0.25;
+            ELSE v_class := 'extra-large'; v_frac := 0.85 + (public.farm_hash32(v_key || ':' || i || ':size') % 1000) / 1000.0 * 0.15;
+            END IF;
+            v_size := round(v_sp.min_size + v_frac * (v_sp.max_size - v_sp.min_size))::integer;
+            v_price := public.fishing_fish_price(v_class, v_frac, v_key || ':' || i);
+            v_id := gen_random_uuid();
+            INSERT INTO public.fishing_catch_items(id, user_id, cast_id, kind, species_code, species_name, size_cm, size_class, sell_price)
+            VALUES (v_id, v_user, v_cast_id, 'fish', v_sp.code, v_sp.name, v_size, v_class, v_price);
+            v_items := v_items || jsonb_build_object('id', v_id, 'kind', 'fish', 'species_code', v_sp.code,
+                'species_name', v_sp.name, 'size_cm', v_size, 'size_mm', null, 'size_class', v_class, 'sell_price', v_price);
+        ELSE
+            v_lo := greatest(v_lo, v_sp.min_size); v_hi := least(v_hi, v_sp.max_size);
+            IF v_hi < v_lo THEN v_size := v_sp.max_size;
+            ELSE v_size := v_lo + (public.farm_hash32(v_key || ':' || i || ':size') % (v_hi - v_lo + 1));
+            END IF;
+            v_class := CASE WHEN v_size < 115 THEN 'undersized' WHEN v_size <= 130 THEN 'small'
+                            WHEN v_size <= 160 THEN 'medium' ELSE 'large' END;
+            v_price := public.fishing_crab_price(v_size, v_sp.max_size, v_key || ':' || i);
+            v_id := gen_random_uuid();
+            INSERT INTO public.fishing_catch_items(id, user_id, cast_id, kind, species_code, species_name, size_mm, size_class, sell_price)
+            VALUES (v_id, v_user, v_cast_id, 'crab', v_sp.code, v_sp.name, v_size, v_class, v_price);
+            v_items := v_items || jsonb_build_object('id', v_id, 'kind', 'crab', 'species_code', v_sp.code,
+                'species_name', v_sp.name, 'size_cm', null, 'size_mm', v_size, 'size_class', v_class, 'sell_price', v_price);
+        END IF;
+    END LOOP;
+    RETURN jsonb_build_object('cast_id', v_cast_id, 'cost', 50, 'items', v_items);
+END $$;
+
+-- Finish sorting one cast: the listed animals go into the tray, every
+-- other animal from that cast is thrown back. Each undersized crab that
+-- goes into the tray records a 200-coin fine on the cast ledger row.
+CREATE OR REPLACE FUNCTION public.fishing_keep_catch(p_cast_id uuid, keep_ids uuid[])
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_user uuid := auth.uid();
+    v_cast public.fishing_casts%ROWTYPE;
+    v_fine integer; v_kept integer;
+BEGIN
+    IF v_user IS NULL THEN RAISE EXCEPTION 'not signed in'; END IF;
+    PERFORM pg_advisory_xact_lock(hashtext('fishing:' || v_user::text));
+    SELECT * INTO v_cast FROM public.fishing_casts
+        WHERE id = p_cast_id AND user_id = v_user FOR UPDATE;
+    IF NOT FOUND THEN RAISE EXCEPTION 'that net is not yours'; END IF;
+    IF v_cast.status <> 'sorting' THEN RAISE EXCEPTION 'that catch was already sorted'; END IF;
+    UPDATE public.fishing_catch_items SET status = 'thrown'
+        WHERE cast_id = p_cast_id AND user_id = v_user AND status = 'sorting'
+          AND NOT (id = ANY(COALESCE(keep_ids, '{}'::uuid[])));
+    UPDATE public.fishing_catch_items SET status = 'tray'
+        WHERE cast_id = p_cast_id AND user_id = v_user AND status = 'sorting'
+          AND id = ANY(COALESCE(keep_ids, '{}'::uuid[]));
+    GET DIAGNOSTICS v_kept = ROW_COUNT;
+    SELECT count(*) * 200 INTO v_fine FROM public.fishing_catch_items
+        WHERE cast_id = p_cast_id AND user_id = v_user AND status = 'tray'
+          AND kind = 'crab' AND size_mm < 115;
+    UPDATE public.fishing_casts SET status = 'kept', fine = v_fine, sorted_at = now()
+        WHERE id = p_cast_id;
+    RETURN jsonb_build_object('cast_id', p_cast_id, 'kept', v_kept, 'fine', v_fine);
+END $$;
+
+-- Sell 1-50 tray catch in one cargo-plane trip, exactly like farm sales:
+-- renting costs half the gross (rounded down); an owned plane flies free.
+CREATE OR REPLACE FUNCTION public.fishing_sell_catch(ids uuid[])
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_user uuid := auth.uid();
+    v_count integer; v_gross integer; v_owned boolean; v_rent integer; v_sale public.fishing_sales%ROWTYPE;
+BEGIN
+    IF v_user IS NULL THEN RAISE EXCEPTION 'not signed in'; END IF;
+    PERFORM pg_advisory_xact_lock(hashtext('fishing:' || v_user::text));
+    SELECT count(DISTINCT x) INTO v_count FROM unnest(ids) AS x;
+    IF v_count IS NULL OR v_count < 1 OR v_count > 50 THEN
+        RAISE EXCEPTION 'choose between 1 and 50 things to sell';
+    END IF;
+    PERFORM 1 FROM public.fishing_catch_items
+        WHERE id = ANY(ids) AND user_id = v_user AND status = 'tray' FOR UPDATE;
+    SELECT count(*), COALESCE(sum(sell_price), 0) INTO v_count, v_gross
+        FROM public.fishing_catch_items
+        WHERE id = ANY(ids) AND user_id = v_user AND status = 'tray';
+    IF v_count <> (SELECT count(DISTINCT x) FROM unnest(ids) AS x) THEN
+        RAISE EXCEPTION 'some of those were already sold';
+    END IF;
+    v_owned := EXISTS (SELECT 1 FROM public.garden_items WHERE user_id = v_user AND item_code = 'cargoplane');
+    v_rent := CASE WHEN v_owned THEN 0 ELSE v_gross / 2 END;
+    INSERT INTO public.fishing_sales(user_id, gross, rent, net, plane_owned, item_count)
+    VALUES (v_user, v_gross, v_rent, v_gross - v_rent, v_owned, v_count) RETURNING * INTO v_sale;
+    UPDATE public.fishing_catch_items SET status = 'sold', sale_id = v_sale.id, sold_at = now()
+        WHERE id = ANY(ids) AND user_id = v_user AND status = 'tray';
+    RETURN to_jsonb(v_sale) || jsonb_build_object('item_ids', to_jsonb(ids));
+END $$;
+
+REVOKE ALL ON FUNCTION public.fishing_species_info(text), public.fishing_fish_price(text, numeric, text),
+    public.fishing_crab_price(integer, integer, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.fishing_cast(integer, integer),
+    public.fishing_keep_catch(uuid, uuid[]), public.fishing_sell_catch(uuid[]) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.fishing_cast(integer, integer),
+    public.fishing_keep_catch(uuid, uuid[]), public.fishing_sell_catch(uuid[]) TO authenticated;

@@ -608,3 +608,47 @@ file; before it runs, every garden reads as private.
   locks, so nothing can be collected or sold twice. Deploy order: run
   `sql/tmp_farm_seeds_cargo.sql` in the Supabase SQL Editor once; until
   then the farm reads as empty and planting explains the setup step.
+
+## Fishing: ocean nets, sorting the catch and the Harbour Air seaplane
+
+- The **🎣 Fishing** button opens the fishing panel. The garden needs at
+  least one **ocean block**: put the net in the ocean, then **⬆ Haul up**
+  — each cast costs **50 coins** and hauls up **1–5 sea animals** that
+  really live around Victoria, BC (catalog in `js/lib/fishing.js`: 12 fish
+  such as Copper Rockfish, Lingcod, Chinook Salmon and Pacific Halibut,
+  plus Red Rock, Dungeness and Graceful crabs), each sized inside its
+  species' realistic range. Fish size classes roll small 50% / medium 25%
+  / large 23% / extra-large 2%; crab carapace bands roll under 115 mm 25%
+  / 115–130 mm 50% / 131–160 mm 23% / 161+ mm 2% (each animal is 65%
+  fish, 35% crab). Generation is server-side in the `fishing_cast` RPC
+  with the same FNV-1a hash and constants as the JS, so the catch is
+  exactly what the tests describe.
+- When the net comes up, the catch is a labelled list ("Copper Rockfish —
+  small", "Red Rock Crab 174 mm"). Tap an animal and **🌊 Throw back** to
+  release it — anything may be thrown. A crab **under 115 mm cannot be
+  kept**: finishing sorting with one in the keep pile records a
+  **200-coin fine per undersized crab** on the cast ledger. **🧺 Go in
+  the tray** (`fishing_keep_catch`) sends the kept animals to the tray and
+  throws back everything else.
+- The **Catch Tray** lives inside the Harvest tray panel: every animal is
+  listed on its own row with a drawn picture and a label — `Fish: <name>,
+  size: <class> (<cm> cm)` or `Crab: <name>, size: <mm> mm` — and its own
+  sell price. Selling works exactly like farm produce: pick animals, sell
+  by cargo plane, max 50 per trip, rent is half the gross (rounded down)
+  or free with an owned Cargo Plane (`fishing_sell_catch` →
+  `fishing_sales` ledger). Fish sell by class (small 10–20, medium 20–30,
+  large 30–50, extra-large up to 1000 for a near-maximum specimen); crabs
+  by size (115–130 mm: 10–30; 131–160 mm: 30–60; 161+ mm: up to 1000 at
+  the species' maximum). Cast costs and fines are ledger rows too
+  (`fishing_casts`), so derived coins (`getUserCoins`) include fishing
+  spend and fishing income — never a stored balance. Deploy order: run
+  `sql/tmp_fishing.sql` in the Supabase SQL Editor once (needs the farm
+  section first — it reuses `farm_hash32`); until then fishing reads as
+  empty and casting explains the setup step.
+- A blue **Harbour Air seaplane** visits gardens whose ocean forms a
+  **straight run of at least 10 ocean blocks** (horizontal or vertical):
+  it lands on the run, taxis, rests on the water, then takes off, on a
+  slow loop. Gardens without such a run simply never see it. The run
+  detection is the pure `findOceanRun` in `js/lib/fishing.js`; the plane
+  is a voxel model with floats and a HARBOUR AIR sign, built in
+  `garden3d.js` like the cargo plane.
