@@ -32,13 +32,20 @@ Bonus word added: +2 extra Sunlight (see Bonus words below)
 Ranks are botanical and describe the *gardener* (kept distinct from per-word
 plant stages in `srs.js`):
 
+Rebalanced 2026-12-25 to 17 ranks with gentler gaps (from rank 9 on,
+each gap grows by 5,000); no threshold rose, so nobody is demoted:
+
 | Rank | Name | Min ☀️ | | Rank | Name | Min ☀️ |
 | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 🌱 Sprout Scout | 0 | | 6 | 🌳 Grove Guardian | 3,000 |
-| 2 | 🪴 Seedling Sitter | 50 | | 7 | 🍀 Green Thumb | 6,000 |
-| 3 | 🌿 Leaf Learner | 200 | | 8 | 🏡 Garden Master | 15,000 |
-| 4 | 🌻 Bud Tender | 500 | | 9 | 🦋 Nature Sage | 30,000 |
-| 5 | 🐝 Garden Keeper | 1,200 | | 10 | 👑 Master Botanist | 80,000 |
+| 1 | 🌱 Sprout Scout | 0 | | 10 | 👑 Master Botanist | 35,000 |
+| 2 | 🪴 Seedling Sitter | 50 | | 11 | 🌸 Grand Botanist | 55,000 |
+| 3 | 🌿 Leaf Learner | 200 | | 12 | 🏵️ Royal Botanist | 80,000 |
+| 4 | 🌻 Bud Tender | 500 | | 13 | 🌍 World Botanist | 110,000 |
+| 5 | 🐝 Garden Keeper | 1,200 | | 14 | 🌌 Cosmic Botanist | 145,000 |
+| 6 | 🌳 Grove Guardian | 2,500 | | 15 | 🪐 Galaxy Gardener | 185,000 |
+| 7 | 🍀 Green Thumb | 5,000 | | 16 | ✨ Eternal Gardener | 230,000 |
+| 8 | 🏡 Garden Master | 10,000 | | 17 | 🏆 Garden Legend | 280,000 |
+| 9 | 🦋 Nature Sage | 20,000 | | | | |
 
 ### Coins 🪙 (`js/lib/coins.js`)
 
