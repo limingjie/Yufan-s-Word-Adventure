@@ -42,6 +42,8 @@ whether something not listed here is also a key decision, **ask the user**.
 
 17. **Garden visibility is learner-controlled, private by default.** `profiles.garden_public` (default `false`, separate from leaderboard `is_public`) gates read-only Visit Garden (`#/learner/garden/visit/:id`, parent `#/parent/garden/visit/:id`) in UI and RLS; parent/owner always view. Visitors can orbit, tap squishies and hear plant pronunciation — never shop/arrange/review or persist anything. Shop quantity steppers exist only on `bulkBuy` goods (22 connecting tiles/row furniture); everything else buys exactly one per tap, and squishy customisation happens after placing, in Arrange.
 
+18. **Wrong answers wait for the learner (2026-12-25, Huimin's request).** In every quiz flow (meaning, spelling, Mixed/Bonus — and the Curve Drill that reuses them), a wrong answer shows the study card (`studyCardHtml`/`mountStudyCard` in `pages/quiz.js`): the full word — spelling (letter-spaced for spelling/cloze), US/UK pronunciation + IPA, English + Chinese meanings, example, and what the learner picked — and advances **only** when the learner taps "Got it — Next". Correct answers keep the fast timed auto-advance (900/1100 ms). No settings toggle (decided against). Say-it self-rating is the one exception: its question screen already shows the full word, so it keeps the timed advance.
+
 **Garden surface clarification:** Decision 10's exclusive-surface rule applies to the ground layer. Elevated Monorail Track and Monorail Bridge may overlay road or rail cells without replacing their ground routes; see [docs/garden.md](docs/garden.md).
 
 ---

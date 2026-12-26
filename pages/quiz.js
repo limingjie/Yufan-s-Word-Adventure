@@ -327,7 +327,7 @@ export async function startMeaning(container, allWords, opts = {}) {
                     recordTestResult(word.id, "meaning", isCorrect),
                     opts.advanceSrs ? completeReview(word.id, isCorrect) : Promise.resolve(),
                 ]);
-                setTimeout(() => {
+                const advance = () => {
                     idx++;
                     if (idx < deck.length) renderQ();
                     else if (opts.onComplete) opts.onComplete({ score, total: firstTotal, maxCombo });
@@ -335,7 +335,9 @@ export async function startMeaning(container, allWords, opts = {}) {
                         showResult(container, score, firstTotal, "meaning", maxCombo, wallet.spent, settings, () =>
                             startMeaning(container, allWords, { ...opts, deck: deck.filter(w => !w._retry), settings }),
                         );
-                }, isCorrect ? 900 : 1800);
+                };
+                if (isCorrect) setTimeout(advance, 900);
+                else mountStudyCard(fb, word, { yourPick: opt.text }, advance);
             });
             grid.appendChild(btn);
             optionBtns.push(btn);
@@ -589,7 +591,7 @@ export async function startSpelling(container, allWords, opts = {}) {
                 recordTestResult(word.id, "spelling", isCorrect),
                 opts.advanceSrs ? completeReview(word.id, isCorrect) : Promise.resolve(),
             ]);
-            setTimeout(() => {
+            const advance = () => {
                 idx++;
                 if (idx < deck.length) renderQ();
                 else if (opts.onComplete) opts.onComplete({ score, total: firstTotal, maxCombo });
@@ -597,7 +599,9 @@ export async function startSpelling(container, allWords, opts = {}) {
                     showResult(container, score, firstTotal, "spelling", maxCombo, wallet.spent, settings, () =>
                         startSpelling(container, allWords, { ...opts, deck: deck.filter(w => !w._retry), settings }),
                     );
-            }, 1100);
+            };
+            if (isCorrect) setTimeout(advance, 1100);
+            else mountStudyCard(fb, word, { yourPick: buildGuess().trim(), spelling: true }, advance);
         }
 
         submit.addEventListener("click", check);
@@ -748,13 +752,23 @@ export async function startMixed(container, allWords, opts = {}) {
                 `${tag}:${item.modality}${item.retry ? ":retry" : ":first"}`),
             opts.advanceSrs && !item.retry ? completeReview(item.word.id, isCorrect) : Promise.resolve(),
         ]);
-        setTimeout(() => {
+        const advance = () => {
             idx++;
             if (idx < queue.length) renderQ();
             else if (opts.onComplete) opts.onComplete({ score, total: firstTotal, maxCombo });
             else showResult(container, score, firstTotal, opts.bonusOnly ? "bonus" : "mixed",
                 maxCombo, wallet.spent, settings, null);
-        }, isCorrect ? 900 : 1900);
+        };
+        if (isCorrect) setTimeout(advance, 900);
+        else {
+            const fbEl = document.getElementById("feedback");
+            // Say-it already shows the full word, example and pronunciation
+            // on the question screen itself, so its study card would only
+            // repeat the same screen — it keeps the timed advance.
+            if (fbEl && item.modality !== "say" && item.modality !== "review")
+                mountStudyCard(fbEl, item.word, { spelling: item.modality === "spelling" || item.modality === "cloze" }, advance);
+            else setTimeout(advance, 1900);
+        }
     }
 
     function choiceQuestion(item, promptHtml, options) {
@@ -933,6 +947,41 @@ export async function startMixed(container, allWords, opts = {}) {
     }
 
     renderQ();
+}
+
+// ============================================================================
+// Wrong-answer study card (2026-12-25, Huimin's request)
+// ============================================================================
+// A wrong answer used to flash past in about 1-2 seconds. Now the full
+// word stays on screen — spelling, pronunciation, meanings, example —
+// until the learner taps "Got it — Next". Correct answers keep the fast
+// auto-advance pace. Used by every quiz flow below (meaning, spelling,
+// mixed/bonus, and through them the older-word Curve Drill).
+function studyCardHtml(word, { yourPick = null, spelling = false } = {}) {
+    const zh = sanitizeChinese(word.chinese_definition, word.word);
+    const example = cleanExample(word.example_sentence);
+    return `
+    <div class="study-card" style="text-align:left;background:#fff8e6;border:2px solid #f0c75e;border-radius:14px;padding:1rem;margin-top:0.85rem">
+        <div style="font-size:1.4rem;font-weight:800;line-height:1.25">${esc(word.word)}</div>
+        ${word.part_of_speech ? `<div style="color:#888;font-style:italic">${esc(word.part_of_speech)}</div>` : ""}
+        <div style="margin:0.45rem 0">${pronButtonsHtml(word)}</div>
+        ${spelling ? `<div style="font-size:1.05rem;margin:0.3rem 0">🔤 ${esc([...word.word].join(" · "))}</div>` : ""}
+        ${yourPick ? `<p style="margin:0.35rem 0;color:#8f1d33">✗ Your answer: <strong>${esc(yourPick)}</strong></p>` : ""}
+        ${word.english_definition ? `<p style="margin:0.35rem 0"><strong>English:</strong> ${esc(word.english_definition)}</p>` : ""}
+        ${zh ? `<p style="margin:0.35rem 0"><strong>中文:</strong> ${esc(zh)}</p>` : ""}
+        ${example ? `<p style="margin:0.35rem 0;color:#555;font-style:italic">"${esc(example)}"</p>` : ""}
+        <button type="button" class="btn btn-primary btn-block study-next-btn" style="margin-top:0.75rem;min-height:52px">Got it — Next →</button>
+    </div>`;
+}
+
+function mountStudyCard(afterEl, word, opts, onNext) {
+    const card = document.createElement("div");
+    card.innerHTML = studyCardHtml(word, opts);
+    afterEl.after(card);
+    bindPronButtons(card);
+    const btn = card.querySelector(".study-next-btn");
+    btn.addEventListener("click", () => { btn.disabled = true; onNext(); });
+    return card;
 }
 
 // ============================================================================
