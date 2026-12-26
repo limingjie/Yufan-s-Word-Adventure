@@ -26,6 +26,8 @@ import {
     getLearnerSettings,
     getFishingTime,
     fishingHeartbeat,
+    getGardenTime,
+    gardenHeartbeat,
 } from "../js/db.js";
 import { getCurrentProfile } from "../js/auth.js";
 import { getRankInfo } from "../js/lib/growth.js";
@@ -35,7 +37,7 @@ import { createGarden, isRotatableCode } from "../js/lib/garden3d.js?v=auto2";
 import { shopList, SHOP, isPlaceable } from "../js/lib/coins.js";
 import { FARM_CROP_BY_CODE, cropStage, saleQuote, MAX_CARGO_ITEMS } from "../js/lib/farm.js";
 import { CAST_COST, UNDERSIZED_CRAB_MM, FINE_PER_UNDERSIZED_CRAB, catchLabel, trayLabel, catchPictureSvg, isUndersizedCrab, fineForKept, FISHING_DAILY_SECONDS, FISHING_DAILY_MINUTES, formatFishingTime } from "../js/lib/fishing.js";
-import { buildMissions, allMissionsDone } from "../js/lib/missions.js";
+import { buildMissions, allMissionsDone, dailyLimitSeconds } from "../js/lib/missions.js";
 import { runAfterActivity } from "../js/lib/awards.js";
 import { toast, celebrateEvents, actionToast } from "../js/lib/celebrate.js";
 import { showEarnHelp, showContextHelp, coinIcon } from "../js/lib/help.js";
@@ -63,6 +65,9 @@ export async function render(container, visitId = null) {
     let farmCrops = [];
     let harvestItems = [];
     let catchItems = [];
+    let gardenSecondsLeft = Infinity;
+    let gardenLimitSeconds = Infinity;
+    let gardenLimitMinutes = 0;
     if (readOnly) {
         const [visit, me] = await Promise.all([getGardenVisitData(visitId), getCurrentProfile()]);
         if (!visit.canVisit) {
@@ -88,6 +93,56 @@ export async function render(container, visitId = null) {
         plantRows = visit.plantRows;
         farmCrops = visit.farmCrops || [];
     } else {
+        // ── Garden gate (2026-12-25): the garden, like fishing and Tiny
+        // Lander, opens only after ALL of today's missions are complete
+        // at the learner's pass rate, and is capped by the learner's
+        // gardenDailyMinutes (0 = no limit). Visits are never gated.
+        const gateSettings = await getLearnerSettings();
+        const gateDaily = await getDailyProgress(null, gateSettings);
+        const gateMissions = buildMissions(gateDaily, gateSettings);
+        if (!allMissionsDone(gateMissions)) {
+            const remaining = gateMissions.filter((m) => !m.done);
+            container.innerHTML = `
+                <div class="tl-status-wrap">
+                    <div class="tl-status-card">
+                        <div class="tl-status-icon">🔒</div>
+                        <h2>The Garden is Locked</h2>
+                        <p class="tl-status-sub">
+                            The garden opens after you finish <strong>all of today's missions</strong>
+                            at your ${gateSettings.missionPassPct}% pass rate. Then you get
+                            ${gateSettings.gardenDailyMinutes === 0 ? "<strong>unlimited</strong> garden time" : `<strong>${gateSettings.gardenDailyMinutes} minutes</strong> in the garden`} today.
+                        </p>
+                        <div class="tl-remaining-list">
+                            ${remaining.map((m) => `
+                                <div class="tl-remaining-item">
+                                    <span>${m.icon} ${esc(m.title)}</span>
+                                    <span class="tl-remaining-count">${m.locked ? `Add ${m.unlockTarget} words first` : `${m.current} / ${m.target}`}</span>
+                                </div>`).join("")}
+                        </div>
+                        <a href="#/learner/home" class="btn btn-primary tl-action-btn">← Back to Missions</a>
+                    </div>
+                </div>`;
+            return;
+        }
+        const gtime = await getGardenTime();
+        gardenLimitSeconds = gtime.limitSeconds;
+        gardenLimitMinutes = gateSettings.gardenDailyMinutes;
+        gardenSecondsLeft = gtime.secondsLeft;
+        if (Number.isFinite(gardenLimitSeconds) && gardenSecondsLeft <= 0) {
+            container.innerHTML = `
+                <div class="tl-status-wrap">
+                    <div class="tl-status-card">
+                        <div class="tl-status-icon">🌙 🌷</div>
+                        <h2>Garden time is up for today</h2>
+                        <p class="tl-status-sub">
+                            You used all ${gardenLimitMinutes} minutes in the garden today.
+                            It opens again tomorrow — after your missions.
+                        </p>
+                        <a href="#/learner/home" class="btn btn-primary tl-action-btn">← Back Home</a>
+                    </div>
+                </div>`;
+            return;
+        }
         [words, dueRows, sunData, coins, items, plantRows, farmCrops, harvestItems, catchItems] = await Promise.all([
             getWordsWithSRS(),
             getWordsForReviewToday(),
@@ -220,7 +275,7 @@ export async function render(container, visitId = null) {
                     </button>
                     ${readOnly ? "" : `<button id="climateBtn" class="btn btn-secondary btn-sm gt-icon-btn" title="Sky & weather" aria-label="Sky and weather controls" aria-haspopup="dialog" aria-expanded="false">${skyState.icon}</button>`}
                     <span style="flex:1"></span>
-                    ${readOnly ? "" : `<span class="gt-coin" title="Coins"><span class="gt-coin-dot" aria-hidden="true"></span><b id="coinWallet">${balance}</b></span>
+                    ${readOnly ? "" : `<span class="gt-coin" title="Coins"><span class="gt-coin-dot" aria-hidden="true"></span><b id="coinWallet">${balance}</b></span>${Number.isFinite(gardenLimitSeconds) ? `<span class="gt-coin" title="Garden time left today">⏱️ <b id="gardenTimeLeft">${formatFishingTime(gardenSecondsLeft, gardenLimitSeconds)}</b></span>` : ""}
                     <button id="shopBtn" class="btn btn-secondary btn-sm gt-icon-btn" aria-label="Shop">🛒<span class="gt-label"> Shop</span></button>
                     <button id="harvestBtn" class="btn btn-secondary btn-sm gt-icon-btn" aria-label="Harvest tray" title="Harvest tray — sell what you grew">🧺<span class="gt-label"> Harvest</span><span id="harvestBadge" class="gt-badge" style="display:none"></span></button>
                     <button id="fishBtn" class="btn btn-secondary btn-sm gt-icon-btn" aria-label="Fishing" title="Fishing — cast a net on your ocean">🎣<span class="gt-label"> Fishing</span><span id="fishBadge" class="gt-badge" style="display:none"></span></button>`}
@@ -595,6 +650,59 @@ export async function render(container, visitId = null) {
     }
     if (!readOnly) document.getElementById("harvestBtn")?.addEventListener("click", openHarvestPanel);
 
+    // ── Garden daily timer: counts only while this page is open and
+    // visible, accrued server-side by garden_heartbeat (same mechanism
+    // as fishing). At zero, an overlay sends the learner home.
+    if (!readOnly && Number.isFinite(gardenLimitSeconds)) {
+        let gardenTimer = null;
+        let gardenTicks = 0;
+        const paintGardenCountdown = () => {
+            const el = document.getElementById("gardenTimeLeft");
+            if (el) el.textContent = formatFishingTime(gardenSecondsLeft, gardenLimitSeconds);
+        };
+        const stopGardenTimer = (bank = true) => {
+            if (!gardenTimer) return;
+            clearInterval(gardenTimer);
+            gardenTimer = null;
+            if (bank) gardenHeartbeat(false).then((left) => { gardenSecondsLeft = left; }).catch(() => {});
+        };
+        const expireGardenTime = () => {
+            gardenSecondsLeft = 0;
+            stopGardenTimer();
+            if (document.getElementById("gardenTimeUpOverlay")) return;
+            const overlay = document.createElement("div");
+            overlay.id = "gardenTimeUpOverlay";
+            overlay.setAttribute("role", "dialog");
+            overlay.setAttribute("aria-label", "Garden time is up");
+            overlay.style.cssText = "position:fixed;inset:0;z-index:9999;background:rgba(20,30,40,0.72);display:flex;align-items:center;justify-content:center;padding:1rem";
+            overlay.innerHTML = `
+                <div class="tl-status-card" style="max-width:420px;text-align:center">
+                    <div class="tl-status-icon">🌙 🌷</div>
+                    <h2>Garden time is up for today</h2>
+                    <p class="tl-status-sub">You used all ${gardenLimitMinutes} minutes in the garden today. It opens again tomorrow — after your missions.</p>
+                    <a href="#/learner/home" class="btn btn-primary tl-action-btn">← Back Home</a>
+                </div>`;
+            document.body.appendChild(overlay);
+        };
+        gardenHeartbeat(true).then((left) => { gardenSecondsLeft = left; paintGardenCountdown(); }).catch(() => {});
+        gardenTimer = setInterval(() => {
+            if (document.visibilityState !== "visible") return;
+            if (gardenSecondsLeft > 0) gardenSecondsLeft -= 1;
+            paintGardenCountdown();
+            gardenTicks += 1;
+            if (gardenTicks % 5 === 0) {
+                gardenHeartbeat(true)
+                    .then((left) => { gardenSecondsLeft = left; paintGardenCountdown(); if (left <= 0) expireGardenTime(); })
+                    .catch(() => {});
+            }
+            if (gardenSecondsLeft <= 0) expireGardenTime();
+        }, 1000);
+        window.addEventListener("hashchange", () => {
+            stopGardenTimer();
+            document.getElementById("gardenTimeUpOverlay")?.remove();
+        }, { once: true });
+    }
+
     // ── Fishing: cast a net on the ocean, sort the catch, sell from tray ──
     const fishPanel = () => document.getElementById("fishPanel");
     const oceanCells = () => items.filter((i) => i.item_code === "ocean" && i.col != null)
@@ -624,12 +732,16 @@ export async function render(container, visitId = null) {
     // fishing_heartbeat RPC (fishing_cast also refuses once the day is
     // used up, so the limit does not rest on this page alone).
     let fishSecondsLeft = FISHING_DAILY_SECONDS;
+    let fishLimitSeconds = FISHING_DAILY_SECONDS;
+    let fishLimitMinutes = FISHING_DAILY_MINUTES;
     let fishTimer = null; // 1s interval while the panel is open
     let fishHeartbeatTicks = 0;
     async function refreshFishGate() {
         const [settings, time] = await Promise.all([getLearnerSettings(), getFishingTime()]);
         const daily = await getDailyProgress(null, settings);
         const missions = buildMissions(daily, settings);
+        fishLimitSeconds = dailyLimitSeconds(settings.fishingDailyMinutes);
+        fishLimitMinutes = settings.fishingDailyMinutes;
         fishSecondsLeft = time.secondsLeft;
         return {
             allDone: allMissionsDone(missions),
@@ -638,7 +750,7 @@ export async function render(container, visitId = null) {
     }
     function paintFishCountdown() {
         const el = document.getElementById("fishTimeLeft");
-        if (el) el.textContent = formatFishingTime(fishSecondsLeft);
+        if (el) el.textContent = Number.isFinite(fishSecondsLeft) ? formatFishingTime(fishSecondsLeft, fishLimitSeconds) : "∞";
     }
     function stopFishTimer() {
         if (!fishTimer) return;
@@ -646,7 +758,7 @@ export async function render(container, visitId = null) {
         fishTimer = null;
         // Final heartbeat with playing=false: banks the last seconds and
         // clears the accrual anchor, so closed-panel time never counts.
-        fishingHeartbeat(false).then((left) => { fishSecondsLeft = left; }).catch(() => {});
+        fishingHeartbeat(false).then((left) => { if (Number.isFinite(fishLimitSeconds)) fishSecondsLeft = left; }).catch(() => {});
     }
     function expireFishTime() {
         fishSecondsLeft = 0;
@@ -654,7 +766,7 @@ export async function render(container, visitId = null) {
         if (pendingSort) {
             // A cast already paid for can always be sorted — but no new
             // casts until tomorrow.
-            toast("⏱️ Your 5 minutes of fishing are up for today — finish sorting this catch, and fishing opens again tomorrow after your missions.", 4600);
+            toast(`⏱️ Your ${fishLimitMinutes} minutes of fishing are up for today — finish sorting this catch, and fishing opens again tomorrow after your missions.`, 4600);
             paintFishCountdown();
             return;
         }
@@ -667,14 +779,14 @@ export async function render(container, visitId = null) {
         // Anchor the server timer right away, then heartbeat every ~5s;
         // the visible countdown ticks locally each second and re-syncs
         // to the server value on every heartbeat.
-        fishingHeartbeat(true).then((left) => { fishSecondsLeft = left; paintFishCountdown(); }).catch(() => {});
+        fishingHeartbeat(true).then((left) => { if (Number.isFinite(fishLimitSeconds)) fishSecondsLeft = left; paintFishCountdown(); }).catch(() => {});
         fishTimer = setInterval(() => {
             if (fishSecondsLeft > 0) fishSecondsLeft -= 1;
             paintFishCountdown();
             fishHeartbeatTicks += 1;
             if (fishHeartbeatTicks % 5 === 0) {
                 fishingHeartbeat(true)
-                    .then((left) => { fishSecondsLeft = left; paintFishCountdown(); if (left <= 0) expireFishTime(); })
+                    .then((left) => { if (Number.isFinite(fishLimitSeconds)) { fishSecondsLeft = left; paintFishCountdown(); if (left <= 0) expireFishTime(); } })
                     .catch(() => {});
             }
             if (fishSecondsLeft <= 0) expireFishTime();
@@ -690,7 +802,7 @@ export async function render(container, visitId = null) {
             <div class="farm-pop">
                 <div class="farm-pop-head"><span class="farm-pop-icon">🎣</span><strong>Fishing</strong>
                     <button class="modal-close" id="fishClose" aria-label="Close">✕</button></div>
-                <p class="farm-pop-line">⏱️ Your <b>${FISHING_DAILY_MINUTES} minutes</b> of fishing for today are used up. Fishing opens again tomorrow — after you finish all your missions.</p>
+                <p class="farm-pop-line">⏱️ Your <b>${fishLimitMinutes} minutes</b> of fishing for today are used up. Fishing opens again tomorrow — after you finish all your missions.</p>
                 <p class="farm-pop-line">Your kept catch is still in the Harvest tray whenever you want to sell it.</p>
             </div>`;
         panelEl.querySelector("#fishClose").addEventListener("click", closeFishPanel);
@@ -727,7 +839,7 @@ export async function render(container, visitId = null) {
                 <div class="farm-pop">
                     <div class="farm-pop-head"><span class="farm-pop-icon">🔒</span><strong>Fishing is locked</strong>
                         <button class="modal-close" id="fishClose" aria-label="Close">✕</button></div>
-                    <p class="farm-pop-line">Fishing is a reward: finish <b>all of today's missions</b> first, then you get <b>${FISHING_DAILY_MINUTES} minutes</b> of fishing today.</p>
+                    <p class="farm-pop-line">Fishing is a reward: finish <b>all of today's missions</b> first, then you get <b>${fishLimitMinutes === 0 ? "unlimited fishing" : `${fishLimitMinutes} minutes of fishing`}</b> today.</p>
                     ${rows}
                     <div class="farm-actions">
                         <a class="btn btn-primary" href="#/learner/home">← Back to Missions</a>
@@ -750,7 +862,7 @@ export async function render(container, visitId = null) {
                     <p class="farm-pop-line">Put your net on an ocean block, then haul it up to see what you caught. Each cast costs ${coinIcon()} <b>${CAST_COST}</b> and brings up 1–5 sea animals from around Victoria.</p>
                     <p class="farm-pop-line">🦀 Crabs under ${UNDERSIZED_CRAB_MM} mm must go back — keeping one costs a ${coinIcon()} ${FINE_PER_UNDERSIZED_CRAB} fine!</p>
                     <p class="farm-pop-line">You have ${coinIcon()} <b>${balance}</b> · ocean blocks: <b>${oceans.length}</b></p>
-                    <p class="farm-pop-line">⏱️ Fishing time left today: <b id="fishTimeLeft">${formatFishingTime(fishSecondsLeft)}</b> of ${formatFishingTime(FISHING_DAILY_SECONDS)}</p>
+                    ${Number.isFinite(fishLimitSeconds) ? `<p class="farm-pop-line">⏱️ Fishing time left today: <b id="fishTimeLeft">${formatFishingTime(fishSecondsLeft, fishLimitSeconds)}</b> of ${formatFishingTime(fishLimitSeconds, fishLimitSeconds)}</p>` : `<p class="farm-pop-line">⏱️ No daily fishing limit today — enjoy!</p>`}
                     <div class="farm-actions">
                         ${netPlaced
                             ? `<button class="btn btn-primary" id="fishHaulBtn">⬆️ Haul up the net · ${coinIcon()} ${CAST_COST}</button>`
@@ -801,7 +913,7 @@ export async function render(container, visitId = null) {
                         <div class="farm-pop-head"><span class="farm-pop-icon">🕸️</span><strong>Your net came up!</strong>
                             <button class="modal-close" id="fishClose" aria-label="Close">✕</button></div>
                         <p class="farm-pop-line">You caught <b>${caught.length}</b> animal${caught.length === 1 ? "" : "s"}. Tap one, then throw it back if you don't want it — you can throw anything. Crabs under ${UNDERSIZED_CRAB_MM} mm <b>must</b> go back.</p>
-                        <p class="farm-pop-line">⏱️ Fishing time left today: <b id="fishTimeLeft">${formatFishingTime(fishSecondsLeft)}</b></p>
+                        ${Number.isFinite(fishLimitSeconds) ? `<p class="farm-pop-line">⏱️ Fishing time left today: <b id="fishTimeLeft">${formatFishingTime(fishSecondsLeft, fishLimitSeconds)}</b></p>` : ""}
                         ${rows}
                         ${fine ? `<p class="farm-quote">⚠️ You are keeping <b>${fine / FINE_PER_UNDERSIZED_CRAB}</b> undersized crab(s). The fine is ${coinIcon()} <b>${fine}</b> when they go in the tray.</p>` : ""}
                         <div class="farm-actions">

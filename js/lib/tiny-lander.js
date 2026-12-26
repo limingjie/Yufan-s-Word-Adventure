@@ -94,6 +94,7 @@ export function totalStarsEarned(starsByLevel) {
 }
 
 export function formatRemainingTime(seconds) {
+    if (!Number.isFinite(seconds)) return "∞"; // daily limit set to 0 = no limit
     const s = Math.max(0, Math.floor(Number(seconds) || 0));
     const mins = Math.floor(s / 60);
     const secs = s % 60;

@@ -96,9 +96,19 @@ CREATE TABLE IF NOT EXISTS learner_settings (
   daily_new_words_target    int NOT NULL DEFAULT 15 CHECK (daily_new_words_target BETWEEN 1 AND 50),
   daily_older_words_target  int NOT NULL DEFAULT 30 CHECK (daily_older_words_target BETWEEN 0 AND 60),
   mission_pass_pct          int NOT NULL DEFAULT 85 CHECK (mission_pass_pct BETWEEN 50 AND 100),
+  game_daily_minutes        int NOT NULL DEFAULT 10 CHECK (game_daily_minutes BETWEEN 0 AND 120),
+  fishing_daily_minutes     int NOT NULL DEFAULT 5 CHECK (fishing_daily_minutes BETWEEN 0 AND 60),
+  garden_daily_minutes      int NOT NULL DEFAULT 10 CHECK (garden_daily_minutes BETWEEN 0 AND 240),
   updated_at                timestamptz DEFAULT now(),
   updated_by                uuid REFERENCES profiles(id) ON DELETE SET NULL
 );
+
+-- Daily time limits (2026-12-25): per-learner minutes for Tiny Lander
+-- (game), fishing and the garden; 0 = the limit is off. All three
+-- activities open only once every daily mission passes.
+ALTER TABLE learner_settings ADD COLUMN IF NOT EXISTS game_daily_minutes int NOT NULL DEFAULT 10 CHECK (game_daily_minutes BETWEEN 0 AND 120);
+ALTER TABLE learner_settings ADD COLUMN IF NOT EXISTS fishing_daily_minutes int NOT NULL DEFAULT 5 CHECK (fishing_daily_minutes BETWEEN 0 AND 60);
+ALTER TABLE learner_settings ADD COLUMN IF NOT EXISTS garden_daily_minutes int NOT NULL DEFAULT 10 CHECK (garden_daily_minutes BETWEEN 0 AND 240);
 
 ALTER TABLE learner_settings ENABLE ROW LEVEL SECURITY;
 
@@ -496,7 +506,7 @@ CREATE TABLE IF NOT EXISTS tiny_lander_progress (
   stars_by_level    jsonb NOT NULL DEFAULT '{}'::jsonb,
   resume_state      jsonb DEFAULT NULL,
   play_date         date DEFAULT NULL,
-  play_seconds_used int NOT NULL DEFAULT 0 CHECK (play_seconds_used BETWEEN 0 AND 600),
+  play_seconds_used int NOT NULL DEFAULT 0 CHECK (play_seconds_used BETWEEN 0 AND 86400),
   last_heartbeat_at timestamptz DEFAULT NULL,
   updated_at        timestamptz NOT NULL DEFAULT now()
 );
@@ -532,12 +542,18 @@ DECLARE
   v_elapsed int;
   v_used    int;
   v_next_hb timestamptz;
+  v_limit   int;
 BEGIN
   IF v_uid IS NULL OR NOT EXISTS (
     SELECT 1 FROM public.profiles WHERE id = v_uid AND role = 'learner'
   ) THEN
     RAISE EXCEPTION 'Only authenticated learners can play Tiny Lander';
   END IF;
+
+  -- Daily limit from the learner's settings (game_daily_minutes,
+  -- default 10; 0 = no limit, represented as a full day).
+  v_limit := COALESCE((SELECT game_daily_minutes FROM public.learner_settings WHERE user_id = v_uid), 10) * 60;
+  IF v_limit = 0 THEN v_limit := 86400; END IF;
 
   IF p_local_date IS NULL OR ABS(p_local_date - CURRENT_DATE) > 1 THEN
     RAISE EXCEPTION 'Invalid local date';
@@ -563,7 +579,7 @@ BEGIN
       WHEN v_row.last_heartbeat_at IS NULL THEN 0
       ELSE GREATEST(0, LEAST(15, FLOOR(EXTRACT(EPOCH FROM (v_now - v_row.last_heartbeat_at)))::int))
     END;
-    v_used := LEAST(600, COALESCE(v_row.play_seconds_used, 0) + v_elapsed);
+    v_used := LEAST(v_limit, COALESCE(v_row.play_seconds_used, 0) + v_elapsed);
     v_next_hb := CASE
       WHEN v_row.last_heartbeat_at IS NULL OR v_elapsed >= 15 THEN v_now
       ELSE v_row.last_heartbeat_at + make_interval(secs => v_elapsed)
@@ -577,7 +593,7 @@ BEGIN
       updated_at = v_now
   WHERE user_id = v_uid;
 
-  RETURN GREATEST(0, 600 - v_used);
+  RETURN GREATEST(0, v_limit - v_used);
 END;
 $$;
 
@@ -1184,13 +1200,15 @@ DECLARE
 BEGIN
     IF v_user IS NULL THEN RAISE EXCEPTION 'not signed in'; END IF;
     PERFORM pg_advisory_xact_lock(hashtext('fishing:' || v_user::text));
-    -- Daily 5-minute fishing limit (see fishing_time / fishing_heartbeat
-    -- below): once today's 300 seconds are used, no new cast goes out.
+    -- Daily fishing limit (see fishing_time / fishing_heartbeat below):
+    -- the learner's configured fishing_daily_minutes (default 5;
+    -- 0 = no limit). Once today's seconds are used, no new cast goes out.
     IF EXISTS (SELECT 1 FROM public.fishing_time ft
                WHERE ft.user_id = v_user
                  AND ft.play_date = (now() AT TIME ZONE 'America/Vancouver')::date
-                 AND ft.seconds_used >= 300) THEN
-        RAISE EXCEPTION 'Your 5 minutes of fishing for today are up — fishing opens again tomorrow, after your missions.';
+                 AND ft.seconds_used >= (SELECT COALESCE((SELECT fishing_daily_minutes FROM public.learner_settings WHERE user_id = v_user), 5) * 60)
+                 AND (SELECT COALESCE((SELECT fishing_daily_minutes FROM public.learner_settings WHERE user_id = v_user), 5)) > 0) THEN
+        RAISE EXCEPTION 'Your fishing time for today is up — fishing opens again tomorrow, after your missions.';
     END IF;
     IF NOT EXISTS (SELECT 1 FROM public.garden_items gi
                    WHERE gi.user_id = v_user AND gi.item_code = 'ocean'
@@ -1321,21 +1339,22 @@ REVOKE ALL ON FUNCTION public.fishing_cast(integer, integer),
 GRANT EXECUTE ON FUNCTION public.fishing_cast(integer, integer),
     public.fishing_keep_catch(uuid, uuid[]), public.fishing_sell_catch(uuid[]) TO authenticated;
 
--- ── Fishing daily time limit: 5 minutes, only after all missions ──────
--- (Same DDL as sql/tmp_fishing_limit.sql.) Fishing is a reward activity:
+-- ── Fishing daily time limit: configurable, only after all missions ──
+-- (Same DDL as sql/tmp_daily_limits.sql.) Fishing is a reward activity:
 -- the garden page unlocks it only when every daily mission is done
 -- (client-checked, like Tiny Lander's unlock), and this table + RPC cap
--- the actual fishing at 300 seconds per day. The date is computed
+-- the actual fishing at the learner's fishing_daily_minutes per day
+-- (default 5; 0 = no limit). The date is computed
 -- server-side in America/Vancouver — the client never supplies it — and
 -- time accrues only while the client heartbeats with p_playing = true
 -- (the fishing panel is open), at most +15 seconds per call. A final
 -- p_playing = false heartbeat banks the last seconds and clears the
 -- accrual anchor so closed-panel time is never charged. fishing_cast
--- (above) refuses a new cast once the day's 300 seconds are used up.
+-- (above) refuses a new cast once the day's fishing seconds are used up.
 CREATE TABLE IF NOT EXISTS public.fishing_time (
     user_id uuid PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
     play_date date DEFAULT NULL,
-    seconds_used int NOT NULL DEFAULT 0 CHECK (seconds_used BETWEEN 0 AND 300),
+    seconds_used int NOT NULL DEFAULT 0 CHECK (seconds_used BETWEEN 0 AND 86400),
     last_heartbeat_at timestamptz DEFAULT NULL,
     updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -1372,12 +1391,18 @@ DECLARE
   v_elapsed int;
   v_used    int;
   v_next_hb timestamptz;
+  v_limit   int;
 BEGIN
   IF v_uid IS NULL OR NOT EXISTS (
     SELECT 1 FROM public.profiles WHERE id = v_uid AND role = 'learner'
   ) THEN
     RAISE EXCEPTION 'Only authenticated learners can fish';
   END IF;
+
+  -- Daily limit from the learner's settings (fishing_daily_minutes,
+  -- default 5; 0 = no limit, represented as a full day).
+  v_limit := COALESCE((SELECT fishing_daily_minutes FROM public.learner_settings WHERE user_id = v_uid), 5) * 60;
+  IF v_limit = 0 THEN v_limit := 86400; END IF;
 
   INSERT INTO public.fishing_time (user_id, play_date, seconds_used, last_heartbeat_at, updated_at)
   VALUES (v_uid, v_date, 0, CASE WHEN p_playing THEN v_now ELSE NULL END, v_now)
@@ -1397,7 +1422,7 @@ BEGIN
       WHEN v_row.last_heartbeat_at IS NULL THEN 0
       ELSE GREATEST(0, LEAST(15, FLOOR(EXTRACT(EPOCH FROM (v_now - v_row.last_heartbeat_at)))::int))
     END;
-    v_used := LEAST(300, COALESCE(v_row.seconds_used, 0) + v_elapsed);
+    v_used := LEAST(v_limit, COALESCE(v_row.seconds_used, 0) + v_elapsed);
     v_next_hb := CASE
       WHEN NOT p_playing THEN NULL
       WHEN v_row.last_heartbeat_at IS NULL OR v_elapsed >= 15 THEN v_now
@@ -1412,9 +1437,113 @@ BEGIN
       updated_at = v_now
   WHERE user_id = v_uid;
 
-  RETURN GREATEST(0, 300 - v_used);
+  RETURN GREATEST(0, v_limit - v_used);
 END;
 $$;
 
 REVOKE ALL ON FUNCTION public.fishing_heartbeat(boolean) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.fishing_heartbeat(boolean) TO authenticated;
+
+-- ── Garden daily time limit: configurable, only after all missions ──
+-- (Same DDL as sql/tmp_daily_limits.sql.) The garden itself is also a
+-- reward activity: the garden page opens only when every daily mission
+-- is done (client-checked, like Tiny Lander's unlock), and this table +
+-- RPC cap time in the garden at the learner's garden_daily_minutes per
+-- day (default 10; 0 = no limit). The date is computed
+-- server-side in America/Vancouver — the client never supplies it — and
+-- time accrues only while the client heartbeats with p_playing = true
+-- (the garden page is open and visible), at most +15 seconds per call.
+-- A final p_playing = false heartbeat banks the last seconds and clears
+-- the accrual anchor so time away from the garden is never charged.
+CREATE TABLE IF NOT EXISTS public.garden_time (
+    user_id uuid PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+    play_date date DEFAULT NULL,
+    seconds_used int NOT NULL DEFAULT 0 CHECK (seconds_used BETWEEN 0 AND 86400),
+    last_heartbeat_at timestamptz DEFAULT NULL,
+    updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.garden_time ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "garden_time_select_own" ON public.garden_time;
+CREATE POLICY "garden_time_select_own"
+  ON public.garden_time FOR SELECT
+  USING (user_id = auth.uid());
+
+DROP POLICY IF EXISTS "garden_time_parent_select_learners" ON public.garden_time;
+CREATE POLICY "garden_time_parent_select_learners"
+  ON public.garden_time FOR SELECT
+  USING (
+    public.is_parent()
+    AND EXISTS (SELECT 1 FROM public.profiles WHERE id = user_id AND role = 'learner')
+  );
+
+-- No direct INSERT / UPDATE / DELETE policies: all writes go through the
+-- SECURITY DEFINER heartbeat below so the timer cannot be forged.
+
+CREATE OR REPLACE FUNCTION public.garden_heartbeat(p_playing boolean)
+RETURNS int
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_uid     uuid := auth.uid();
+  v_now     timestamptz := now();
+  v_date    date := (now() AT TIME ZONE 'America/Vancouver')::date;
+  v_row     record;
+  v_elapsed int;
+  v_used    int;
+  v_next_hb timestamptz;
+  v_limit   int;
+BEGIN
+  IF v_uid IS NULL OR NOT EXISTS (
+    SELECT 1 FROM public.profiles WHERE id = v_uid AND role = 'learner'
+  ) THEN
+    RAISE EXCEPTION 'Only authenticated learners can use the garden';
+  END IF;
+
+  -- Daily limit from the learner's settings (garden_daily_minutes,
+  -- default 5; 0 = no limit, represented as a full day).
+  v_limit := COALESCE((SELECT garden_daily_minutes FROM public.learner_settings WHERE user_id = v_uid), 10) * 60;
+  IF v_limit = 0 THEN v_limit := 86400; END IF;
+
+  INSERT INTO public.garden_time (user_id, play_date, seconds_used, last_heartbeat_at, updated_at)
+  VALUES (v_uid, v_date, 0, CASE WHEN p_playing THEN v_now ELSE NULL END, v_now)
+  ON CONFLICT (user_id) DO NOTHING;
+
+  SELECT play_date, seconds_used, last_heartbeat_at
+  INTO v_row
+  FROM public.garden_time
+  WHERE user_id = v_uid
+  FOR UPDATE;
+
+  IF v_row.play_date IS DISTINCT FROM v_date THEN
+    v_used := 0;
+    v_next_hb := CASE WHEN p_playing THEN v_now ELSE NULL END;
+  ELSE
+    v_elapsed := CASE
+      WHEN v_row.last_heartbeat_at IS NULL THEN 0
+      ELSE GREATEST(0, LEAST(15, FLOOR(EXTRACT(EPOCH FROM (v_now - v_row.last_heartbeat_at)))::int))
+    END;
+    v_used := LEAST(v_limit, COALESCE(v_row.seconds_used, 0) + v_elapsed);
+    v_next_hb := CASE
+      WHEN NOT p_playing THEN NULL
+      WHEN v_row.last_heartbeat_at IS NULL OR v_elapsed >= 15 THEN v_now
+      ELSE v_row.last_heartbeat_at + make_interval(secs => v_elapsed)
+    END;
+  END IF;
+
+  UPDATE public.garden_time
+  SET play_date = v_date,
+      seconds_used = v_used,
+      last_heartbeat_at = v_next_hb,
+      updated_at = v_now
+  WHERE user_id = v_uid;
+
+  RETURN GREATEST(0, v_limit - v_used);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.garden_heartbeat(boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.garden_heartbeat(boolean) TO authenticated;

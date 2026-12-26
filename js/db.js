@@ -17,6 +17,7 @@ import {
     normalizeLearnerSettings,
     missionThreshold,
     dynamicTargets,
+    dailyLimitSeconds,
 } from "./lib/missions.js";
 
 function localYMD(d) {
@@ -60,13 +61,16 @@ async function getTestCountsForUser(userId) {
 }
 
 const LEARNER_SETTINGS_COLUMNS =
-    "user_id, daily_new_words_target, daily_older_words_target, mission_pass_pct, updated_at, updated_by";
+    "user_id, daily_new_words_target, daily_older_words_target, mission_pass_pct, game_daily_minutes, fishing_daily_minutes, garden_daily_minutes, updated_at, updated_by";
 
 function settingsToRow(settings) {
     const fields = [
         ["dailyNewWords", "daily_new_words_target", 1, 50],
         ["dailyOlderWords", "daily_older_words_target", 0, 60],
         ["missionPassPct", "mission_pass_pct", 50, 100],
+        ["gameDailyMinutes", "game_daily_minutes", 0, 120],
+        ["fishingDailyMinutes", "fishing_daily_minutes", 0, 60],
+        ["gardenDailyMinutes", "garden_daily_minutes", 0, 240],
     ];
     const row = {};
     for (const [key, column, min, max] of fields) {
@@ -964,36 +968,79 @@ export async function castFishingNet(col, row) {
 // day's seconds are used up.
 const FISHING_TIME_MISSING = /fishing_time|fishing_heartbeat|does not exist|schema cache|42P01|PGRST20/i;
 function fishingTimeUnavailable(err) {
-    return new Error("Fishing is not available yet — ask a parent to run the fishing limit setup (sql/tmp_fishing_limit.sql) first.");
+    return new Error("Fishing is not available yet — ask a parent to run the daily limits setup (sql/tmp_daily_limits.sql) first.");
 }
 
-/** Today's fishing time state for the current learner (read-only). */
+/** Today's fishing time state for the current learner (read-only). The limit comes from the learner's settings (fishingDailyMinutes; 0 = no limit, secondsLeft = Infinity). */
 export async function getFishingTime() {
     const user = await getCurrentUser();
-    if (!user) return { play_date: null, seconds_used: 0, secondsLeft: FISHING_DAILY_SECONDS, available: false };
+    if (!user) return { play_date: null, seconds_used: 0, secondsLeft: FISHING_DAILY_SECONDS, limitSeconds: FISHING_DAILY_SECONDS, available: false };
+    const settings = await getLearnerSettings(user.id).catch(() => ({ ...DEFAULT_LEARNER_SETTINGS }));
+    const limitSeconds = dailyLimitSeconds(settings.fishingDailyMinutes);
     const { data, error } = await supabase
         .from("fishing_time")
         .select("play_date, seconds_used")
         .eq("user_id", user.id)
         .maybeSingle();
-    if (error) return { play_date: null, seconds_used: 0, secondsLeft: FISHING_DAILY_SECONDS, available: false };
+    if (error) return { play_date: null, seconds_used: 0, secondsLeft: limitSeconds, limitSeconds, available: false };
     const today = localYMD(new Date());
     const used = data && data.play_date === today
-        ? Math.max(0, Math.min(FISHING_DAILY_SECONDS, Number(data.seconds_used) || 0))
+        ? Math.max(0, Math.min(86400, Number(data.seconds_used) || 0))
         : 0;
     return {
         play_date: data?.play_date ?? null,
         seconds_used: used,
-        secondsLeft: FISHING_DAILY_SECONDS - used,
+        secondsLeft: limitSeconds - used,
+        limitSeconds,
         available: true,
     };
 }
 
-/** Accrue fishing time server-side; returns seconds of fishing left today. */
+/** Accrue fishing time server-side; returns seconds of fishing left today (86400 when the learner's limit is off). */
 export async function fishingHeartbeat(playing) {
     const { data, error } = await supabase.rpc("fishing_heartbeat", { p_playing: !!playing });
     if (error) throw FISHING_TIME_MISSING.test(error.message || "") ? fishingTimeUnavailable(error) : error;
-    return Math.max(0, Math.min(FISHING_DAILY_SECONDS, Number(data) || 0));
+    return Math.max(0, Math.min(86400, Number(data) || 0));
+}
+
+// ── Garden daily time limit (configurable, after all missions) ───────────
+// Same mechanism as fishing: garden_time + garden_heartbeat RPC, limit
+// from the learner's settings (gardenDailyMinutes; 0 = no limit).
+const GARDEN_TIME_MISSING = /garden_time|garden_heartbeat|does not exist|schema cache|42P01|PGRST20/i;
+function gardenTimeUnavailable(err) {
+    return new Error("Garden time is not available yet — ask a parent to run the daily limits setup (sql/tmp_daily_limits.sql) first.");
+}
+
+/** Today's garden time state for the current learner (read-only). */
+export async function getGardenTime() {
+    const user = await getCurrentUser();
+    if (!user) return { play_date: null, seconds_used: 0, secondsLeft: 600, limitSeconds: 600, available: false };
+    const settings = await getLearnerSettings(user.id).catch(() => ({ ...DEFAULT_LEARNER_SETTINGS }));
+    const limitSeconds = dailyLimitSeconds(settings.gardenDailyMinutes);
+    const { data, error } = await supabase
+        .from("garden_time")
+        .select("play_date, seconds_used")
+        .eq("user_id", user.id)
+        .maybeSingle();
+    if (error) return { play_date: null, seconds_used: 0, secondsLeft: limitSeconds, limitSeconds, available: false };
+    const today = localYMD(new Date());
+    const used = data && data.play_date === today
+        ? Math.max(0, Math.min(86400, Number(data.seconds_used) || 0))
+        : 0;
+    return {
+        play_date: data?.play_date ?? null,
+        seconds_used: used,
+        secondsLeft: limitSeconds - used,
+        limitSeconds,
+        available: true,
+    };
+}
+
+/** Accrue garden time server-side; returns seconds of garden time left today (86400 when the limit is off). */
+export async function gardenHeartbeat(playing) {
+    const { data, error } = await supabase.rpc("garden_heartbeat", { p_playing: !!playing });
+    if (error) throw GARDEN_TIME_MISSING.test(error.message || "") ? gardenTimeUnavailable(error) : error;
+    return Math.max(0, Math.min(86400, Number(data) || 0));
 }
 
 export async function keepCatch(castId, keepIds) {
@@ -1798,12 +1845,12 @@ export const DEFAULT_TINY_LANDER_PROGRESS = Object.freeze({
     secondsLeft: 600,
 });
 
-export function normalizeTinyLanderProgress(row, today = localYMD(new Date())) {
+export function normalizeTinyLanderProgress(row, today = localYMD(new Date()), limitSeconds = 600) {
     if (!row) {
-        return { ...DEFAULT_TINY_LANDER_PROGRESS, stars_by_level: {} };
+        return { ...DEFAULT_TINY_LANDER_PROGRESS, stars_by_level: {}, secondsLeft: limitSeconds };
     }
     const playDate = row.play_date || null;
-    const usedToday = playDate === today ? Math.max(0, Math.min(600, Number(row.play_seconds_used) || 0)) : 0;
+    const usedToday = playDate === today ? Math.max(0, Math.min(86400, Number(row.play_seconds_used) || 0)) : 0;
     return {
         current_level: Math.max(1, Math.min(999, Number(row.current_level) || 1)),
         highest_level: Math.max(1, Math.min(999, Number(row.highest_level) || 1)),
@@ -1814,7 +1861,9 @@ export function normalizeTinyLanderProgress(row, today = localYMD(new Date())) {
         resume_state: row.resume_state && typeof row.resume_state === "object" ? { ...row.resume_state } : null,
         play_date: playDate,
         play_seconds_used: usedToday,
-        secondsLeft: Math.max(0, 600 - usedToday),
+        // limitSeconds is the learner's configured game limit (Infinity
+        // when the parent set 0 minutes = no limit).
+        secondsLeft: Math.max(0, limitSeconds - usedToday),
     };
 }
 
@@ -1824,7 +1873,9 @@ export async function getTinyLanderProgress(userId) {
         const user = await getCurrentUser();
         userId = user?.id;
     }
-    if (!userId) return normalizeTinyLanderProgress(null);
+    const settings = await getLearnerSettings(userId).catch(() => ({ ...DEFAULT_LEARNER_SETTINGS }));
+    const limitSeconds = dailyLimitSeconds(settings.gameDailyMinutes);
+    if (!userId) return normalizeTinyLanderProgress(null, localYMD(new Date()), limitSeconds);
 
     const { data, error } = await supabase
         .from("tiny_lander_progress")
@@ -1834,18 +1885,18 @@ export async function getTinyLanderProgress(userId) {
 
     if (error) {
         console.error("Could not read Tiny Lander progress; using defaults:", error);
-        return normalizeTinyLanderProgress(null);
+        return normalizeTinyLanderProgress(null, localYMD(new Date()), limitSeconds);
     }
-    return normalizeTinyLanderProgress(data);
+    return normalizeTinyLanderProgress(data, localYMD(new Date()), limitSeconds);
 }
 
-/** Advance server-authoritative daily play timer (max +15s/call) and return seconds left today. */
+/** Advance server-authoritative daily play timer (max +15s/call) and return seconds left today. The server reads the learner's configured game limit; 86400 means the limit is off. */
 export async function tinyLanderHeartbeat(localDate = localYMD(new Date())) {
     const { data, error } = await supabase.rpc("tiny_lander_heartbeat", {
         p_local_date: localDate,
     });
     if (error) throw error;
-    return Math.max(0, Math.min(600, Number(data) || 0));
+    return Math.max(0, Math.min(86400, Number(data) || 0));
 }
 
 /** Persist Tiny Lander progress and optional mid-flight resume_state via SECURITY DEFINER RPC. */

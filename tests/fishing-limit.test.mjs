@@ -34,13 +34,13 @@ test("db helpers read fishing_time and call the heartbeat RPC", () => {
     const db = read("../js/db.js");
     assert.match(db, /from\("fishing_time"\)/);
     assert.match(db, /rpc\("fishing_heartbeat", \{ p_playing: !!playing \}\)/);
-    assert.match(db, /tmp_fishing_limit\.sql/);
+    assert.match(db, /tmp_daily_limits\.sql/);
 });
 
 test("setup SQL: fishing_time table, server-dated heartbeat, cast enforcement", () => {
     const sql = read("../sql/SUPABASE_SETUP.sql");
     assert.match(sql, /CREATE TABLE IF NOT EXISTS public\.fishing_time/);
-    assert.match(sql, /seconds_used int NOT NULL DEFAULT 0 CHECK \(seconds_used BETWEEN 0 AND 300\)/);
+    assert.match(sql, /seconds_used int NOT NULL DEFAULT 0 CHECK \(seconds_used BETWEEN 0 AND 86400\)/);
     assert.match(sql, /CREATE OR REPLACE FUNCTION public\.fishing_heartbeat\(p_playing boolean\)/);
     // The fishing date is computed on the server, never supplied by the client.
     assert.match(sql, /\(now\(\) AT TIME ZONE 'America\/Vancouver'\)::date/);
@@ -49,7 +49,7 @@ test("setup SQL: fishing_time table, server-dated heartbeat, cast enforcement", 
     assert.match(sql, /LEAST\(15, FLOOR\(EXTRACT\(EPOCH FROM \(v_now - v_row\.last_heartbeat_at\)\)\)::int\)/);
     // fishing_cast refuses once the day's 300 seconds are used up.
     const castAt = sql.indexOf("CREATE OR REPLACE FUNCTION public.fishing_cast(");
-    const checkAt = sql.indexOf("ft.seconds_used >= 300");
+    const checkAt = sql.indexOf("ft.seconds_used >=");
     assert.ok(castAt > 0 && checkAt > castAt, "cast function carries the daily-limit check");
     // No direct writes: only SELECT policies on fishing_time.
     assert.doesNotMatch(sql, /ON public\.fishing_time FOR (INSERT|UPDATE|DELETE)/);

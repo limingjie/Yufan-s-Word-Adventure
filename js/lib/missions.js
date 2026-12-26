@@ -21,12 +21,29 @@ export const DEFAULT_LEARNER_SETTINGS = Object.freeze({
     dailyNewWords: 15,
     dailyOlderWords: 30,
     missionPassPct: 85,
+    // Daily time limits in minutes, parent-configurable per learner
+    // (2026-12-25): Tiny Lander (game), fishing, and the garden itself.
+    // All three activities open only once every daily mission is done at
+    // the learner's pass rate. 0 minutes = the limit is off (unlimited).
+    gameDailyMinutes: 10,
+    fishingDailyMinutes: 5,
+    gardenDailyMinutes: 10,
 });
+
+/** Seconds in a daily-limit setting; 0 minutes means unlimited (Infinity). */
+export function dailyLimitSeconds(minutes) {
+    const m = Number(minutes);
+    if (!Number.isFinite(m) || m < 0) return Infinity;
+    return m === 0 ? Infinity : m * 60;
+}
 
 const SETTING_RANGES = Object.freeze({
     dailyNewWords: [1, 50],
     dailyOlderWords: [0, 60],
     missionPassPct: [50, 100],
+    gameDailyMinutes: [0, 120],
+    fishingDailyMinutes: [0, 60],
+    gardenDailyMinutes: [0, 240],
 });
 
 /** Normalize settings returned by the learner_settings table. */
@@ -35,6 +52,9 @@ export function normalizeLearnerSettings(row) {
         dailyNewWords: 'daily_new_words_target',
         dailyOlderWords: 'daily_older_words_target',
         missionPassPct: 'mission_pass_pct',
+        gameDailyMinutes: 'game_daily_minutes',
+        fishingDailyMinutes: 'fishing_daily_minutes',
+        gardenDailyMinutes: 'garden_daily_minutes',
     };
     const settings = {};
     for (const [key, column] of Object.entries(columns)) {

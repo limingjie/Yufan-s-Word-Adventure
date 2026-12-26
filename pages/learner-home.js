@@ -11,7 +11,7 @@ import {
     getContributionCalendar,
 } from "../js/db.js";
 import { getRankInfo, getRankProgress } from "../js/lib/growth.js";
-import { buildMissions, allMissionsDone, dynamicTargets } from "../js/lib/missions.js";
+import { buildMissions, allMissionsDone, dynamicTargets, dailyLimitSeconds } from "../js/lib/missions.js";
 import { totalStarsEarned, formatRemainingTime } from "../js/lib/tiny-lander.js";
 import { showEarnHelp } from "../js/lib/help.js";
 import { renderLibraryPrompt } from "../js/lib/library-ui.js";
@@ -386,7 +386,7 @@ function buildPriorityCard({ missions, allDone, daily, settings, sunData, coins,
     const dyn = dynamicTargets(daily.wordsAdded, settings);
     const doneCount = missions.filter((m) => m.done).length;
     const remainingCount = missions.length - doneCount;
-    const secondsLeft = Math.max(0, Number(landerProgress?.secondsLeft ?? 600));
+    const secondsLeft = landerProgress?.secondsLeft ?? dailyLimitSeconds(settings.gameDailyMinutes);
     const stars = totalStarsEarned(landerProgress?.stars_by_level);
     const currentLevel = landerProgress?.current_level || 1;
 
@@ -445,13 +445,14 @@ function buildPriorityCard({ missions, allDone, daily, settings, sunData, coins,
     }
 
     const rows = missions.map((m) => priorityCheckRow(m, primary)).join("");
-    const goalLine = `Goal: ${settings.dailyNewWords}+ new · ${dyn.effectiveOlderTarget} older today · pass at ${settings.missionPassPct}%`
+    const limLabel = (m) => (m === 0 ? "∞" : `${m}m`);
+    const goalLine = `Goal: ${settings.dailyNewWords}+ new · ${dyn.effectiveOlderTarget} older today · pass at ${settings.missionPassPct}% · Limits: 🚀 ${limLabel(settings.gameDailyMinutes)} 🎣 ${limLabel(settings.fishingDailyMinutes)} 🌷 ${limLabel(settings.gardenDailyMinutes)}`
         + (dyn.bonusWords
             ? ` · +${dyn.bonusWords} bonus 🎉 (+${sunData.bonus?.today?.extraCoins || 0} bonus 🪙/☀️ today)`
             : " · bonus words earn extra ⭐");
     const landerNote = !allDone
         ? `🚀 Tiny Lander unlocks after ${remainingCount} more mission${remainingCount === 1 ? "" : "s"}`
-        : secondsLeft <= 0 ? "🌙 Tiny Lander's 10 minutes are used up today" : "";
+        : secondsLeft <= 0 ? `🌙 Tiny Lander's ${settings.gameDailyMinutes} minutes are used up today` : "";
 
     return `<section class="priority-card${allDone ? " priority-card-done" : ""}" aria-label="Today's missions">
         <div class="priority-head">

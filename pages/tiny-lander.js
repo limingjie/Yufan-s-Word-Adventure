@@ -228,7 +228,7 @@ export async function render(container) {
                     <h2>Tiny Lander is Locked</h2>
                     <p class="tl-status-sub">
                         Complete all of today's missions at your ${settings.missionPassPct}% pass rate to unlock
-                        <strong>10 minutes</strong> of play today.
+                        ${settings.gameDailyMinutes === 0 ? "<strong>unlimited</strong> play today" : `<strong>${settings.gameDailyMinutes} minutes</strong> of play today`}.
                     </p>
                     <div class="tl-remaining-list">
                         ${remaining
@@ -257,7 +257,8 @@ export async function render(container) {
 
     if (progress.play_date !== today) {
         try {
-            remainingSeconds = await tinyLanderHeartbeat(today);
+            const hbLeft = await tinyLanderHeartbeat(today);
+            if (Number.isFinite(remainingSeconds)) remainingSeconds = hbLeft;
             progress = { ...progress, play_date: today, secondsLeft: remainingSeconds };
         } catch (err) {
             console.error("Tiny Lander heartbeat unavailable:", err);
@@ -276,17 +277,17 @@ export async function render(container) {
         }
     }
 
-    // 3. Enforce daily 10-minute cap on entry
+    // 3. Enforce the configured daily cap on entry
     if (remainingSeconds <= 0) {
-        renderTimeUpScreen(container, progress);
+        renderTimeUpScreen(container, progress, settings.gameDailyMinutes);
         return;
     }
 
     // 4. Render game shell & start interactive session
-    renderGameView(container, progress, remainingSeconds);
+    renderGameView(container, progress, remainingSeconds, settings.gameDailyMinutes);
 }
 
-function renderTimeUpScreen(container, progress) {
+function renderTimeUpScreen(container, progress, gameDailyMinutes = 10) {
     const stars = totalStarsEarned(progress.stars_by_level);
     container.innerHTML = `
         <div class="tl-status-wrap">
@@ -294,7 +295,7 @@ function renderTimeUpScreen(container, progress) {
                 <div class="tl-status-icon">🌙 🚀</div>
                 <h2>Time's up — see you tomorrow!</h2>
                 <p class="tl-status-sub">
-                    You used all 10 minutes of Tiny Lander today. Your progress is safely saved.
+                    You used all ${gameDailyMinutes} minutes of Tiny Lander today. Your progress is safely saved.
                 </p>
                 <div class="tl-summary-pills">
                     <div class="tl-summary-pill"><strong>Level</strong><span>${progress.current_level}</span></div>
@@ -310,7 +311,7 @@ function renderTimeUpScreen(container, progress) {
 // Interactive Game Session
 // ============================================================================
 
-function renderGameView(container, initialProgress, initialRemainingSeconds) {
+function renderGameView(container, initialProgress, initialRemainingSeconds, gameDailyMinutes = 10) {
     const sound = createSoundEngine();
 
     container.innerHTML = `
@@ -764,7 +765,7 @@ function renderGameView(container, initialProgress, initialRemainingSeconds) {
             <div class="tl-modal-kicker">Daily Limit Reached</div>
             <h3>🌙 Time's up — see you tomorrow!</h3>
             <p class="tl-modal-desc">
-                Your 10 minutes for today are up. Your progress and flight position are saved!
+                Your ${gameDailyMinutes} minutes for today are up. Your progress and flight position are saved!
             </p>
             <div class="tl-modal-meta">
                 <span>Level ${currentLevel}</span>
@@ -1313,7 +1314,7 @@ function renderGameView(container, initialProgress, initialRemainingSeconds) {
         try {
             const left = await tinyLanderHeartbeat(localYMD(new Date()));
             if (destroyed) return;
-            remainingSeconds = left;
+            if (Number.isFinite(remainingSeconds)) remainingSeconds = left;
             updateHud();
             if (remainingSeconds <= 0) {
                 triggerTimeUp();

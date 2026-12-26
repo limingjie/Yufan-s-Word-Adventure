@@ -242,6 +242,24 @@ function learnerCardInner(l, daily, settings, notice) {
                            style="width:100%;min-height:42px;padding:0.55rem;border:1px solid #ccc;border-radius:8px;font:inherit">
                 </label>
             </div>
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,130px),1fr));gap:0.65rem;margin-top:0.65rem">
+                <label for="game-min-${l.id}" style="display:grid;gap:0.3rem;font-size:0.82rem;color:#555">
+                    🚀 Game limit (min/day)
+                    <input id="game-min-${l.id}" name="gameDailyMinutes" type="number" min="0" max="120" step="1" required value="${settings.gameDailyMinutes}"
+                           style="width:100%;min-height:42px;padding:0.55rem;border:1px solid #ccc;border-radius:8px;font:inherit">
+                </label>
+                <label for="fishing-min-${l.id}" style="display:grid;gap:0.3rem;font-size:0.82rem;color:#555">
+                    🎣 Fishing limit (min/day)
+                    <input id="fishing-min-${l.id}" name="fishingDailyMinutes" type="number" min="0" max="60" step="1" required value="${settings.fishingDailyMinutes}"
+                           style="width:100%;min-height:42px;padding:0.55rem;border:1px solid #ccc;border-radius:8px;font:inherit">
+                </label>
+                <label for="garden-min-${l.id}" style="display:grid;gap:0.3rem;font-size:0.82rem;color:#555">
+                    🌷 Garden limit (min/day)
+                    <input id="garden-min-${l.id}" name="gardenDailyMinutes" type="number" min="0" max="240" step="1" required value="${settings.gardenDailyMinutes}"
+                           style="width:100%;min-height:42px;padding:0.55rem;border:1px solid #ccc;border-radius:8px;font:inherit">
+                </label>
+            </div>
+            <p style="font-size:0.75rem;color:#888;margin:0.4rem 0 0">Garden, fishing and Tiny Lander open only after all missions pass. Limits count time in the activity each day; <b>0 = no limit</b>.</p>
             <div class="goal-presets" role="group" aria-label="Quick goal presets">
                 <span>Quick presets:</span>
                 <button type="button" class="btn btn-secondary btn-sm goal-preset" data-new="8" data-older="16" data-pass="80">💬 Wife · daily life 8/16/80%</button>
@@ -261,11 +279,13 @@ function learnerCardInner(l, daily, settings, notice) {
 
 function goalPreview(settings) {
     const newPass = missionThreshold(settings.dailyNewWords, settings.missionPassPct);
+    const lim = (m) => (m === 0 ? "no limit" : `${m} min`);
+    const limits = `Limits/day: 🚀 game ${lim(settings.gameDailyMinutes)} · 🎣 fishing ${lim(settings.fishingDailyMinutes)} · 🌷 garden ${lim(settings.gardenDailyMinutes)}`;
     if (settings.dailyOlderWords === 0) {
-        return `Pass: ${newPass} of ${settings.dailyNewWords}+ new · older practice off · extra words expand practice missions`;
+        return `Pass: ${newPass} of ${settings.dailyNewWords}+ new · older practice off · extra words expand practice missions · ${limits}`;
     }
     const olderPass = missionThreshold(settings.dailyOlderWords, settings.missionPassPct);
-    return `Pass: ${newPass} of ${settings.dailyNewWords}+ new · ${olderPass} of ${settings.dailyOlderWords} older · bonus words expand new practice and ease older goal`;
+    return `Pass: ${newPass} of ${settings.dailyNewWords}+ new · ${olderPass} of ${settings.dailyOlderWords} older · bonus words expand new practice and ease older goal · ${limits}`;
 }
 
 function attachDailyGoalForms(container) {
@@ -276,16 +296,25 @@ function attachDailyGoalForms(container) {
             dailyNewWords: form.elements.namedItem('dailyNewWords'),
             dailyOlderWords: form.elements.namedItem('dailyOlderWords'),
             missionPassPct: form.elements.namedItem('missionPassPct'),
+            gameDailyMinutes: form.elements.namedItem('gameDailyMinutes'),
+            fishingDailyMinutes: form.elements.namedItem('fishingDailyMinutes'),
+            gardenDailyMinutes: form.elements.namedItem('gardenDailyMinutes'),
         };
         const values = () => ({
             dailyNewWords: fields.dailyNewWords.valueAsNumber,
             dailyOlderWords: fields.dailyOlderWords.valueAsNumber,
             missionPassPct: fields.missionPassPct.valueAsNumber,
+            gameDailyMinutes: fields.gameDailyMinutes.valueAsNumber,
+            fishingDailyMinutes: fields.fishingDailyMinutes.valueAsNumber,
+            gardenDailyMinutes: fields.gardenDailyMinutes.valueAsNumber,
         });
-        const valid = ({ dailyNewWords, dailyOlderWords, missionPassPct }) =>
+        const valid = ({ dailyNewWords, dailyOlderWords, missionPassPct, gameDailyMinutes, fishingDailyMinutes, gardenDailyMinutes }) =>
             Number.isInteger(dailyNewWords) && dailyNewWords >= 1 && dailyNewWords <= 50 &&
             Number.isInteger(dailyOlderWords) && dailyOlderWords >= 0 && dailyOlderWords <= 60 &&
-            Number.isInteger(missionPassPct) && missionPassPct >= 50 && missionPassPct <= 100;
+            Number.isInteger(missionPassPct) && missionPassPct >= 50 && missionPassPct <= 100 &&
+            Number.isInteger(gameDailyMinutes) && gameDailyMinutes >= 0 && gameDailyMinutes <= 120 &&
+            Number.isInteger(fishingDailyMinutes) && fishingDailyMinutes >= 0 && fishingDailyMinutes <= 60 &&
+            Number.isInteger(gardenDailyMinutes) && gardenDailyMinutes >= 0 && gardenDailyMinutes <= 240;
 
         form.querySelectorAll('.goal-preset').forEach((b) => b.addEventListener('click', () => {
             fields.dailyNewWords.value = b.dataset.new;

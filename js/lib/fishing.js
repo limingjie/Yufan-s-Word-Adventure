@@ -14,10 +14,12 @@ export const CAST_COST = 50;
 // FISHING_DAILY_SECONDS of fishing per day. Time accrues server-side
 // (fishing_heartbeat RPC) only while the fishing panel is open, and
 // fishing_cast refuses a cast once the day's seconds are used up.
-export const FISHING_DAILY_SECONDS = 300; // 5 minutes
+export const FISHING_DAILY_SECONDS = 300; // default: 5 minutes (parent-configurable per learner)
 export const FISHING_DAILY_MINUTES = FISHING_DAILY_SECONDS / 60;
-export function formatFishingTime(totalSeconds) {
-    const s = Math.max(0, Math.min(FISHING_DAILY_SECONDS, Math.floor(Number(totalSeconds) || 0)));
+export function formatFishingTime(totalSeconds, limitSeconds = FISHING_DAILY_SECONDS) {
+    if (!Number.isFinite(totalSeconds) && !Number.isFinite(limitSeconds)) return "∞";
+    const raw = Math.floor(Number(totalSeconds) || 0);
+    const s = Number.isFinite(limitSeconds) ? Math.max(0, Math.min(limitSeconds, raw)) : Math.max(0, raw);
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 export const UNDERSIZED_CRAB_MM = 115;

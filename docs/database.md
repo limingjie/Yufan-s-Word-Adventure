@@ -36,6 +36,9 @@ user_id                   uuid PRIMARY KEY REFERENCES profiles(id) ON DELETE CAS
 daily_new_words_target    int NOT NULL DEFAULT 15 CHECK (1..50)
 daily_older_words_target  int NOT NULL DEFAULT 30 CHECK (0..60)
 mission_pass_pct          int NOT NULL DEFAULT 85 CHECK (50..100)
+game_daily_minutes        int NOT NULL DEFAULT 10 CHECK (0..120)
+fishing_daily_minutes     int NOT NULL DEFAULT 5 CHECK (0..60)
+garden_daily_minutes      int NOT NULL DEFAULT 10 CHECK (0..240)
 updated_at                timestamptz DEFAULT now()
 updated_by                uuid REFERENCES profiles(id) ON DELETE SET NULL
 ```

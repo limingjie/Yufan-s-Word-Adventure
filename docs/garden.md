@@ -611,11 +611,21 @@ file; before it runs, every garden reads as private.
 
 ## Fishing: ocean nets, sorting the catch and the Harbour Air seaplane
 
+- **The garden itself is a reward activity** (Mingjie, 2026-12-25):
+  the garden page opens only once **all of today's missions are done at
+  the learner's pass rate** (locked screen listing what is missing;
+  visits are never gated), and time in the garden is capped at the
+  learner's `garden_daily_minutes` per day (default 10; 0 = no limit) —
+  a ⏱️ countdown chip in the top bar, accrued server-side by
+  `garden_heartbeat` into `garden_time` only while the page is open and
+  visible, and a time-up overlay at zero. Deploy:
+  `sql/tmp_daily_limits.sql`.
 - **Fishing is a reward activity** (Mingjie, 2026-12-24): the panel
   unlocks only once **all of today's missions are done** (checked in the
   garden page with `buildMissions`/`allMissionsDone`, like Tiny Lander's
   unlock; the locked panel lists what is still missing), and the learner
-  gets **5 minutes of fishing per day** (`FISHING_DAILY_SECONDS = 300`).
+  gets their configured **fishing minutes per day**
+  (`fishing_daily_minutes`, default 5; 0 = no limit).
   Time counts only while the fishing panel is open: the
   `fishing_heartbeat` RPC accrues it server-side (date computed in
   America/Vancouver, max +15 s per heartbeat, `fishing_time` table), a
@@ -623,7 +633,7 @@ file; before it runs, every garden reads as private.
   `fishing_cast` itself refuses once the day's 300 seconds are used up.
   A cast already paid for can always be sorted after time runs out, and
   selling kept catch from the Harvest tray is not time-gated. Deploy:
-  run `sql/tmp_fishing_limit.sql` once in the Supabase SQL Editor.
+  run `sql/tmp_daily_limits.sql` once in the Supabase SQL Editor.
 - The **🎣 Fishing** button opens the fishing panel. The garden needs at
   least one **ocean block**: put the net in the ocean, then **⬆ Haul up**
   — each cast costs **50 coins** and hauls up **1–5 sea animals** that
